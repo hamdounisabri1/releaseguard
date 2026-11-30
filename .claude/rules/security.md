@@ -44,4 +44,4 @@ ReleaseGuard has authority over production releases. These rules apply to all co
 - Never read `.env`, `*.pem` or `*.key` files (they are denied in `.claude/settings.json` and blocked in the Bash hook). Edit `.env.example` instead.
 
 ## Review
-- Run `/security-review` on any change that touches auth, RBAC, sessions, webhooks, approvals, GitHub tokens or the AI sanitizer.
+- Which reviews a change needs is set by the tier table in `git-workflow.md` (§ Pull requests and review tiers): `/security-review` for auth, sessions, OIDC, webhook HMAC, tokens, SSRF or the AI sanitizer, and the `release-safety-reviewer` agent for every tier-3 path.
