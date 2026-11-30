@@ -343,15 +343,14 @@ Jira project **`SCRUM`** is the only work tracker (one board sprint plus one Epi
 
 ### Today
 <!-- Claude rewrites this block in the first session of each day (jira-workflow.md §4). -->
-- **Date:** Sat 28 Nov 2026 (Sprint 2, zero buffer)
-- **Done yesterday (Fri 27 Nov, Sprint 1 closed):** SCRUM-110 login throttling and SCRUM-32 local docker-compose ([#19](https://github.com/hamdounisabri1/releaseguard/pull/19)) · SCRUM-28 login page and auth guard ([#20](https://github.com/hamdounisabri1/releaseguard/pull/20)) · SCRUM-30 and SCRUM-31 applications and environment settings ([#22](https://github.com/hamdounisabri1/releaseguard/pull/22)). Sprint 1 retro: [sprint-1.md](retros/sprint-1.md) (close PR [#25](https://github.com/hamdounisabri1/releaseguard/pull/25))
-- **Today's Tasks (19, all Sprint 2, `today` label set):** SCRUM-35, 39, 40 (TaskFlow repo) · 36, 37, 38, 41, 43 · 42, 44, 45, 52, 46 · 47, 51, 53, 48, 49, 50. About 9.75 h planned (10 h capacity), so 0 h buffer.
-- **Done today (bulk PR, open):** SCRUM-36 schema for releases, deployments, events, integrations, webhook deliveries and jobs · SCRUM-41 worker (job runner, backoff, dead jobs, lease recovery, retention sweep, compose service) · SCRUM-43 GitHub integration connect (pending, verified by the worker), list and disconnect · SCRUM-37 release registration (OIDC `POST /releases/ci` and manual `POST /releases`)
-- **Order (blockers first):** 09:00–13:00 SCRUM-35 → 39 → 40 → 36 → 37 → 38 → 41 → 43 (4.25 h) · 14:00–17:15 SCRUM-42 → 44 → 45 → 52 → 46 (3 h) · 17:15–19:45 SCRUM-47, 51, 53, 48, 49, 50 (2.5 h)
-- **Carried over:** none
-- **Blocked:** none at the start. The GitHub App dev channel and webhook secret are needed for SCRUM-45 and the dispatch path ([GITHUB_APP_SETUP.md](GITHUB_APP_SETUP.md)); check them before 14:00.
-- **Next:** close PR #25 merges → offer `v0.1.0`. SCRUM-35/39/40 are PRs in the `taskflow` repo; the rest in this repo, bulk per block.
-- **Schedule:** on the timetable. Risk triggers from §6: no release registered by 17:15 → move manual `POST /releases` and the integration settings page to Sprint 3; no run dispatched by 17:15 → same move, keep the dispatch → webhook → timeline path; deploy target unclear at 11:00 → use the VPS with `taskflow-dev/staging/prod` compose projects.
+- **Date:** Mon 30 Nov 2026 (timetable: Sprint 4; actual: **Sprint 2 still open, about 2 days behind**)
+- **Done since the last plan:** SCRUM-36, 41, 43, 37 (bulk [#26](https://github.com/hamdounisabri1/releaseguard/pull/26), merged 30 Nov; Jira Done pending, the API token returns 401) · Sprint 1 close [#25](https://github.com/hamdounisabri1/releaseguard/pull/25) and graphify [#24](https://github.com/hamdounisabri1/releaseguard/pull/24) merged 28 Nov
+- **Today's Tasks (bulk, branch `feat/SCRUM-42-47-deploy-pipeline`):** SCRUM-42 → 44 → 45 → 47 → 46 (about 3.25 h). Then the rest of Sprint 2: SCRUM-35, 38, 39, 40 (TaskFlow repo), 52, 51, 53, 48, 49, 50
+- **Done today:**
+- **Carried over:** all of Sprint 2 except SCRUM-36, 37, 41, 43
+- **Blocked:** Jira writes (`jira.py` and the MCP server return 401: refresh `JIRA_API_TOKEN`). The GitHub App dev channel and webhook secret ([GITHUB_APP_SETUP.md](GITHUB_APP_SETUP.md)) are needed for the manual dispatch → webhook smoke test, not for the automated tests (GitHub is mocked)
+- **Next:** this bulk PR → TaskFlow repo Tasks (35, 38, 39, 40) → Sprint 2 frontend (48, 49, 50) → close → `v0.2.0`
+- **Schedule:** **behind**: MVP is Wed 2 Dec 20:00 and Sprints 3–6 (about 38 h) remain after Sprint 2. Apply the [cut list](#6-buffer-risks-and-cut-list) at the 13:00 scope check, in order, and never cut the "never cut" items
 
 ### Labels
 | Group | Labels |
