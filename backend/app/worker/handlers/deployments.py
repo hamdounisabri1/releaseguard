@@ -49,6 +49,20 @@ async def _existing_run(github: GitHubAppClient, target: DispatchTarget) -> Disp
 
 def dispatch_spec(github: GitHubAppClient) -> JobSpec:
     async def handler(context: JobContext) -> None:
+        # Once an attempt may have started the run, every later failure stays "ambiguous", so
+        # a transient error in the lookup (or anywhere else) can't clear the flag and let the
+        # next attempt dispatch a second run.
+        possibly_dispatched = context.job.last_error == GitHubAmbiguousError.__name__
+        try:
+            await attempt(context, possibly_dispatched=possibly_dispatched)
+        except GitHubAmbiguousError:
+            raise
+        except Exception as exc:
+            if possibly_dispatched:
+                raise GitHubAmbiguousError() from exc
+            raise
+
+    async def attempt(context: JobContext, *, possibly_dispatched: bool) -> None:
         job = context.job
         if job.workspace_id is None:
             raise ValueError("dispatch job without a workspace")
@@ -79,7 +93,6 @@ def dispatch_spec(github: GitHubAppClient) -> JobSpec:
 
         # An earlier attempt may have started the run: from then on only look it up (the runs
         # list can lag a few seconds; each retry waits longer), never dispatch a second run.
-        possibly_dispatched = job.last_error == GitHubAmbiguousError.__name__
         try:
             run = await _existing_run(github, target) if job.attempt > 1 else None
             if run is None and possibly_dispatched:

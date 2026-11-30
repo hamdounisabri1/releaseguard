@@ -346,3 +346,24 @@ async def test_an_application_without_a_repository_id_is_never_dispatched(
 
     assert _fresh(db, deployment).status == "failed"
     assert dispatch.call_count == 0
+
+
+async def test_a_failed_lookup_after_an_ambiguous_attempt_never_re_enables_dispatch(
+    db: Session, gh: respx.MockRouter
+) -> None:
+    """502 on the dispatch, then the runs lookup fails too: still no second POST."""
+    pipeline = make_pipeline(db)
+    assert pipeline.integration is not None
+    deployment = _queued(db, pipeline)
+    token_route(gh, pipeline.integration.installation_id)
+    dispatch = _dispatch_route(gh, pipeline).mock(return_value=httpx.Response(502))
+    _runs_route(gh, pipeline).mock(return_value=httpx.Response(503))
+    clock = Clock()
+    worker = _worker(db, clock)
+
+    for _ in range(5):
+        await worker.run_once()
+        clock.now += timedelta(seconds=CONFIG.backoff_max_seconds + 1)
+
+    assert _fresh(db, deployment).status == "failed"
+    assert dispatch.call_count == 1
