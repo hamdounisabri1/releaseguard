@@ -30,6 +30,9 @@ ALLOWED = [(a, b) for a, targets in ALLOWED_TRANSITIONS.items() for b in sorted(
 FORBIDDEN = [
     (a, b) for a in DeploymentStatus for b in DeploymentStatus if b not in ALLOWED_TRANSITIONS[a]
 ]
+# The job each target state enqueues (backend.md); every other state enqueues none. Failed and
+# Unhealthy gain the AI analysis job in Sprint 5.
+FOLLOW_UP = {S.QUEUED: JobKind.DISPATCH_DEPLOYMENT, S.VERIFYING: JobKind.VERIFY_DEPLOYMENT}
 
 
 def _deployment(db: Session, status: DeploymentStatus) -> Deployment:
@@ -63,8 +66,13 @@ def _jobs(db: Session, deployment: Deployment) -> list[Job]:
     )
 
 
+def _audits(db: Session, deployment: Deployment) -> list[AuditLog]:
+    return list(db.scalars(select(AuditLog).where(AuditLog.target_id == deployment.id)))
+
+
 def test_the_table_matches_the_guide() -> None:
     assert len(ALLOWED) == 11
+    assert len(FORBIDDEN) == len(DeploymentStatus) ** 2 - 11
     assert {
         S.SUCCEEDED,
         S.FAILED,
@@ -90,9 +98,13 @@ def test_every_allowed_transition_moves_and_records_it(
         to_status.value,
         "worker",
     )
-    audit = db.scalars(select(AuditLog).where(AuditLog.target_id == deployment.id)).one()
+    [audit] = _audits(db, deployment)
     assert audit.action == f"deployment.{to_status.value}"
     assert audit.actor_type == "system"
+    expected = [FOLLOW_UP[to_status].value] if to_status in FOLLOW_UP else []
+    jobs = _jobs(db, deployment)
+    assert [job.kind for job in jobs] == expected
+    assert all(job.workspace_id == deployment.workspace_id for job in jobs)
     if to_status in TERMINAL_STATUSES:
         assert deployment.finished_at is not None
 
@@ -107,8 +119,12 @@ def test_every_forbidden_pair_is_refused_and_changes_nothing(
         _move(db, deployment, to_status)
 
     assert caught.value.status_code == 409
+    assert caught.value.code == "invalid_transition"
+    db.refresh(deployment)
     assert deployment.status == from_status.value
     assert _events(db, deployment) == []
+    assert _audits(db, deployment) == []
+    assert _jobs(db, deployment) == []
 
 
 def test_failed_needs_an_error_code_and_nothing_else_takes_one(db: Session) -> None:
