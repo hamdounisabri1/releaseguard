@@ -150,3 +150,64 @@ def test_secrets_never_printed(fake: FakeJira, capsys: Any) -> None:
     out = capsys.readouterr()
     for secret in (SECRET, ENV["JIRA_EMAIL"], ENV["JIRA_URL"]):
         assert secret not in out.out + out.err
+
+
+PLAN_TEXT = """### Sprint 2
+- [x] SCRUM-36 *(30 min)* done
+- [ ] SCRUM-48 *(30 min)* releases list
+- [ ] SCRUM-49 *(30 min)* deployments list
+
+### Today
+- **Date:** Mon 30 Nov 2026
+- **Done today:** SCRUM-36
+
+### Labels
+- [ ] SCRUM-4 *(1 h)* never touched by SCRUM-48
+"""
+
+
+def test_tick_plan_ticks_and_lists_done_today() -> None:
+    text, ticked, missing = jira.tick_plan(PLAN_TEXT, ["SCRUM-48", "SCRUM-49"])
+    assert (ticked, missing) == (["SCRUM-48", "SCRUM-49"], [])
+    assert "- [x] SCRUM-48 *(30 min)*" in text and "- [x] SCRUM-49 *(30 min)*" in text
+    assert "- **Done today:** SCRUM-36 · SCRUM-48 · SCRUM-49" in text
+    assert "- [ ] SCRUM-4 *(1 h)*" in text  # a prefix key is never ticked
+
+
+def test_tick_plan_is_idempotent_and_reports_unknown_keys() -> None:
+    once, _, _ = jira.tick_plan(PLAN_TEXT, ["SCRUM-48"])
+    twice, ticked, missing = jira.tick_plan(once, ["SCRUM-48", "SCRUM-99"])
+    assert twice == once
+    assert (ticked, missing) == ([], ["SCRUM-99"])
+
+
+def test_tick_plan_adds_done_today_line_when_absent() -> None:
+    text = PLAN_TEXT.replace("- **Done today:** SCRUM-36\n", "")
+    out, _, _ = jira.tick_plan(text, ["SCRUM-48"])
+    today = out.split("### Today\n")[1].split("\n### ")[0]
+    assert today.rstrip().endswith("- **Done today:** SCRUM-48")
+
+
+def test_tick_needs_no_jira_env_and_dry_run_writes_nothing(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: Any
+) -> None:
+    plan = tmp_path / "PROJECT_PLAN.md"
+    plan.write_text(PLAN_TEXT, encoding="utf-8")
+    monkeypatch.setattr(jira, "PLAN", plan)
+    for k in ENV:
+        monkeypatch.delenv(k, raising=False)
+    assert jira.main(["tick", "--dry-run", "SCRUM-48"]) == 0
+    assert plan.read_text(encoding="utf-8") == PLAN_TEXT
+    assert jira.main(["tick", "SCRUM-48"]) == 0
+    assert "- [x] SCRUM-48" in plan.read_text(encoding="utf-8")
+    assert jira.main(["tick", "SCRUM-99"]) == 1
+    assert "not in the plan checklist: SCRUM-99" in capsys.readouterr().out
+
+
+def test_unauthenticated_error_hints_at_the_token(fake: FakeJira, capsys: Any) -> None:
+    def not_found(req: Any, timeout: int = 0) -> FakeResp:
+        raise urllib.error.HTTPError(req.full_url, 404, "nf", {}, None)  # type: ignore[arg-type]
+
+    jira.urllib.request.urlopen = not_found  # fixture's monkeypatch restores it
+    jira.main(["done", "SCRUM-27"])
+    assert "HTTP 404 (check JIRA_API_TOKEN)" in capsys.readouterr().out

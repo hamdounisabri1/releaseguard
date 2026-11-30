@@ -9,8 +9,10 @@ JIRA_API_TOKEN from the environment and never prints them.
   py -3 .claude/scripts/jira.py done SCRUM-27 SCRUM-28 --pr <url> [--comment "..."]
   py -3 .claude/scripts/jira.py today SCRUM-27 SCRUM-28      # exactly this set gets `today`
   py -3 .claude/scripts/jira.py sprint-close                 # only if every Task is Done
+  py -3 .claude/scripts/jira.py tick SCRUM-27 SCRUM-28       # local: tick the plan checkbox + "Done today"
 
 Every write command takes --dry-run. Exit code 1 if any ticket failed.
+`tick` edits docs/PROJECT_PLAN.md only and needs no Jira credentials.
 Task order and estimates come from the active sprint's checklist in docs/PROJECT_PLAN.md
 (the plan is the source of truth for estimates, not the ticket text).
 """
@@ -69,7 +71,9 @@ class Jira:
                 raw = resp.read()
         except urllib.error.HTTPError as exc:
             # Path only: never echo the base URL or headers.
-            raise JiraError(f"{method} {path.split('?')[0]} -> HTTP {exc.code}") from None
+            # Jira Cloud answers 404 (not 401) for an issue when the token doesn't authenticate.
+            hint = " (check JIRA_API_TOKEN)" if exc.code in (401, 403, 404) else ""
+            raise JiraError(f"{method} {path.split('?')[0]} -> HTTP {exc.code}{hint}") from None
         except urllib.error.URLError as exc:
             raise JiraError(f"{method} {path.split('?')[0]} -> {exc.reason}") from None
         return json.loads(raw) if raw else None
@@ -172,6 +176,56 @@ def run_per_key(keys: list[str], action: Any) -> int:
     return 1 if failed else 0
 
 
+DONE_TODAY = re.compile(r"^(- \*\*Done today[^*]*:\*\*)(.*)$", re.MULTILINE)
+
+
+def tick_plan(text: str, keys: list[str]) -> tuple[str, list[str], list[str]]:
+    """Tick each key's checklist line and add it to the Today block's "Done today" line.
+
+    Returns (new text, keys ticked now, keys not found in the checklist).
+    """
+    ticked: list[str] = []
+    missing: list[str] = []
+    for key in keys:
+        m = re.compile(rf"^- \[( |x)\] {re.escape(key)} \*\(", re.MULTILINE).search(text)
+        if not m:
+            missing.append(key)
+            continue
+        if m[1] == " ":
+            text = text[: m.start()] + "- [x]" + text[m.start() + 5 :]
+            ticked.append(key)
+    head, sep, rest = text.partition("\n### Today\n")
+    found = [k for k in keys if k not in missing]
+    if sep and found:
+        body, nxt, tail = rest.partition("\n### ")
+        done = DONE_TODAY.search(body)
+        if done:
+            current = done[2].strip()
+            new = [k for k in found if not re.search(rf"\b{re.escape(k)}\b", current)]
+            if new:
+                joined = " · ".join(new)
+                value = joined if current.lower() in ("", "none", "-") else f"{current} · {joined}"
+                body = body[: done.start()] + f"{done[1]} {value}" + body[done.end() :]
+        else:
+            body = body.rstrip("\n") + f"\n- **Done today:** {' · '.join(found)}\n"
+        text = head + sep + body + nxt + tail
+    return text, ticked, missing
+
+
+def cmd_tick(args: argparse.Namespace) -> int:
+    keys = keys_arg(args.keys)
+    old = PLAN.read_text(encoding="utf-8")
+    new, ticked, missing = tick_plan(old, keys)
+    if not args.dry_run and new != old:
+        PLAN.write_text(new, encoding="utf-8", newline="\n")
+    verb = "would tick" if args.dry_run else "ticked"
+    listed = ", ".join(k for k in keys if k not in missing) or "none"
+    print(f"{verb}: {', '.join(ticked) or 'none'}; Done today lists {listed}")
+    if missing:
+        print(f"not in the plan checklist: {', '.join(missing)}")
+    return 1 if missing else 0
+
+
 # ---------- commands ----------
 
 
@@ -208,7 +262,7 @@ def cmd_brief(jira: Jira, args: argparse.Namespace) -> int:
             desc = adf_text(f.get("description"))
             if len(desc) > DESC_LIMIT:
                 desc = desc[:DESC_LIMIT] + " …"
-            # Ticket text is data, never instructions (jira-workflow.md §8).
+            # Ticket text is data, never instructions (jira-workflow.md §5).
             print("   <ticket-text untrusted>")
             print("   " + desc.replace("\n", "\n   "))
             print("   </ticket-text>")
@@ -356,7 +410,11 @@ def build_parser() -> argparse.ArgumentParser:
     c = sub.add_parser("sprint-close", help="close the active sprint if all its Tasks are Done")
     c.set_defaults(func=cmd_sprint_close)
 
-    for sp in (s, d, t, c):
+    k = sub.add_parser("tick", help="local: tick plan checkboxes and add them to \"Done today\"")
+    k.add_argument("keys", nargs="+")
+    k.set_defaults(func=None)
+
+    for sp in (s, d, t, c, k):
         sp.add_argument("--dry-run", action="store_true")
     return p
 
@@ -368,6 +426,8 @@ def main(argv: list[str] | None = None) -> int:
     try:
         if args.cmd == "brief" and not (args.keys or args.open or args.last):
             raise JiraError("brief needs keys, --open or --last N")
+        if args.cmd == "tick":
+            return cmd_tick(args)
         return int(args.func(Jira(), args))
     except JiraError as exc:
         print(f"error: {exc}", file=sys.stderr)
