@@ -18,6 +18,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+import respx
 from alembic import command
 from alembic.config import Config
 from fastapi import APIRouter, FastAPI, Request
@@ -33,6 +34,8 @@ from app.db.session import create_db_engine
 from app.main import create_app
 from app.services import auth_service
 from app.services.auth_service import SESSION_COOKIE
+from tests.github_fakes import API
+from tests.network_guard import block_outbound
 
 TEST_DATABASE_URL = os.environ["DATABASE_URL"]
 SITE_ORIGIN = "http://testserver"
@@ -107,6 +110,25 @@ def client_for(app: FastAPI) -> AsyncClient:
     # and the tests want to inspect that response.
     transport = ASGITransport(app=app, raise_app_exceptions=False)
     return AsyncClient(transport=transport, base_url=SITE_ORIGIN)
+
+
+# --- Outbound HTTP ------------------------------------------------------------------------
+
+
+@pytest.fixture(autouse=True)
+def _no_outbound_network(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Every test: a call to anything but loopback fails (tests/network_guard.py)."""
+    block_outbound(monkeypatch)
+
+
+@pytest.fixture
+def gh() -> Iterator[respx.MockRouter]:
+    """GitHub's REST API as ``respx`` routes; a request no route matches fails the test."""
+    with respx.mock(base_url=API, assert_all_called=False, assert_all_mocked=True) as router:
+        yield router
+
+
+# --- App ----------------------------------------------------------------------------------
 
 
 @pytest.fixture

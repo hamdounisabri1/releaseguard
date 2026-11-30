@@ -3,7 +3,6 @@ bounded retries, against ``respx`` routes.
 """
 
 import json
-from collections.abc import Iterator
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
@@ -33,12 +32,6 @@ from tests.github_fakes import (
 )
 
 INSTALLATION = 77
-
-
-@pytest.fixture
-def gh() -> Iterator[respx.MockRouter]:
-    with respx.mock(base_url=API, assert_all_called=False) as router:
-        yield router
 
 
 def test_the_app_jwt_is_short_lived_and_names_the_app() -> None:
