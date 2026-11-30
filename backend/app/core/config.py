@@ -75,6 +75,13 @@ class Settings(BaseSettings):
     worker_job_lease_seconds: int = Field(default=300, ge=10, le=3600)
     worker_backoff_base_seconds: int = Field(default=5, ge=1, le=3600)
     worker_backoff_max_seconds: int = Field(default=600, ge=1, le=86_400)
+    # GitHub App (worker only; docs/GITHUB_APP_SETUP.md). Both unset: the worker doesn't run the
+    # GitHub jobs (dispatch, installation checks, reconcile), which wait in `pending`.
+    github_app_id: int | None = Field(default=None, ge=1)
+    # Path to the App's private key (.pem), outside the repository. The key itself never enters
+    # the settings object.
+    github_app_private_key_path: str | None = Field(default=None, min_length=1)
+    github_api_url: str = "https://api.github.com"
 
     @field_validator("site_origin")
     @classmethod
@@ -109,6 +116,12 @@ class Settings(BaseSettings):
             return [str(ipaddress.ip_network(item, strict=False)) for item in value]
         except ValueError:
             raise ValueError("each entry must be an IP address or CIDR network") from None
+
+    @field_validator("github_app_id", "github_app_private_key_path", mode="before")
+    @classmethod
+    def _blank_is_unset(cls, value: object) -> object:
+        # .env.example ships `GITHUB_APP_ID=` empty: that means "not configured", not an error.
+        return None if isinstance(value, str) and not value.strip() else value
 
     @field_validator("log_level", mode="before")
     @classmethod

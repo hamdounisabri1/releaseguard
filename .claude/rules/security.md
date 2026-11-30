@@ -26,6 +26,7 @@ ReleaseGuard has authority over production releases. These rules apply to all co
 
 ## Deployment safety
 - Never run shell commands to deploy. The backend only sends `workflow_dispatch` with the fixed inputs `release_id`, `image_digest`, `environment` and `deployment_id`. User input and AI output must never become commands, repositories, refs or targets.
+- Dispatch only into a repository of the installation's own account (`repository_owner` = `integrations.account_login`, case-insensitive); anything else fails the deployment (`dispatch_failed`, `repository_not_in_installation`). A retried dispatch adopts an existing run only if its `run-name`, workflow path, branch and `workflow_dispatch` trigger all match.
 - Deploy by **digest** (`sha256:…`), never by a mutable tag. Workflows check that the digest matches the approved release.
 - Check that each incoming workflow run matches the deployment's expected repo, workflow and `run-name`.
 - At most one active deployment per environment: rely on the partial unique index, never on application-level checks alone.

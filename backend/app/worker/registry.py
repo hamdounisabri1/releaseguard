@@ -1,14 +1,28 @@
 """The job kinds this worker runs, each with its handler and failure hook.
 
 A kind that isn't registered is never claimed: its jobs wait in ``pending`` until a worker that
-knows them runs (handy during a rolling upgrade, and while a handler's dependencies, such as the
-GitHub client, aren't wired yet).
+knows them runs (handy during a rolling upgrade, and when the GitHub App isn't configured: the
+GitHub kinds then wait instead of failing).
 """
 
-from app.core.config import Settings
+from app.core.logging import get_logger
+from app.schemas.jobs import JobKind
+from app.services.github_client import GitHubAppClient
+from app.worker.handlers.deployments import dispatch_spec
+from app.worker.handlers.github_installation import verify_installation_spec
 from app.worker.runner import JobSpec
 
+logger = get_logger(__name__)
 
-def build_registry(settings: Settings) -> dict[str, JobSpec]:
-    del settings  # the GitHub App client (SCRUM-44) is built from it
-    return {}
+
+def build_registry(github: GitHubAppClient | None) -> dict[str, JobSpec]:
+    jobs: dict[str, JobSpec] = {}
+    if github is None:
+        logger.warning(
+            "GitHub App not configured: GitHub jobs wait in pending",
+            kinds=[JobKind.VERIFY_GITHUB_INSTALLATION, JobKind.DISPATCH_DEPLOYMENT],
+        )
+        return jobs
+    jobs[JobKind.VERIFY_GITHUB_INSTALLATION] = verify_installation_spec(github)
+    jobs[JobKind.DISPATCH_DEPLOYMENT] = dispatch_spec(github)
+    return jobs

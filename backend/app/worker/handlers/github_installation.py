@@ -1,9 +1,9 @@
 """``github.verify_installation``: confirm with GitHub that an installation linked by the install
 callback really is an installation of our App, then mark the integration active or invalid.
 
-GitHub is reached through an ``InstallationLookup``; the GitHub App client (SCRUM-44) provides
-the real one (``GET /app/installations/{id}`` with the App JWT). Until it is wired into
-``app/worker/registry.py`` this kind isn't registered, so its jobs wait in ``pending``.
+GitHub is reached through an ``InstallationLookup``: ``GitHubAppClient.get_installation``
+(``GET /app/installations/{id}`` with the App JWT). Without a configured GitHub App this kind
+isn't registered (``app/worker/registry.py``), so its jobs wait in ``pending``.
 """
 
 import asyncio

@@ -9,6 +9,7 @@ from contextlib import suppress
 from app.core.config import get_settings
 from app.core.logging import configure_logging
 from app.db.session import create_db_engine, create_session_factory
+from app.services.github_client import GitHubAppClient
 from app.worker.registry import build_registry
 from app.worker.runner import Worker, WorkerConfig
 from app.worker.sweeps import default_sweeps
@@ -18,9 +19,10 @@ async def main() -> None:
     settings = get_settings()
     configure_logging(settings.log_level)
     engine = create_db_engine(settings.database_url)
+    github = GitHubAppClient.from_settings(settings)
     worker = Worker(
         session=create_session_factory(engine),
-        jobs=build_registry(settings),
+        jobs=build_registry(github),
         sweeps=default_sweeps(),
         config=WorkerConfig.from_settings(settings),
     )
@@ -33,6 +35,8 @@ async def main() -> None:
     try:
         await worker.run_forever(stop)
     finally:
+        if github is not None:
+            await github.aclose()
         engine.dispose()
 
 
