@@ -41,9 +41,10 @@ GH_PR_CREATE = re.compile(r"(?i)\bgh\s+pr\s+create\b([^;&|]*)")
 GH_MERGE = re.compile(
     r"(?im)(?:^|[;&|(`])\s*(?:(?:env|command|sudo|xargs|exec)\s+(?:-\S+\s+|\w+=\S*\s+)*)*"
     # Unambiguous pieces (no backtracking blow-up): a flag starts with `-`, its value never does.
-    # Path segments never cross a command separator, so each start position scans only up to
-    # the next one (linear overall; uncapped, a separator-heavy string took 20 s).
-    r"(?:['\"][^'\"\n;&|(`]*[/\\]|(?:[^\s/\\;&|(`]*[/\\])*)gh(?:\.exe)?['\"]?\s+(?:--?\w[\w-]*(?:=\S*|\s+[^\s-]\S*)?\s+)*"
+    # Unquoted path segments never cross a command separator, so each start scans only up to the
+    # next one (uncapped, a separator-heavy string took 20 s). A quoted path may hold separators
+    # ("Program Files (x86)"); its scan stops at the next quote, so it stays linear too.
+    r"(?:['\"][^'\"\n]*[/\\]|(?:[^\s/\\;&|(`]*[/\\])*)gh(?:\.exe)?['\"]?\s+(?:--?\w[\w-]*(?:=\S*|\s+[^\s-]\S*)?\s+)*"
     r"(?:pr\s+merge\b|api\b[^;&|\n]*"
     r"(?:/pulls/\d+/merge\b|mergePullRequest|enablePullRequestAutoMerge))"
 )

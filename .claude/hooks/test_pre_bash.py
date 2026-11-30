@@ -90,6 +90,8 @@ def test_never_checks_main() -> None:
         "echo ok; command gh pr merge 30",
         "/" + "a/" * 300 + "gh pr merge 30",
         '"C:\\Program Files\\GitHub CLI\\' + "d\\" * 150 + 'gh.exe" pr merge 30',
+        '"C:/Program Files (x86)/GitHub CLI/gh.exe" pr merge 1',
+        '"/a;b c/gh" pr merge 1',
     ],
 )
 def test_blocks_merging_from_the_shell(command: str) -> None:
@@ -109,6 +111,8 @@ def test_merge_regex_has_no_catastrophic_backtracking() -> None:
         ";" + "a;/" * 20000,
         "&a/" * 20000,
         ";'" + "a/" * 25000,
+        ";\"" + "a;(/" * 15000,
+        ";\"a/\"" * 10000,
     ):
         start = time.perf_counter()
         pre_bash.GH_MERGE.search(evil)
