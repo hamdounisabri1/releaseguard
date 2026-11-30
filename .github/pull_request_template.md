@@ -14,15 +14,15 @@ Scopes: api · web · worker · db · github · ai · infra · docs
 <!-- Commands and steps a reviewer can run, including at least one failure path. -->
 
 ## Checklist
-<!-- Tick what applies; strike through (~~item~~) what doesn't, with a reason if unclear. -->
+<!-- Paste the /dod-check output here: tick what's met, strike through (~~item~~) what doesn't apply. -->
 - [ ] Tests cover the happy path **and** failure paths (permission denied, invalid input, conflicts)
 - [ ] Backend permission check + workspace scoping (another workspace → 404)
 - [ ] No secrets, tokens or cookies in code, logs, fixtures or the frontend bundle
-- [ ] Alembic migration reversible and tested on a fresh database (if any)
+- [ ] Alembic migration reversible and tested on a fresh database
 - [ ] State-changing actions write audit entries
-- [ ] UI has empty, loading, error and permission-denied states (if UI)
-- [ ] Docs in sync: `CLAUDE.md`, `.claude/rules/`, guide, `.env.example`
-- [ ] Task's checkbox in `docs/PROJECT_PLAN.md` ticked **in this PR** (and moved to "Done today")
-- [ ] Bug fix: regression test that fails without the fix (+ lesson if the class can recur)
-- [ ] Deployment, approval, webhook, session or token code: `/security-review` + `release-safety-reviewer` run
+- [ ] UI has empty, loading, error and permission-denied states
+- [ ] Docs in sync
+- [ ] Plan checkbox ticked in this PR (`jira.py tick`)
+- [ ] Bug fix: regression test (+ lesson if the class can recur)
+- [ ] Reviews for the change's tier (`git-workflow.md` § Pull requests and review tiers)
 - [ ] Screenshots (if UI)
