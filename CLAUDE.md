@@ -6,11 +6,16 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ReleaseGuard is a **deployment approval and rollback manager** for small teams. It is **not** a CI/CD engine. GitHub Actions builds and deploys. ReleaseGuard decides whether a release may proceed, records every decision, dispatches approved workflows, verifies health over HTTP and coordinates rollback to an earlier image **digest**.
 
-- **Status:** early build. The backend skeleton exists (`backend/`: config, error shape, Origin-check CSRF, role matrix; SCRUM-18) and the frontend shell (`frontend/`: Next.js 16 App Router, shadcn/ui sidebar and top bar; SCRUM-26); the worker (`backend/app/worker/`: job runner and sweeps; SCRUM-41) runs as its own process, and `infra/` holds the local compose stack; `worker/` is a README placeholder until its production Dockerfile. **Current sprint: 2, Releases and tracking (Sat 28 Nov 2026, zero buffer) → `v0.2.0`, Epic SCRUM-13 (Tasks SCRUM-35…53); board sprint active since 28 Nov. Sprint 1 closed ([retro](docs/retros/sprint-1.md)), `v0.1.0` waits for its close PR. Sprint 0 closed Tue 24 Nov ([retro](docs/retros/sprint-0.md)). All sprints are planned in Jira (Epics SCRUM-12…17, Tasks SCRUM-18…109); MVP Wed 2 Dec 2026, 20:00 (re-planned in hours on 25 Nov: 09:00–20:00 daily, 10 h a day, Tasks ≤ 2 h, 63.25 h of Tasks in 70 h; follow the plan's daily timetable).** Claude updates this line when a sprint closes and the next one starts. Work follows [docs/PROJECT_PLAN.md](docs/PROJECT_PLAN.md); check the sprint's checklist and Definition of Done before starting work.
+- **Status:** early build. The code lives in `backend/` (FastAPI, plus the worker in `backend/app/worker/`, run as its own process), `frontend/` (Next.js 16, shadcn/ui) and `infra/` (local compose stack); `worker/` is a placeholder until its production Dockerfile. **Current sprint: 2, Releases and tracking → `v0.2.0`, Epic SCRUM-13 (Tasks SCRUM-35…53). MVP Wed 2 Dec 2026, 20:00. Tasks are ≤ 2 h; days run 09:00–20:00.** Claude updates this line when a sprint closes. Today's Tasks and the schedule are in the "Today" block of [docs/PROJECT_PLAN.md](docs/PROJECT_PLAN.md) §5.
 - **Source of truth:** [docs/DEVELOPMENT_LIFECYCLE.md](docs/DEVELOPMENT_LIFECYCLE.md) covers architecture, data model, state machine, API, security and process. The original spec is [docs/ReleaseGuard_Project_Specification.pdf](docs/ReleaseGuard_Project_Specification.pdf).
 - **Two repositories:** `releaseguard` (this repo, the platform) and `taskflow` ([hamdounisabri1/taskflow](https://github.com/hamdounisabri1/taskflow), a separate, small, public sample app with two workflows: `ci.yml`, which registers each release through GitHub OIDC, and `deploy.yml`, which ReleaseGuard dispatches for every environment and for rollback). The demo depends on both.
 - **Team:** one full-stack developer. Prefer vertical slices that can be demoed at the end of each sprint over horizontal layers.
-- **Work tracking:** Jira project **`SCRUM`** is the only tracker (through `.claude/scripts/jira.py` first, many tickets per call; the `jira` MCP server is the fallback). **Several Tasks at once → `/bulk`** (one plan, one branch, a commit per Task, one push and PR at the end, one review). **All sprints are planned in Jira up front** (every Epic, Task and board sprint, from the plan's checklists, after one approval), then worked **one sprint at a time**. **Daily:** in the first session of each new day, Claude picks today's Tasks from the active sprint, labels them `today` in Jira and updates the "Today" block in the plan before other work. **Tasks:** the user starts each Task in plan mode; Claude marks it Done automatically once `/dod-check` passes and the user has rebase-merged its PR (**the user always merges PRs by hand; Claude never merges**) (Git rhythm: commit per green step, push at session end, **commit, push and open the PR automatically as soon as a Task (or bulk set) is complete, without waiting for the user**, one PR per Task, **or one PR for all of them when the user asks to complete several Tasks in bulk**; never stack Task PRs; see `git-workflow.md`), and closes the sprint (and starts the next) automatically when its last Task is Done. Put the key in branches, commits and PR titles (`feat/SCRUM-12-approval-gate`). Read [jira-workflow.md](.claude/rules/jira-workflow.md) at the day's first session, when starting or finishing a ticket, at sprint end, or when filing a bug. `/sprint-status` shows the board; `/project-progress` gives the full project report (RAG, SPI, milestones, features, stack, folders, environments, risks).
+- **Work tracking:**
+  - Jira project **`SCRUM`** is the only tracker, through `py -3 .claude/scripts/jira.py` first.
+  - Each Task follows the **Task lifecycle in [git-workflow.md](.claude/rules/git-workflow.md)**: plan mode → `task.py start` → build → review by tier → `jira.py tick` → PR, opened without asking → **the user merges by hand; Claude never merges** → `task.py finish`.
+  - Several Tasks at once → `/bulk`.
+  - Daily planning, bugs and sprint close are in [jira-workflow.md](.claude/rules/jira-workflow.md), which you read at the day's first session.
+  - `/sprint-status` shows the board, and `/project-progress` gives the full report.
 
 ## Commands
 
@@ -45,24 +50,19 @@ pnpm test                                                     # Vitest unit test
 pnpm api:types                                                # regenerate types/api.ts from the running backend (OPENAPI_URL, or a file path argument)
 cd backend && uv run python -m app.scripts.export_openapi ../openapi.json   # OpenAPI document without a server (CI drift check)
 pnpm dlx shadcn@latest add <component>                        # new shadcn/ui primitive into components/ui/
-uv run --no-project --with pytest pytest .claude/hooks .claude/scripts .claude/skills/project-progress/scripts   # tests for the Claude Code hooks, jira.py and the progress collector
+uv run --no-project --with pytest pytest .claude/hooks .claude/scripts .claude/skills/project-progress/scripts   # tests for the hooks, jira.py, task.py and the progress collector
 py -3 .claude/skills/project-progress/scripts/collect.py      # facts for /project-progress as JSON (read-only; --no-network skips gh, --today YYYY-MM-DD)
-graphify update . && graphify path "<A>" "<B>"                # (Sprint 4+, maintenance.md §4) rebuild the code graph (local AST) and trace how two things connect; also `graphify explain`, `graphify query`
+graphify update . && graphify path "<A>" "<B>"                # (Sprint 4+ only, maintenance.md §4) rebuild the code graph and trace how two things connect
 
-# Jira (SCRUM): many tickets per call; JIRA_URL/JIRA_EMAIL/JIRA_API_TOKEN from the env; writes take --dry-run
-py -3 .claude/scripts/jira.py brief --open --short     # open Tasks in the active sprint: status, plan estimate, blockers
-py -3 .claude/scripts/jira.py brief --last 6           # last 6 open Tasks with acceptance criteria (or list keys)
-py -3 .claude/scripts/jira.py start|done|today <keys>  # In Progress / Done (+comment, -today) / set today labels
-py -3 .claude/scripts/jira.py sprint-close             # close Epic + sprint and start the next, only if all Done
-
-# Local GitHub webhooks (dev App → smee channel → localhost:8000); steps in docs/GITHUB_APP_SETUP.md
-py -3 infra/scripts/webhook_echo.py        # tunnel check without the backend (GITHUB_WEBHOOK_SECRET in the shell env); the backend serves the real endpoint
-npx -y smee-client@5.0.0 --url https://smee.io/<channel> --target http://127.0.0.1:8000/api/v1/github/webhooks
-
-# GitHub repo settings (ruleset protect-main, rebase-merge only, labels); idempotent, needs gh as repo admin
-infra/github/setup-repo.sh hamdounisabri1/releaseguard
-infra/github/setup-repo.sh hamdounisabri1/taskflow
+# Task lifecycle (git-workflow.md); Jira creds from JIRA_URL/JIRA_EMAIL/JIRA_API_TOKEN; writes take --dry-run
+py -3 .claude/scripts/jira.py brief <keys> | --open --short | --last N   # status, plan estimate, blockers, acceptance criteria
+py -3 .claude/scripts/task.py start <keys> --branch <b> --comment "<plan>" # pull main, branch, commit Today edit, In Progress
+py -3 .claude/scripts/jira.py tick <keys>                                 # tick plan checkbox + "Done today" (local, no Jira)
+py -3 .claude/scripts/task.py finish                                      # after the user merged: Done, pull main, branch -D, sprint-close
+py -3 .claude/scripts/jira.py today <keys> | start | done | sprint-close  # the single steps
 ```
+
+Local GitHub webhooks (smee) are in [docs/GITHUB_APP_SETUP.md](docs/GITHUB_APP_SETUP.md), and the repo settings script (`infra/github/setup-repo.sh`) is in [infra/README.md](infra/README.md).
 
 **Windows dev machine:** both PowerShell 7 and Git Bash work; use the syntax of the shell you're in. If `python` opens the Microsoft Store stub, use `py -3`. `jq` isn't installed; parse JSON with Python.
 
@@ -103,45 +103,26 @@ Detailed rules live in their own files so this file stays short. Files with a `p
 | [infra.md](.claude/rules/infra.md) | Docker, Compose, Caddy, VPS deploy, backups | `infra/**`, Dockerfiles, compose files |
 | [ai.md](.claude/rules/ai.md) | `AIService`, log sanitizing, prompt-injection safety, output schema | `services/ai*`, `schemas/ai*`, AI worker jobs |
 
-## Automation in `.claude/`
+## Automation and tooling
 
-| What | Does |
-|---|---|
-| Hook `hooks/pre_bash.py` (PreToolUse, Bash/PowerShell) | Blocks commands that read `.env`, `*.pem` or `*.key`; runs gitleaks on `git commit` if a `gitleaks` binary is on `PATH` (pre-commit's own gitleaks hook runs on every commit regardless); blocks `git push` / `gh pr create` for a branch that already has a merged PR (tests: `hooks/test_pre_bash.py`) |
-| Hook `hooks/post_edit.py` (PostToolUse, Edit/Write) | Runs `ruff format` + `ruff check --fix` on backend Python and `eslint --fix` on frontend TS/JS once that tooling exists; reports leftover errors |
-| `settings.json` permissions | Denies reading secret files and deleting repos or files via the GitHub MCP; denies merging PRs (`gh pr merge`, MCP merge: the user merges by hand); asks before `git push` or pushing files via MCP |
-| Agent `release-safety-reviewer` | Checks a diff against the state-machine, approval, webhook, tenancy and dispatch invariants |
-| `/sprint-status` · `/new-adr` · `/lesson` · `/dod-check` | Board summary · next ADR from template · record a lesson · walk the Definition of Done |
-| `/bulk last N \| rest \| <keys> \| done` | Bulk mode: several Tasks with one plan, one branch, a commit per Task, one push and PR, one review and DoD pass; `done` marks them Done after the merge |
-| Script `scripts/jira.py` | Jira in one call for many tickets: `brief`, `start`, `done`, `today`, `sprint-close` (tests: `scripts/test_jira.py`) |
-| Skill `/project-progress [short \| page]` | Full project report for stakeholders: RAG, earned value (SPI), burn-up, milestones, features, stack, folders, environments, quality, docs, risks, next. Facts from `skills/project-progress/scripts/collect.py` (tests: `test_collect.py`) + `jira.py`; `page` also publishes it as an artifact |
+Hooks, permissions, agents, commands and scripts are listed in [docs/AI_TOOLING.md](docs/AI_TOOLING.md#hooks-agents-and-commands). Two of them guard the process:
+- `pre_bash.py` blocks reading secret files, pushes from merged branches and merges from the shell.
+- `settings.json` denies merging PRs and asks before `git push`.
 
-## Skills, plugins and MCP servers: use them when they fit
-
-The project-scoped tooling is listed in [docs/AI_TOOLING.md](docs/AI_TOOLING.md). Reach for it whenever it applies instead of working from memory:
+Use the project skills when they fit instead of working from memory. These have project-specific notes:
 
 | When you are… | Use |
 |---|---|
-| Designing or changing any UI (pages, components, colors, typography, accessibility) | `ui-ux-pro-max` skill |
-| Checking that a UI change works in a real browser, taking screenshots, writing Playwright checks | `webapp-testing` skill (on Windows, see the note in `frontend.md`) |
-| Designing tables, constraints, indexes or Alembic migrations | `postgresql-table-design` skill |
-| Using Postgres-specific features or tuning queries (JSONB, locks, `SKIP LOCKED`, indexes) | `postgresql-optimization` skill |
-| FastAPI dependencies, error handling and async patterns (**not** auth or folder layout: auth is server-side sessions per `security.md`, layout per `backend.md`) | `fastapi-templates` skill |
-| Writing complex TypeScript types (generics, unions, mapped types) | `typescript-advanced-types` skill |
-| Writing or reviewing any `.github/workflows/*.yml` | `github-actions-hardening` skill |
-| Writing or changing a Dockerfile | `multi-stage-dockerfile` skill |
-| Reading, starting, finishing or labelling Jira tickets | `py -3 .claude/scripts/jira.py` first (many keys per call); the `jira` MCP server (`mcp-atlassian`, tools `jira_*`) for creating issues, links and sprints, or if the script fails; the `jira-integration` skill is background reference only |
-| Starting or completing two or more Tasks together | `/bulk` |
-| Reporting overall project progress (status report, stakeholder update, "where are we") | `/project-progress` (`/sprint-status` is only the current sprint) |
-| **From Sprint 4 only:** tracing a flow across 3 or more modules or processes, checking an "only X does Y" invariant, or the impact of changing a shared module | `graphify` skill (deferred tool: code pass only, no hooks; rules in `maintenance.md` §4) |
-| Planning all sprints up front: turning the `PROJECT_PLAN.md` checklists into Jira Tasks | `/to-tickets` skill (Jira configuration in `jira-workflow.md` §3) |
-| Designing a new component, API, data model or service boundary, or weighing options for a technical decision | `system-design` and `architecture` skills (they inform; `DEVELOPMENT_LIFECYCLE.md` stays the source of truth). Record the decision with `/new-adr` |
-| Writing code against a library API (Next.js, FastAPI, SQLAlchemy, Alembic, Pydantic, TanStack Query, shadcn/ui, GitHub REST) | `context7` (look up current docs) |
-| Working with PRs, repos or Actions runs | `github` plugin / `gh` CLI |
-| Committing, pushing, opening a PR | `commit-commands` (`/commit`, `/commit-push-pr`) |
-| Reviewing a change before merging | `/code-review`, `/security-review` and the `release-safety-reviewer` agent (always for auth, RBAC, webhook, approval or token code), then `/dod-check` |
-| Writing AI provider code against Claude | built-in `claude-api` skill (see `ai.md`) |
-| Updating this file or the rules after a session | `claude-md-management` |
+| Changing any UI · checking it in a browser | `ui-ux-pro-max` · `webapp-testing` (Windows note in `frontend.md`) |
+| Designing tables or migrations · Postgres features and tuning | `postgresql-table-design` · `postgresql-optimization` |
+| FastAPI dependencies, errors, async (**not** auth or layout: `security.md`, `backend.md`) | `fastapi-templates` |
+| Any `.github/workflows/*.yml` · any Dockerfile | `github-actions-hardening` · `multi-stage-dockerfile` |
+| Coding against a library API (Next.js, FastAPI, SQLAlchemy, Alembic, Pydantic, TanStack Query, shadcn/ui, GitHub REST) | `context7` |
+| A new component, API, data model or service boundary | `system-design` / `architecture` (they inform; the guide stays the source of truth), then `/new-adr` |
+| Planning sprints up front | `/to-tickets` (Jira configuration in [docs/JIRA_PLANNING.md](docs/JIRA_PLANNING.md)) |
+| **From Sprint 4 only:** a flow across 3 or more modules, or an "only X does Y" invariant | `graphify` (code pass only; `maintenance.md` §4) |
+| AI provider code · updating this file after a session | `claude-api` (see `ai.md`) · `claude-md-management` |
+| Reviewing before the push | By tier: `git-workflow.md` § Pull requests and review tiers |
 
 ## Keep the docs in sync: mandatory
 
@@ -154,8 +135,8 @@ Every change that adds or alters project knowledge updates the matching doc **in
 | A command, script or tool in the dev loop | The **Commands** section above |
 | An application environment variable | `.env.example` and guide §14.6 |
 | An architectural decision | A new ADR via `/new-adr`; update the Architecture section above if the big picture changes |
-| Scope, dates or sprint tasks | [docs/PROJECT_PLAN.md](docs/PROJECT_PLAN.md) (tick a Task's checkbox in its own PR, before merge) and the "Current sprint" line above |
-| A sprint closes or starts | The README status banner and roadmap table, the "Current sprint" line above, the retro in `docs/retros/`, and the `v0.N.0` tag once the close PR merges (`jira-workflow.md` §7) |
+| Scope, dates or sprint tasks | [docs/PROJECT_PLAN.md](docs/PROJECT_PLAN.md) (a finished Task's tick: `jira.py tick`, in its own PR) and the "Current sprint" line above |
+| A sprint closes or starts | `jira-workflow.md` §4: README banner and roadmap, the "Current sprint" line, retro, `v0.N.0` tag after the close PR merges |
 | The data model, API, state machine or security model | The matching section of [docs/DEVELOPMENT_LIFECYCLE.md](docs/DEVELOPMENT_LIFECYCLE.md) |
 
 When something here turns out to be wrong (for example a planned command), fix it rather than working around it. Details, and the rules for regression tests and lessons, are in [maintenance.md](.claude/rules/maintenance.md).

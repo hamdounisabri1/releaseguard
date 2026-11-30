@@ -105,7 +105,7 @@ gantt
 
 ### Daily timetable
 
-Every day runs 09:00–13:00 and 14:00–20:00. Each sprint ends with a 15-minute close (self-demo, `v0.N.0` tag, retro draft). **Buffer rolls forward:** when a sprint's last Task is Done early, the next sprint starts at once (`jira-workflow.md` §7), so unused time on Thu–Fri covers the zero-buffer Saturday.
+Every day runs 09:00–13:00 and 14:00–20:00. Each sprint ends with a 15-minute close (self-demo, `v0.N.0` tag, retro draft). **Buffer rolls forward:** when a sprint's last Task is Done early, the next sprint starts at once (`jira-workflow.md` §4), so unused time on Thu–Fri covers the zero-buffer Saturday.
 
 | Day | Sprint | Time blocks → Tasks | Planned | Buffer |
 |---|---|---|---|---|
@@ -331,18 +331,18 @@ Each Task carries its estimate in hours next to its key, *(1 h)*; each sprint he
 ## 5. Work tracking
 
 ### Board
-Jira project **`SCRUM`** is the only work tracker (one board sprint plus one Epic per sprint, one Task per checklist item, everything assigned to the owner; see [`.claude/rules/jira-workflow.md`](../.claude/rules/jira-workflow.md)). Board columns: **To Do → In Progress → Done** (no In Review column: a Task stays *In Progress* until its PR is merged). GitHub is used for code, PRs and Actions runs only. A ticket moves to *In Progress* only when it meets the [Definition of Ready](DEVELOPMENT_LIFECYCLE.md#143-definition-of-ready-dor), and to *Done* only when it meets the [Definition of Done](DEVELOPMENT_LIFECYCLE.md#144-definition-of-done-dod).
+Jira project **`SCRUM`** is the only work tracker (one board sprint plus one Epic per sprint, one Task per checklist item, everything assigned to the owner; see [`.claude/rules/jira-workflow.md`](../.claude/rules/jira-workflow.md)). Board columns: **To Do → In Progress → Done** (no In Review column: a Task stays *In Progress* until its PR is merged). GitHub is used for code, PRs and Actions runs only. A ticket moves to *In Progress* only when it meets the [Definition of Ready](JIRA_PLANNING.md#definition-of-ready), and to *Done* only when it meets the [Definition of Done](DEVELOPMENT_LIFECYCLE.md#144-definition-of-done-dod).
 
 ### How the work flows
 1. **All sprints are planned once, up front.** Every sprint's Epic, its Tasks (one per checkbox below) and its board sprint are created in Jira in a single approved pass. Each key is written next to its checkbox.
 2. **Sprints run one at a time.** Only the current board sprint is active; the rest wait in the *future* state.
 3. **Every day, Claude plans the day.** In the first session of each new date, Claude picks about a day's worth of unblocked Tasks from the active sprint, labels them `today` in Jira (JQL `project = SCRUM AND labels = today`) and rewrites the "Today" block below.
 4. **Each Task starts in plan mode.** The developer opens a Task in plan mode; Claude writes the plan, and the Task moves to *In Progress* once the plan is approved.
-5. **Git per Task:** one branch and one PR per Task, branched from `main` (never stacked on another Task branch). When the developer asks to complete several Tasks in bulk, they share one branch and one PR that lists every key. Commit after each working step, push at the end of every session (with a draft PR from the first push), and the developer rebase-merges by hand once CI is green and the reviews pass (Claude never merges). Full rhythm in [`git-workflow.md`](../.claude/rules/git-workflow.md#daily-git-rhythm).
+5. **Git per Task:** one branch and one PR per Task, branched from `main` (never stacked on another Task branch). When the developer asks to complete several Tasks in bulk, they share one branch and one PR that lists every key. Claude commits after each working step, reviews before the first push, and opens the PR once the Task is done; the developer rebase-merges by hand (Claude never merges). Full steps in [`git-workflow.md`](../.claude/rules/git-workflow.md#task-lifecycle).
 6. **Done is automatic.** Claude ticks the Task's checkbox inside its own PR (`main` is protected), then moves the Task to *Done* as soon as it passes `/dod-check` and the PR is merged. When the sprint's last Task is Done, Claude closes the Epic and the board sprint, starts the next sprint, and drafts the retro.
 
 ### Today
-<!-- Claude rewrites this block in the first session of each day (jira-workflow.md §4). -->
+<!-- Claude rewrites this block in the first session of each day (jira-workflow.md §1), keys only, no prose. -->
 - **Date:** Mon 30 Nov 2026 (timetable: Sprint 4; actual: **Sprint 2 still open, about 2 days behind**)
 - **Done since the last plan:** SCRUM-36, 41, 43, 37 (bulk [#26](https://github.com/hamdounisabri1/releaseguard/pull/26), merged 30 Nov; Jira Done pending, the API token returns 401) · Sprint 1 close [#25](https://github.com/hamdounisabri1/releaseguard/pull/25) and graphify [#24](https://github.com/hamdounisabri1/releaseguard/pull/24) merged 28 Nov
 - **Today's Tasks (bulk, branch `feat/SCRUM-42-47-deploy-pipeline`):** SCRUM-42 → 44 → 45 → 47 → 46 (about 3.25 h). Then the rest of Sprint 2: SCRUM-35, 38, 39, 40 (TaskFlow repo), 52, 51, 53, 48, 49, 50
