@@ -26,7 +26,7 @@ import httpx
 import jwt
 from tenacity import (
     AsyncRetrying,
-    retry_if_exception_type,
+    retry_if_exception,
     stop_after_attempt,
     wait_exponential,
 )
@@ -57,6 +57,13 @@ class GitHubError(Exception):
 
 class GitHubTransientError(GitHubError):
     """Worth retrying: a network error, a 5xx or a rate limit."""
+
+
+class GitHubAmbiguousError(GitHubTransientError):
+    """A non-idempotent call (a dispatch) failed after it may have reached GitHub: a 5xx, a
+    timeout while waiting for the answer, or a 2xx without the expected body. The run may
+    exist, so the call must not simply be sent again.
+    """
 
 
 class GitHubPermanentError(GitHubError):
@@ -92,6 +99,11 @@ class WorkflowRun:
 
 def _segment(value: str) -> str:
     return quote(value, safe="")
+
+
+def _retry_in_place(exc: BaseException) -> bool:
+    # An ambiguous failure must never be sent again blindly: the job looks the run up instead.
+    return isinstance(exc, GitHubTransientError) and not isinstance(exc, GitHubAmbiguousError)
 
 
 def _raise_for(response: httpx.Response) -> None:
@@ -190,15 +202,19 @@ class GitHubAppClient:
         bearer: str,
         json: Mapping[str, Any] | None = None,
         params: Mapping[str, str | int] | None = None,
-        retry: bool = True,
+        idempotent: bool = True,
     ) -> httpx.Response:
-        """One call, retried in place on transient errors when ``retry``. Pass ``retry=False``
-        for calls that aren't idempotent (a dispatch whose 502 may still have started a run).
+        """One call, retried in place on transient errors.
+
+        For a call that isn't ``idempotent`` (a dispatch), only failures that prove GitHub
+        never processed the request are retried in place: a connection that never opened, a
+        429 or a rate-limit 403. Anything after the request may have been processed (a 5xx, a
+        read timeout, a dropped connection) raises ``GitHubAmbiguousError`` at once.
         """
         retrying = AsyncRetrying(
-            stop=stop_after_attempt(_ATTEMPTS if retry else 1),
+            stop=stop_after_attempt(_ATTEMPTS),
             wait=wait_exponential(multiplier=self._retry_wait, max=self._retry_wait * 4),
-            retry=retry_if_exception_type(GitHubTransientError),
+            retry=retry_if_exception(_retry_in_place),
             reraise=True,
         )
         async for attempt in retrying:
@@ -211,8 +227,14 @@ class GitHubAppClient:
                         params=params,
                         headers={"Authorization": f"Bearer {bearer}"},
                     )
+                except (httpx.ConnectError, httpx.ConnectTimeout):
+                    raise GitHubTransientError() from None  # never sent
                 except httpx.TransportError:
-                    raise GitHubTransientError() from None
+                    if idempotent:
+                        raise GitHubTransientError() from None
+                    raise GitHubAmbiguousError() from None
+                if not idempotent and response.status_code >= 500:
+                    raise GitHubAmbiguousError(response.status_code)
                 _raise_for(response)
                 return response
         raise AssertionError("unreachable")  # pragma: no cover
@@ -257,10 +279,10 @@ class GitHubAppClient:
         ref: str,
         inputs: Mapping[str, str],
     ) -> DispatchedRun:
-        """Start ``workflow_file`` on ``ref``. Never retried in place: a 5xx or a timeout may
-        still have started the run, so the failure goes back to the job, whose next attempt looks
-        the run up by name first. A 2xx without run details (an older API version) is handled
-        the same way.
+        """Start ``workflow_file`` on ``ref``. Retried in place only when the request provably
+        never reached GitHub; otherwise ``GitHubAmbiguousError`` (the run may exist), and the
+        job must look it up by name instead of dispatching again. A 2xx without run details (an
+        older API version) is ambiguous too.
         """
         response = await self._as_installation(
             installation_id,
@@ -268,23 +290,26 @@ class GitHubAppClient:
             f"/repos/{_segment(owner)}/{_segment(repo)}/actions/workflows/"
             f"{_segment(workflow_file)}/dispatches",
             json={"ref": ref, "inputs": dict(inputs)},
-            retry=False,
+            idempotent=False,
         )
         try:
             data = response.json()
             return DispatchedRun(int(data["workflow_run_id"]), str(data["html_url"]))
         except (ValueError, KeyError, TypeError):
-            raise GitHubTransientError(response.status_code) from None
+            raise GitHubAmbiguousError(response.status_code) from None
 
     async def get_run(
         self, installation_id: int, *, owner: str, repo: str, run_id: int
     ) -> WorkflowRun | None:
-        """The run, or ``None`` when GitHub doesn't know it (404)."""
+        """The run, or ``None`` when GitHub doesn't know it (404). A refused installation
+        token (uninstalled or suspended App) raises instead: that's not a missing run.
+        """
+        token = await self.installation_token(installation_id)
         try:
-            response = await self._as_installation(
-                installation_id,
+            response = await self._request(
                 "GET",
                 f"/repos/{_segment(owner)}/{_segment(repo)}/actions/runs/{int(run_id)}",
+                bearer=token,
             )
         except GitHubPermanentError as exc:
             if exc.status == 404:

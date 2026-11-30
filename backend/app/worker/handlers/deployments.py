@@ -4,7 +4,9 @@ and ``deployment.verify`` (SCRUM-46 placeholder).
 Dispatch: read what to dispatch in one short transaction → call GitHub with no transaction
 open → record the run and move Queued → Deploying in a new transaction (under the row lock).
 A retried attempt first looks for a run already named ``deploy-<id>`` (an earlier attempt may
-have dispatched it and died before recording it), so a deployment never starts two runs.
+have dispatched it and died before recording it). After an attempt whose outcome is unknown
+(``GitHubAmbiguousError``: a 5xx or timeout once the request was sent), later attempts only look
+the run up and never dispatch again, so a deployment never starts two runs.
 """
 
 import asyncio
@@ -16,7 +18,12 @@ from app.core.logging import get_logger
 from app.schemas.jobs import DeploymentJobPayload
 from app.services import deployment_service
 from app.services.deployment_service import DispatchImpossibleError, DispatchTarget, RunLookup
-from app.services.github_client import DispatchedRun, GitHubAppClient, GitHubPermanentError
+from app.services.github_client import (
+    DispatchedRun,
+    GitHubAmbiguousError,
+    GitHubAppClient,
+    GitHubPermanentError,
+)
 from app.worker.runner import ClaimedJob, JobContext, JobSpec
 
 logger = get_logger(__name__)
@@ -70,8 +77,13 @@ def dispatch_spec(github: GitHubAppClient) -> JobSpec:
         if target is None:
             return  # dispatched by an earlier attempt, or no longer queued
 
+        # An earlier attempt may have started the run: from then on only look it up (the runs
+        # list can lag a few seconds; each retry waits longer), never dispatch a second run.
+        possibly_dispatched = job.last_error == GitHubAmbiguousError.__name__
         try:
             run = await _existing_run(github, target) if job.attempt > 1 else None
+            if run is None and possibly_dispatched:
+                raise GitHubAmbiguousError()
             if run is None:
                 run = await github.dispatch_workflow(
                     target.installation_id,
@@ -138,12 +150,19 @@ def reconcile_spec(github: GitHubAppClient, *, dispatch_timeout: timedelta) -> J
         lookup = await asyncio.to_thread(read)
         if lookup is None:
             return
-        run = await github.get_run(
-            lookup.installation_id,
-            owner=lookup.owner,
-            repo=lookup.repo,
-            run_id=lookup.workflow_run_id,
-        )
+        try:
+            run = await github.get_run(
+                lookup.installation_id,
+                owner=lookup.owner,
+                repo=lookup.repo,
+                run_id=lookup.workflow_run_id,
+            )
+        except GitHubPermanentError as exc:
+            # No access any more (uninstalled, suspended): the deploy timeout sweep ends it.
+            logger.warning(
+                "reconcile refused by GitHub", deployment_id=str(deployment_id), status=exc.status
+            )
+            return
 
         def write() -> str:
             with context.session() as db:

@@ -65,3 +65,18 @@ def list_stuck_deploying(
         .order_by(Deployment.dispatched_at)
         .limit(limit)
     ).all()
+
+
+def list_overdue_deploying(
+    db: Session, *, dispatched_before: datetime, limit: int = 100
+) -> Sequence[Deployment]:
+    """Deploying deployments dispatched before ``dispatched_before`` (the deploy timeout)."""
+    return db.scalars(
+        select(Deployment)
+        .where(
+            Deployment.status == DeploymentStatus.DEPLOYING.value,
+            func.coalesce(Deployment.dispatched_at, Deployment.created_at) < dispatched_before,
+        )
+        .order_by(Deployment.dispatched_at)
+        .limit(limit)
+    ).all()
