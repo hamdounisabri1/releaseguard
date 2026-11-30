@@ -54,9 +54,9 @@ def _test_router() -> APIRouter:
     async def echo() -> dict[str, bool]:
         return {"ok": True}
 
-    # The webhook endpoint is CSRF-exempt (its real handler arrives with SCRUM-45), plus methods
-    # and paths next to it that must stay protected. POST /releases/ci is the real route.
-    @router.api_route("/github/webhooks", methods=["POST", "PUT"], include_in_schema=False)
+    # Methods and paths next to the CSRF-exempt webhook route (the real POST handler wins) that
+    # must stay protected.
+    @router.api_route("/github/webhooks", methods=["PUT"], include_in_schema=False)
     async def webhooks() -> dict[str, bool]:
         return {"ok": True}
 

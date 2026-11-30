@@ -142,7 +142,7 @@ async def test_cookieless_endpoints_are_exempt(client: AsyncClient, path: str) -
     response = await client.post(path, headers={"Origin": "https://evil.example"})
     no_origin = await client.post(path)
 
-    # Past the Origin check: the stub webhook answers 200, /releases/ci asks for its OIDC token.
+    # Past the Origin check: each asks for its own credential (signature, OIDC token).
     for result in (response, no_origin):
         assert result.status_code in (200, 401), result.text
         assert "csrf_origin_mismatch" not in result.text

@@ -9,7 +9,7 @@ from functools import lru_cache
 from pathlib import Path
 from typing import Annotated, Literal, Self
 
-from pydantic import Field, field_validator, model_validator
+from pydantic import Field, SecretStr, field_validator, model_validator
 from pydantic_settings import BaseSettings, NoDecode, SettingsConfigDict
 
 from app.core.security import normalize_origin
@@ -82,6 +82,8 @@ class Settings(BaseSettings):
     # the settings object.
     github_app_private_key_path: str | None = Field(default=None, min_length=1)
     github_api_url: str = "https://api.github.com"
+    # HMAC secret of the App's webhook (API). Unset: every delivery is refused (fails closed).
+    github_webhook_secret: SecretStr | None = None
 
     @field_validator("site_origin")
     @classmethod
@@ -117,7 +119,9 @@ class Settings(BaseSettings):
         except ValueError:
             raise ValueError("each entry must be an IP address or CIDR network") from None
 
-    @field_validator("github_app_id", "github_app_private_key_path", mode="before")
+    @field_validator(
+        "github_app_id", "github_app_private_key_path", "github_webhook_secret", mode="before"
+    )
     @classmethod
     def _blank_is_unset(cls, value: object) -> object:
         # .env.example ships `GITHUB_APP_ID=` empty: that means "not configured", not an error.

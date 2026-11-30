@@ -131,14 +131,14 @@ Use forward slashes in the path. Close the terminal from step 2.
 | Install | Node only (`npx`) | `winget install Cloudflare.cloudflared` |
 
 ### Start
-Two terminals. Before the backend's webhook endpoint exists (SCRUM-45), the stand-in receiver [`infra/scripts/webhook_echo.py`](../infra/scripts/webhook_echo.py) listens on the same path. It logs only event, delivery id, action, size and the HMAC result, never the body or the secret.
+Two terminals. The receiver is the backend's own endpoint (SCRUM-45), which reads `GITHUB_WEBHOOK_SECRET` from `.env` and answers `{"outcome": …}` for every signed delivery (401 for a bad signature). The stand-in [`infra/scripts/webhook_echo.py`](../infra/scripts/webhook_echo.py) still works for checking the tunnel alone: it logs only event, delivery id, action, size and the HMAC result, never the body or the secret.
 
 ```powershell
 # Terminal 1: the receiver on http://127.0.0.1:8000/api/v1/github/webhooks
-#   now:   the stand-in (paste the webhook secret only into this terminal's environment)
-$env:GITHUB_WEBHOOK_SECRET = "<value from your .env>"; py -3 infra/scripts/webhook_echo.py
-#   later: the real backend instead (SCRUM-45+), which reads the secret from .env
-#   cd backend; uv run uvicorn app.main:app --reload
+#   the backend, which reads the secret from .env
+cd backend; uv run uvicorn app.main:app --reload --no-proxy-headers
+#   or, to check the tunnel alone, the stand-in (paste the secret only into this terminal)
+#   $env:GITHUB_WEBHOOK_SECRET = "<value from your .env>"; py -3 infra/scripts/webhook_echo.py
 
 # Terminal 2: the tunnel (pinned client version; Node is enough, no global install)
 npx -y smee-client@5.0.0 --url https://smee.io/<your-channel> --target http://127.0.0.1:8000/api/v1/github/webhooks

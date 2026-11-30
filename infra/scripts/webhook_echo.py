@@ -1,8 +1,8 @@
 """Development stand-in for the GitHub webhook endpoint (SCRUM-9).
 
-Listens on http://127.0.0.1:8000/api/v1/github/webhooks, the same path the real
-endpoint will use (SCRUM-45), so the smee tunnel can be tested before the backend
-exists. Stop it (Ctrl+C) before starting the backend on port 8000.
+Listens on http://127.0.0.1:8000/api/v1/github/webhooks, the path of the real
+endpoint (the backend serves it since SCRUM-45), so the smee tunnel can be checked
+without the backend. Stop it (Ctrl+C) before starting the backend on port 8000.
 
 For each POST it logs only metadata: event, delivery id, action, body size and the
 HMAC result. It never logs the body, headers or the secret.

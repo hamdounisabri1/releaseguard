@@ -146,6 +146,23 @@ export interface paths {
         patch: operations["update_environment_api_v1_environments__environment_id__patch"];
         trace?: never;
     };
+    "/api/v1/github/webhooks": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** GitHub App webhook (HMAC-signed; `workflow_run` moves deployments) */
+        post: operations["github_webhook_api_v1_github_webhooks_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/integrations": {
         parameters: {
             query?: never;
@@ -756,6 +773,15 @@ export interface components {
              * Format: uuid
              */
             id: string;
+        };
+        /**
+         * WebhookAck
+         * @description What ReleaseGuard did with a delivery (``applied``, ``duplicate``, ``ignored_event``,
+         *     ``unmatched``, ``mismatch``, ``noted``, ``ignored_state``, ``malformed``).
+         */
+        WebhookAck: {
+            /** Outcome */
+            outcome: string;
         };
         /** WorkspaceOut */
         WorkspaceOut: {
@@ -1425,6 +1451,62 @@ export interface operations {
                 };
             };
             /** @description Validation error. */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    github_webhook_api_v1_github_webhooks_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WebhookAck"];
+                };
+            };
+            /** @description Missing or invalid signature. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Forbidden (role, or foreign `Origin`). */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Body over 1 MB. */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Missing delivery headers. */
             422: {
                 headers: {
                     [name: string]: unknown;
