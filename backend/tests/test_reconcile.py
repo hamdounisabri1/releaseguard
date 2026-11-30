@@ -3,7 +3,6 @@ read from the API and applied; a run GitHub never heard of fails it with ``run_n
 after ``DISPATCH_TIMEOUT_SECONDS``.
 """
 
-from collections.abc import Iterator
 from contextlib import nullcontext
 from datetime import UTC, datetime, timedelta
 
@@ -22,18 +21,12 @@ from app.worker.handlers.deployments import reconcile_spec
 from app.worker.runner import Worker, WorkerConfig
 from app.worker.sweeps import deploy_timeouts, reconcile_runs
 from tests.factories import Pipeline, make_deployment, make_pipeline
-from tests.github_fakes import API, make_client, run_json, token_route
+from tests.github_fakes import make_client, run_json, token_route
 
 QUIET = timedelta(minutes=5)
 TIMEOUT = timedelta(minutes=10)
 RUN_ID = 777
 CONFIG = WorkerConfig(lease_seconds=60)
-
-
-@pytest.fixture
-def gh() -> Iterator[respx.MockRouter]:
-    with respx.mock(base_url=API, assert_all_called=False) as router:
-        yield router
 
 
 class Clock:

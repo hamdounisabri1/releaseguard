@@ -1,6 +1,7 @@
 """A local JWKS and token signer standing in for GitHub's OIDC provider (no network in tests)."""
 
 import json
+import time
 from functools import lru_cache
 from typing import Any
 
@@ -9,6 +10,9 @@ from cryptography.hazmat.primitives.asymmetric import rsa
 from jwt import PyJWK, PyJWKSet
 from jwt.algorithms import RSAAlgorithm
 from jwt.exceptions import PyJWKClientError
+
+from app.core.oidc import GITHUB_OIDC_ISSUER
+from app.models import Application
 
 KID = "test-key"
 
@@ -38,3 +42,36 @@ class LocalKeys:
     def sign(self, claims: dict[str, Any], *, kid: str = KID, other_key: bool = False) -> str:
         key = _private_key("attacker") if other_key else self.private
         return jwt.encode(claims, key, algorithm="RS256", headers={"kid": kid})
+
+
+# --- GitHub Actions claims ------------------------------------------------------------------
+
+AUDIENCE = "releaseguard-test"
+SHA = "3f786850e387550fdab836ed7e6dc881de23001b"
+RUN_ID = 4242
+
+
+def ci_claims(application: Application, **overrides: Any) -> dict[str, Any]:
+    """The claims GitHub puts in a CI token for ``application``'s ``ci.yml`` on ``main``.
+
+    Any claim can be overridden or added; an override of ``None`` drops that claim.
+    """
+    now = int(time.time())
+    repository = f"{application.repository_owner}/{application.repository_name}"
+    claims: dict[str, Any] = {
+        "iss": GITHUB_OIDC_ISSUER,
+        "aud": AUDIENCE,
+        "iat": now,
+        "nbf": now,
+        "exp": now + 300,
+        "repository": repository,
+        "repository_id": str(application.repository_id),  # GitHub sends ids as strings
+        "workflow_ref": f"{repository}/.github/workflows/ci.yml@refs/heads/main",
+        "ref": "refs/heads/main",
+        "sha": SHA,
+        "run_id": str(RUN_ID),
+        "actor": "octocat",
+        "event_name": "push",
+    }
+    claims.update(overrides)
+    return {key: value for key, value in claims.items() if value is not None}

@@ -17,7 +17,7 @@ from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from app.api.deps import get_oidc_verifier
-from app.core.oidc import GITHUB_OIDC_ISSUER, OidcVerifier
+from app.core.oidc import OidcVerifier
 from app.core.permissions import Role
 from app.models import Application, AuditLog, Deployment, Job, Release, Workspace
 from app.models.enums import ActorType, ApplicationStatus, DeploymentStatus, EnvironmentType
@@ -31,14 +31,11 @@ from tests.factories import (
     make_workspace,
     make_workspace_user,
 )
-from tests.oidc_keys import KID, LocalKeys
+from tests.oidc_keys import AUDIENCE, KID, RUN_ID, SHA, LocalKeys, ci_claims
 
-AUDIENCE = "releaseguard-test"
 CI = "/api/v1/releases/ci"
 MANUAL = "/api/v1/releases"
 ORIGIN = {"Origin": SITE_ORIGIN}
-SHA = "3f786850e387550fdab836ed7e6dc881de23001b"
-RUN_ID = 4242
 KEYS = LocalKeys()
 
 
@@ -61,28 +58,6 @@ def _app(db: Session, workspace: Workspace | None = None) -> Application:
     application.repository_id = uuid.uuid4().int % 10**9 + 1
     db.flush()
     return application
-
-
-def _claims(application: Application, **overrides: Any) -> dict[str, Any]:
-    now = int(time.time())
-    repository = f"{application.repository_owner}/{application.repository_name}"
-    claims: dict[str, Any] = {
-        "iss": GITHUB_OIDC_ISSUER,
-        "aud": AUDIENCE,
-        "iat": now,
-        "nbf": now,
-        "exp": now + 300,
-        "repository": repository,
-        "repository_id": str(application.repository_id),  # GitHub sends ids as strings
-        "workflow_ref": f"{repository}/.github/workflows/ci.yml@refs/heads/main",
-        "ref": "refs/heads/main",
-        "sha": SHA,
-        "run_id": str(RUN_ID),
-        "actor": "octocat",
-        "event_name": "push",
-    }
-    claims.update(overrides)
-    return {key: value for key, value in claims.items() if value is not None}
 
 
 def _body(**overrides: Any) -> dict[str, Any]:
@@ -110,7 +85,7 @@ async def _post_ci(
     claims: dict[str, Any] | None = None,
     **body: Any,
 ) -> Any:
-    token = KEYS.sign(claims if claims is not None else _claims(application))
+    token = KEYS.sign(claims if claims is not None else ci_claims(application))
     return await client.post(CI, json=_body(**body), headers=_bearer(token))
 
 
@@ -154,7 +129,7 @@ async def test_a_valid_token_registers_the_release(ci_client: AsyncClient, db: S
 async def test_a_release_from_a_tag_is_accepted(ci_client: AsyncClient, db: Session) -> None:
     application = _app(db)
     repository = f"{application.repository_owner}/{application.repository_name}"
-    claims = _claims(
+    claims = ci_claims(
         application,
         workflow_ref=f"{repository}/.github/workflows/ci.yml@refs/tags/v1.4.0",
         ref="refs/tags/v1.4.0",
@@ -212,19 +187,19 @@ async def test_the_same_version_with_another_digest_is_409(
 
 def _expired(application: Application) -> str:
     now = int(time.time())
-    return KEYS.sign(_claims(application, iat=now - 900, nbf=now - 900, exp=now - 120))
+    return KEYS.sign(ci_claims(application, iat=now - 900, nbf=now - 900, exp=now - 120))
 
 
 TOKENS: dict[str, Callable[[Application], str]] = {
     "expired": _expired,
-    "wrong_audience": lambda a: KEYS.sign(_claims(a, aud="another-service")),
-    "wrong_issuer": lambda a: KEYS.sign(_claims(a, iss="https://evil.example")),
-    "foreign_signature": lambda a: KEYS.sign(_claims(a), other_key=True),
-    "unknown_key_id": lambda a: KEYS.sign(_claims(a), kid="rotated-away"),
-    "missing_repository_id": lambda a: KEYS.sign(_claims(a, repository_id=None)),
-    "missing_exp": lambda a: KEYS.sign(_claims(a, exp=None)),
-    "missing_ref": lambda a: KEYS.sign(_claims(a, ref=None)),
-    "alg_none": lambda a: jwt.encode(_claims(a), "", algorithm="none", headers={"kid": KID}),
+    "wrong_audience": lambda a: KEYS.sign(ci_claims(a, aud="another-service")),
+    "wrong_issuer": lambda a: KEYS.sign(ci_claims(a, iss="https://evil.example")),
+    "foreign_signature": lambda a: KEYS.sign(ci_claims(a), other_key=True),
+    "unknown_key_id": lambda a: KEYS.sign(ci_claims(a), kid="rotated-away"),
+    "missing_repository_id": lambda a: KEYS.sign(ci_claims(a, repository_id=None)),
+    "missing_exp": lambda a: KEYS.sign(ci_claims(a, exp=None)),
+    "missing_ref": lambda a: KEYS.sign(ci_claims(a, ref=None)),
+    "alg_none": lambda a: jwt.encode(ci_claims(a), "", algorithm="none", headers={"kid": KID}),
     "not_a_jwt": lambda a: "not.a.jwt",
 }
 
@@ -321,7 +296,7 @@ async def test_a_token_bound_to_something_else_is_403_and_writes_nothing(
     ci_client: AsyncClient, db: Session, case: str
 ) -> None:
     application = _app(db)
-    claims = _claims(application, **_binding_cases(application)[case])
+    claims = ci_claims(application, **_binding_cases(application)[case])
     before = _counts(db)
 
     response = await _post_ci(ci_client, application, claims=claims)
@@ -335,7 +310,7 @@ async def test_an_archived_application_gets_no_ci_releases(
     ci_client: AsyncClient, db: Session
 ) -> None:
     application = _app(db)
-    claims = _claims(application)
+    claims = ci_claims(application)
     application.status = ApplicationStatus.ARCHIVED.value
     db.flush()
 

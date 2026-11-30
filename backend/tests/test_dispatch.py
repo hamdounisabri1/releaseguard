@@ -3,7 +3,6 @@ exhausted retries → Failed (``dispatch_failed``), refusals, and no double disp
 """
 
 import json
-from collections.abc import Iterator
 from contextlib import nullcontext
 from datetime import UTC, datetime, timedelta
 
@@ -32,12 +31,6 @@ class Clock:
 
     def __call__(self) -> datetime:
         return self.now
-
-
-@pytest.fixture
-def gh() -> Iterator[respx.MockRouter]:
-    with respx.mock(base_url=API, assert_all_called=False) as router:
-        yield router
 
 
 def _queued(db: Session, pipeline: Pipeline) -> Deployment:
