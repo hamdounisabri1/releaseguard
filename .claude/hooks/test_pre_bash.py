@@ -99,7 +99,17 @@ def test_blocks_merging_from_the_shell(command: str) -> None:
 def test_merge_regex_has_no_catastrophic_backtracking() -> None:
     import time
 
-    for evil in ("gh " + "-a " * 5000 + "x", "gh " + "--a=b " * 5000, "; gh " * 3000, "/" * 20000):
+    for evil in (
+        "gh " + "-a " * 5000 + "x",
+        "gh " + "--a=b " * 5000,
+        "; gh " * 3000,
+        "/" * 20000,
+        ";" * 50000,
+        "(a/" * 20000,
+        ";" + "a;/" * 20000,
+        "&a/" * 20000,
+        ";'" + "a/" * 25000,
+    ):
         start = time.perf_counter()
         pre_bash.GH_MERGE.search(evil)
         assert time.perf_counter() - start < 0.5
