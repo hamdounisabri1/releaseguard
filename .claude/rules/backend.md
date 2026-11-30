@@ -23,6 +23,7 @@ paths:
 - Follow-up jobs from `transition()`: `queued` → dispatch job; `verifying` → verification job and `environments.current_deployment_id = deployment.id`; `failed`/`unhealthy` → AI analysis job (if AI is enabled).
 - An invalid transition raises a domain error, which maps to **409**. Terminal states never change. A retry or rollback creates a **new** deployment.
 - Cancel is allowed only in `awaiting_approval` and `queued`.
+- **Code:** `app/services/deployment_service.py` (`ALLOWED_TRANSITIONS`, `transition()`, `create_deployment()`, which maps the index violation to 409 `environment_busy`); callers lock the row first with `repositories.deployments.get_for_update`. Follow-up jobs are deduped per deployment and kind (`deployment.dispatch:<id>`, `deployment.verify:<id>`).
 
 ## Approvals, concurrency and dispatch
 - Request preconditions: the release has a digest and a **Succeeded deployment in the policy's `promote_from` environment**; the requester has the role. Store `policy_snapshot`, `approval_expires_at` and `base_deployment_id` on the deployment.

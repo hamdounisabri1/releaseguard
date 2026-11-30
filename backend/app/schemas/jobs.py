@@ -13,6 +13,9 @@ from pydantic import BaseModel, ConfigDict
 
 class JobKind(StrEnum):
     VERIFY_GITHUB_INSTALLATION = "github.verify_installation"
+    # Enqueued by ``deployment_service`` when a deployment enters Queued / Verifying.
+    DISPATCH_DEPLOYMENT = "deployment.dispatch"
+    VERIFY_DEPLOYMENT = "deployment.verify"
 
 
 class JobPayload(BaseModel):
@@ -21,3 +24,7 @@ class JobPayload(BaseModel):
 
 class VerifyInstallationPayload(JobPayload):
     integration_id: uuid.UUID
+
+
+class DeploymentJobPayload(JobPayload):
+    deployment_id: uuid.UUID
