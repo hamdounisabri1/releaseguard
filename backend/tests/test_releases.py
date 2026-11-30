@@ -13,13 +13,13 @@ from fastapi import FastAPI
 from httpx import AsyncClient
 from jwt import PyJWK
 from jwt.exceptions import PyJWKClientConnectionError
-from sqlalchemy import func, select
+from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.api.deps import get_oidc_verifier
 from app.core.oidc import OidcVerifier
 from app.core.permissions import Role
-from app.models import Application, AuditLog, Deployment, Job, Release, Workspace
+from app.models import Application, AuditLog, Deployment, Job, Workspace
 from app.models.enums import ActorType, ApplicationStatus, DeploymentStatus, EnvironmentType
 from tests.conftest import SITE_ORIGIN, client_for, sign_in
 from tests.factories import (
@@ -32,6 +32,7 @@ from tests.factories import (
     make_workspace_user,
 )
 from tests.oidc_keys import AUDIENCE, KID, RUN_ID, SHA, LocalKeys, ci_claims
+from tests.snapshots import table_counts
 
 CI = "/api/v1/releases/ci"
 MANUAL = "/api/v1/releases"
@@ -89,13 +90,6 @@ async def _post_ci(
     return await client.post(CI, json=_body(**body), headers=_bearer(token))
 
 
-def _counts(db: Session) -> tuple[int, int]:
-    return (
-        db.scalar(select(func.count()).select_from(Release)) or 0,
-        db.scalar(select(func.count()).select_from(AuditLog)) or 0,
-    )
-
-
 # --- CI: success, replay, conflicts ---------------------------------------------------------
 
 
@@ -144,14 +138,14 @@ async def test_a_release_from_a_tag_is_accepted(ci_client: AsyncClient, db: Sess
 async def test_one_ci_run_registers_one_version(ci_client: AsyncClient, db: Session) -> None:
     application = _app(db)
     await _post_ci(ci_client, application)
-    before = _counts(db)
+    before = table_counts(db)
 
     # The same run's token (valid for minutes) reused for another version and digest.
     response = await _post_ci(ci_client, application, version="6.6.6", image_digest=digest("x"))
 
     assert response.status_code == 409
     assert response.json()["error"]["code"] == "release_version_exists"
-    assert _counts(db) == before
+    assert table_counts(db) == before
 
 
 async def test_a_ci_retry_of_the_same_build_returns_the_release(
@@ -159,13 +153,13 @@ async def test_a_ci_retry_of_the_same_build_returns_the_release(
 ) -> None:
     application = _app(db)
     first = await _post_ci(ci_client, application)
-    before = _counts(db)
+    before = table_counts(db)
 
     again = await _post_ci(ci_client, application)
 
     assert again.status_code == 200
     assert again.json()["id"] == first.json()["id"]
-    assert _counts(db) == before  # no second row, no second audit entry
+    assert table_counts(db) == before  # no second row, no second audit entry
 
 
 async def test_the_same_version_with_another_digest_is_409(
@@ -173,13 +167,13 @@ async def test_the_same_version_with_another_digest_is_409(
 ) -> None:
     application = _app(db)
     await _post_ci(ci_client, application)
-    before = _counts(db)
+    before = table_counts(db)
 
     response = await _post_ci(ci_client, application, image_digest=digest("rebuilt"))
 
     assert response.status_code == 409
     assert response.json()["error"]["code"] == "release_version_exists"
-    assert _counts(db) == before
+    assert table_counts(db) == before
 
 
 # --- CI: the token itself (401) -------------------------------------------------------------
@@ -209,14 +203,14 @@ async def test_a_bad_token_is_401_and_writes_nothing(
     ci_client: AsyncClient, db: Session, case: str
 ) -> None:
     application = _app(db)
-    before = _counts(db)
+    before = table_counts(db)
 
     response = await ci_client.post(CI, json=_body(), headers=_bearer(TOKENS[case](application)))
 
     assert response.status_code == 401, response.text
     assert response.json()["error"]["code"] == "invalid_oidc_token"
     assert response.headers["www-authenticate"] == "Bearer"
-    assert _counts(db) == before
+    assert table_counts(db) == before
 
 
 async def test_no_token_is_401_before_the_body_is_looked_at(
@@ -237,7 +231,7 @@ async def test_without_a_configured_audience_every_token_is_refused(
         response = await _post_ci(client, application)
 
     assert response.status_code == 401
-    assert _counts(db)[0] == 0
+    assert table_counts(db)["releases"] == 0
 
 
 async def test_an_unreachable_jwks_is_503(db_app: FastAPI, db: Session) -> None:
@@ -297,13 +291,13 @@ async def test_a_token_bound_to_something_else_is_403_and_writes_nothing(
 ) -> None:
     application = _app(db)
     claims = ci_claims(application, **_binding_cases(application)[case])
-    before = _counts(db)
+    before = table_counts(db)
 
     response = await _post_ci(ci_client, application, claims=claims)
 
     assert response.status_code == 403, response.text
     assert response.json()["error"]["code"] == "oidc_binding_mismatch"
-    assert _counts(db) == before
+    assert table_counts(db) == before
 
 
 async def test_an_archived_application_gets_no_ci_releases(
@@ -326,13 +320,13 @@ async def test_a_repository_bound_in_two_workspaces_is_ambiguous(
     twin = make_application(db, make_workspace(db))
     twin.repository_id = application.repository_id
     db.flush()
-    before = _counts(db)
+    before = table_counts(db)
 
     response = await _post_ci(ci_client, application)
 
     assert response.status_code == 409
     assert response.json()["error"]["code"] == "repository_ambiguous"
-    assert _counts(db) == before
+    assert table_counts(db) == before
 
 
 # --- CI: body validation (422) --------------------------------------------------------------
@@ -357,12 +351,12 @@ async def test_a_malformed_ci_body_is_422(
     ci_client: AsyncClient, db: Session, override: dict[str, Any]
 ) -> None:
     application = _app(db)
-    before = _counts(db)
+    before = table_counts(db)
 
     response = await _post_ci(ci_client, application, **override)
 
     assert response.status_code == 422, response.text
-    assert _counts(db) == before
+    assert table_counts(db) == before
 
 
 # --- Manual registration --------------------------------------------------------------------
@@ -406,23 +400,23 @@ async def test_reviewer_or_viewer_cannot_register_a_release(
     workspace = make_workspace(db)
     _as(db_client, db, role, workspace)
     application = make_application(db, workspace)
-    before = _counts(db)
+    before = table_counts(db)
 
     response = await db_client.post(MANUAL, json=_manual_body(application), headers=ORIGIN)
 
     assert response.status_code == 403
-    assert _counts(db) == before
+    assert table_counts(db) == before
 
 
 async def test_another_workspaces_application_is_404(db_client: AsyncClient, db: Session) -> None:
     _as(db_client, db, Role.ADMIN, make_workspace(db))
     foreign = make_application(db, make_workspace(db))
-    before = _counts(db)
+    before = table_counts(db)
 
     response = await db_client.post(MANUAL, json=_manual_body(foreign), headers=ORIGIN)
 
     assert response.status_code == 404
-    assert _counts(db) == before
+    assert table_counts(db) == before
 
 
 async def test_an_archived_application_is_409(db_client: AsyncClient, db: Session) -> None:
@@ -443,7 +437,7 @@ async def test_a_duplicate_manual_version_is_409(db_client: AsyncClient, db: Ses
     _as(db_client, db, Role.DEVELOPER, workspace)
     application = make_application(db, workspace)
     existing = make_release(db, application, version="2.0.0")
-    before = _counts(db)
+    before = table_counts(db)
 
     response = await db_client.post(
         MANUAL,
@@ -453,7 +447,7 @@ async def test_a_duplicate_manual_version_is_409(db_client: AsyncClient, db: Ses
 
     assert response.status_code == 409
     assert response.json()["error"]["code"] == "release_version_exists"
-    assert _counts(db) == before
+    assert table_counts(db) == before
 
 
 async def test_a_manual_release_needs_a_digest(db_client: AsyncClient, db: Session) -> None:

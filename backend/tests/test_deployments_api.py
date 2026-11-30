@@ -29,6 +29,7 @@ from tests.factories import (
     make_workspace,
     make_workspace_user,
 )
+from tests.snapshots import table_counts
 
 URL = "/api/v1/deployments"
 ORIGIN = {"Origin": SITE_ORIGIN}
@@ -179,6 +180,7 @@ async def test_a_busy_environment_is_409(db_client: AsyncClient, db: Session) ->
         db, make_release(db, application), environments[E.DEVELOPMENT], DeploymentStatus.QUEUED
     )
     _as(db_client, db, application.workspace_id, Role.DEVELOPER)
+    before = table_counts(db)
 
     response = await db_client.post(
         URL, json=_body(release, environments[E.DEVELOPMENT]), headers=ORIGIN
@@ -186,6 +188,7 @@ async def test_a_busy_environment_is_409(db_client: AsyncClient, db: Session) ->
 
     assert response.status_code == 409
     assert response.json()["error"]["code"] == "environment_busy"
+    assert table_counts(db) == before  # refused by the index: no deployment, event, audit or job
 
 
 async def test_an_archived_application_is_409(db_client: AsyncClient, db: Session) -> None:

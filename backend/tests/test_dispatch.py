@@ -83,6 +83,14 @@ def _fresh(db: Session, deployment: Deployment) -> Deployment:
     return row
 
 
+def _moves(db: Session, deployment: Deployment) -> list[tuple[str | None, str]]:
+    """Every (from, to) recorded for ``deployment``, sorted (one test transaction shares now())."""
+    events = db.scalars(
+        select(DeploymentEvent).where(DeploymentEvent.deployment_id == deployment.id)
+    )
+    return sorted(((e.from_status, e.to_status) for e in events), key=lambda m: m[0] or "")
+
+
 def _job(db: Session, deployment: Deployment) -> Job:
     return db.scalars(
         select(Job).where(Job.dedupe_key == f"deployment.dispatch:{deployment.id}")
@@ -148,7 +156,13 @@ async def test_a_dispatch_that_keeps_failing_is_retried_then_fails_the_deploymen
 
     row = _fresh(db, deployment)
     assert (row.status, row.error_code) == ("failed", "dispatch_failed")
+    assert row.workflow_run_id is None and row.dispatched_at is None
     assert _job(db, deployment).status == JobStatus.DEAD.value
+    # Never Deploying, one Failed event, and no job beyond the dead dispatch.
+    assert _moves(db, deployment) == [(None, "queued"), ("queued", "failed")]
+    assert db.scalars(select(Job.kind).where(Job.workspace_id == row.workspace_id)).all() == [
+        JobKind.DISPATCH_DEPLOYMENT.value
+    ]
     # A connection that never opened is provably unsent: retried in place (3 tries per attempt).
     assert dispatch.call_count == 15
 

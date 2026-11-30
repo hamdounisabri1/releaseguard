@@ -36,6 +36,7 @@ Each needs at least one test: GitHub dispatch timeout (retried, then consistent 
   - An autouse fixture (`tests/network_guard.py`, wired in `conftest.py`) refuses resolution of, and connections to, anything but loopback, so a forgotten route fails the test with `OutboundNetworkBlockedError` rather than reaching GitHub.
   - Take GitHub routes from the shared `gh` fixture (`conftest.py`, `respx` on `API`, unmatched requests fail) and builders from `tests/github_fakes.py`; don't define a per-file `gh`.
   - Mint CI OIDC tokens with `LocalKeys().sign(ci_claims(application, **overrides))` (`tests/oidc_keys.py`): any claim can be overridden or added, and `None` drops it.
+- **A refusal writes nothing:** every refused request (bad signature, bad or mis-bound token, duplicate delivery, invalid transition, 409) takes `before = table_counts(db)` (`tests/snapshots.py`: releases, deployments, events, audit, jobs, deliveries) and asserts it unchanged afterwards. A row the refusal must keep (the delivery recorded for de-duplication) is popped and checked on its own.
 - Use real Postgres (CI service container), not SQLite. Partial unique indexes, triggers, `SKIP LOCKED` and constraints must actually run.
 - Test the worker by calling the job runner and sweeps directly (one iteration at a time) with a frozen clock; don't sleep in tests.
 - Name tests after the behavior: `test_reviewer_from_other_workspace_cannot_approve`.
