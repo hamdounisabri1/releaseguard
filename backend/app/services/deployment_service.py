@@ -384,3 +384,58 @@ def fail_dispatch(
 
 # How far before the deployment's creation a retried dispatch looks for its run (clock skew).
 RUN_SEARCH_SKEW = timedelta(minutes=2)
+
+
+# --- Run results (webhook and reconcile, SCRUM-45/47) -----------------------------------------
+
+# GitHub conclusions with their own error code; every other non-success one is ``run_failed``.
+_CONCLUSION_ERRORS: Mapping[str, DeploymentErrorCode] = MappingProxyType(
+    {"cancelled": DeploymentErrorCode.RUN_CANCELLED}
+)
+_KNOWN_CONCLUSIONS = frozenset(
+    {
+        "success",
+        "failure",
+        "cancelled",
+        "timed_out",
+        "action_required",
+        "neutral",
+        "skipped",
+        "stale",
+        "startup_failure",
+    }
+)
+
+
+def apply_run_result(
+    db: Session,
+    deployment: Deployment,
+    conclusion: str | None,
+    *,
+    source: EventSource,
+    now: datetime | None = None,
+) -> None:
+    """A finished run moves a Deploying deployment on: ``success`` → Verifying; ``cancelled`` →
+    Failed (``run_cancelled``); anything else → Failed (``run_failed``). The caller holds the
+    row lock and has checked the run belongs to this deployment.
+    """
+    actor = Actor.system(deployment.workspace_id)
+    # Only known values reach the event and audit rows (the payload is GitHub's, but bounded).
+    shown = conclusion if conclusion in _KNOWN_CONCLUSIONS else "unknown"
+    details = {"conclusion": shown, "workflow_run_id": deployment.workflow_run_id}
+    if conclusion == "success":
+        transition(
+            db, deployment, S.VERIFYING, actor=actor, source=source, details=details, now=now
+        )
+        return
+    transition(
+        db,
+        deployment,
+        S.FAILED,
+        actor=actor,
+        source=source,
+        details=details,
+        error_code=_CONCLUSION_ERRORS.get(shown, DeploymentErrorCode.RUN_FAILED),
+        error_summary=f"The deploy run finished with conclusion '{shown}'.",
+        now=now,
+    )

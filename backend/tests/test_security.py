@@ -75,6 +75,12 @@ BODIES: dict[tuple[str, str], dict[str, Any] | None] = {
         "image_digest": "sha256:" + "b" * 64,
         "workflow_run_id": 1,
     },
+    # Unsigned: the sweep checks a session or cookie is no substitute for the signature.
+    ("POST", "/api/v1/github/webhooks"): {
+        "action": "completed",
+        "workflow_run": {"id": 1, "display_title": "deploy-x", "path": "x"},
+        "repository": {"id": 1},
+    },
 }
 
 

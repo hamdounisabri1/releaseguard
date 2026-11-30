@@ -17,7 +17,8 @@ ReleaseGuard has authority over production releases. These rules apply to all co
 - Session secrets, GitHub App private key, webhook secret and AI key are **backend/worker only**. Never prefix them `NEXT_PUBLIC_*`. The only public variable is `NEXT_PUBLIC_API_BASE_URL`.
 
 ## GitHub and webhooks
-- Validate `X-Hub-Signature-256` with HMAC-SHA256 and `hmac.compare_digest` **before** parsing the body. Reject a missing or invalid signature with 401.
+- Validate `X-Hub-Signature-256` with HMAC-SHA256 and `hmac.compare_digest` **before** parsing the body. Reject a missing or invalid signature with 401; an unset `GITHUB_WEBHOOK_SECRET` refuses every delivery. Bodies over 1 MB → 413. Code: `app/core/webhooks.py`, `app/api/v1/github.py`, `app/services/github_webhook_service.py`.
+- A `workflow_run` event moves a deployment only when its `run-name` names it and the run matches the workspace's **active** installation id, the application's repository id, its deploy workflow path and the stored run id; anything else is logged (`mismatch`) and answered 200. The lookup by run-name is the unscoped `app/repositories/run_tracking.py`.
 - De-duplicate by `X-GitHub-Delivery` (`webhook_deliveries.delivery_id` unique). A duplicate returns 200 and does nothing.
 - Use short-lived installation tokens, cached and refreshed before they expire. Never use personal access tokens in app code.
 - Request only the GitHub App permissions the workflows need: Actions RW, Contents R, Metadata R. Subscribe to `workflow_run` only.

@@ -56,7 +56,7 @@ py -3 .claude/scripts/jira.py start|done|today <keys>  # In Progress / Done (+co
 py -3 .claude/scripts/jira.py sprint-close             # close Epic + sprint and start the next, only if all Done
 
 # Local GitHub webhooks (dev App → smee channel → localhost:8000); steps in docs/GITHUB_APP_SETUP.md
-py -3 infra/scripts/webhook_echo.py        # stand-in receiver until SCRUM-45 (GITHUB_WEBHOOK_SECRET in the shell env)
+py -3 infra/scripts/webhook_echo.py        # tunnel check without the backend (GITHUB_WEBHOOK_SECRET in the shell env); the backend serves the real endpoint
 npx -y smee-client@5.0.0 --url https://smee.io/<channel> --target http://127.0.0.1:8000/api/v1/github/webhooks
 
 # GitHub repo settings (ruleset protect-main, rebase-merge only, labels); idempotent, needs gh as repo admin
