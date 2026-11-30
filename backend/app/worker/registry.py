@@ -5,24 +5,34 @@ knows them runs (handy during a rolling upgrade, and when the GitHub App isn't c
 GitHub kinds then wait instead of failing).
 """
 
+from datetime import timedelta
+
+from app.core.config import Settings
 from app.core.logging import get_logger
 from app.schemas.jobs import JobKind
 from app.services.github_client import GitHubAppClient
-from app.worker.handlers.deployments import dispatch_spec
+from app.worker.handlers.deployments import dispatch_spec, reconcile_spec
 from app.worker.handlers.github_installation import verify_installation_spec
 from app.worker.runner import JobSpec
 
 logger = get_logger(__name__)
 
 
-def build_registry(github: GitHubAppClient | None) -> dict[str, JobSpec]:
+def build_registry(settings: Settings, github: GitHubAppClient | None) -> dict[str, JobSpec]:
     jobs: dict[str, JobSpec] = {}
     if github is None:
         logger.warning(
             "GitHub App not configured: GitHub jobs wait in pending",
-            kinds=[JobKind.VERIFY_GITHUB_INSTALLATION, JobKind.DISPATCH_DEPLOYMENT],
+            kinds=[
+                JobKind.VERIFY_GITHUB_INSTALLATION,
+                JobKind.DISPATCH_DEPLOYMENT,
+                JobKind.RECONCILE_RUN,
+            ],
         )
         return jobs
     jobs[JobKind.VERIFY_GITHUB_INSTALLATION] = verify_installation_spec(github)
     jobs[JobKind.DISPATCH_DEPLOYMENT] = dispatch_spec(github)
+    jobs[JobKind.RECONCILE_RUN] = reconcile_spec(
+        github, dispatch_timeout=timedelta(seconds=settings.dispatch_timeout_seconds)
+    )
     return jobs

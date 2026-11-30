@@ -92,7 +92,7 @@ class Sweep:
 
     name: str
     interval: timedelta
-    run: Callable[[Session, datetime], None]
+    run: Callable[[Session, datetime], object]  # the result (e.g. a count) is ignored
 
 
 @dataclass(frozen=True, slots=True)

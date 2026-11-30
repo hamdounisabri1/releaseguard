@@ -49,10 +49,12 @@ def list_stuck_deploying(
     db: Session, *, quiet_since: datetime, limit: int = 100
 ) -> Sequence[Deployment]:
     """Deploying deployments with no event since ``quiet_since`` (a webhook may be lost)."""
-    last_event = (
+    last_event = func.coalesce(
         select(func.max(DeploymentEvent.created_at))
         .where(DeploymentEvent.deployment_id == Deployment.id)
-        .scalar_subquery()
+        .scalar_subquery(),
+        Deployment.dispatched_at,
+        Deployment.created_at,
     )
     return db.scalars(
         select(Deployment)

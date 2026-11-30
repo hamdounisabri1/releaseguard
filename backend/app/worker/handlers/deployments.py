@@ -1,4 +1,4 @@
-"""Deployment jobs: ``deployment.dispatch`` (SCRUM-44).
+"""Deployment jobs: ``deployment.dispatch`` (SCRUM-44) and ``deployment.reconcile_run`` (SCRUM-47).
 
 Dispatch: read what to dispatch in one short transaction → call GitHub with no transaction
 open → record the run and move Queued → Deploying in a new transaction (under the row lock).
@@ -7,14 +7,14 @@ have dispatched it and died before recording it), so a deployment never starts t
 """
 
 import asyncio
-from datetime import datetime
+from datetime import datetime, timedelta
 
 from sqlalchemy.orm import Session
 
 from app.core.logging import get_logger
 from app.schemas.jobs import DeploymentJobPayload
 from app.services import deployment_service
-from app.services.deployment_service import DispatchImpossibleError, DispatchTarget
+from app.services.deployment_service import DispatchImpossibleError, DispatchTarget, RunLookup
 from app.services.github_client import DispatchedRun, GitHubAppClient, GitHubPermanentError
 from app.worker.runner import ClaimedJob, JobContext, JobSpec
 
@@ -112,3 +112,54 @@ def dispatch_spec(github: GitHubAppClient) -> JobSpec:
         )
 
     return JobSpec(handler, on_dead)
+
+
+def reconcile_spec(github: GitHubAppClient, *, dispatch_timeout: timedelta) -> JobSpec:
+    """``deployment.reconcile_run`` (SCRUM-47): read a quiet Deploying deployment's run from the
+    API and apply it as its webhook would have; ``run_not_found`` once GitHub still doesn't know
+    the run ``dispatch_timeout`` after the dispatch. No transaction is open during the call.
+    """
+
+    async def handler(context: JobContext) -> None:
+        job = context.job
+        if job.workspace_id is None:
+            raise ValueError("reconcile job without a workspace")
+        workspace_id = job.workspace_id
+        deployment_id = _payload(job).deployment_id
+
+        def read() -> RunLookup | None:
+            with context.session() as db:
+                try:
+                    return deployment_service.reconcile_lookup(db, workspace_id, deployment_id)
+                finally:
+                    db.commit()
+
+        lookup = await asyncio.to_thread(read)
+        if lookup is None:
+            return
+        run = await github.get_run(
+            lookup.installation_id,
+            owner=lookup.owner,
+            repo=lookup.repo,
+            run_id=lookup.workflow_run_id,
+        )
+
+        def write() -> str:
+            with context.session() as db:
+                outcome = deployment_service.reconcile(
+                    db,
+                    workspace_id,
+                    deployment_id,
+                    run_found=run is not None,
+                    run_status=run.status if run else None,
+                    conclusion=run.conclusion if run else None,
+                    now=context.now,
+                    dispatch_timeout=dispatch_timeout,
+                )
+                db.commit()
+                return outcome
+
+        outcome = await asyncio.to_thread(write)
+        logger.info("run reconciled", deployment_id=str(deployment_id), outcome=outcome)
+
+    return JobSpec(handler)
