@@ -39,6 +39,7 @@
       "Bash(git switch:*)",
       "Bash(git pull --ff-only:*)",
       "Bash(py -3 .claude/scripts/jira.py brief:*)",
+      "Bash(py -3 .claude/scripts/jira.py tick:*)",
       "Bash(gh pr view:*)",
       "Bash(gh pr checks:*)",
       "Bash(uv run pytest:*)",
