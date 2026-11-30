@@ -8,7 +8,7 @@ disable-model-invocation: true
 
 Break a plan, spec, or conversation into a set of **tickets**: tracer-bullet vertical slices, each declaring the tickets that **block** it.
 
-The issue tracker and triage label vocabulary should have been provided to you. **ReleaseGuard:** read `.claude/rules/jira-workflow.md` (§3 "Using `/to-tickets`") first: the tracker is Jira `SCRUM`, and its rules override this file where they differ.
+The issue tracker and triage label vocabulary should have been provided to you. **ReleaseGuard:** read `docs/JIRA_PLANNING.md` ("Using `/to-tickets`") first: the tracker is Jira `SCRUM`, and its rules override this file where they differ.
 
 ## Process
 
