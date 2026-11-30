@@ -196,7 +196,7 @@ Each Task carries its estimate in hours next to its key, *(1 h)*; each sprint he
 - [ ] SCRUM-50 *(15 min)* Settings → GitHub integration page
 
 **Tests**
-- [ ] SCRUM-51 *(15 min)* Unit: every allowed transition plus every forbidden pair
+- [x] SCRUM-51 *(15 min)* Unit: every allowed transition plus every forbidden pair
 - [ ] SCRUM-53 *(30 min)* Integration: webhook with a valid signature, an invalid signature, a duplicate delivery and an out-of-order event; OIDC token valid, expired, wrong audience and wrong repository; dispatch timeout → retried → exhausted → Failed; reconcile → `run_not_found`; a second active deployment refused by the index (409)
 - [x] SCRUM-52 *(15 min)* GitHub API mocked with `respx`, OIDC with a local JWKS; no real GitHub calls in CI
 
@@ -346,7 +346,7 @@ Jira project **`SCRUM`** is the only work tracker (one board sprint plus one Epi
 - **Date:** Mon 30 Nov 2026 (timetable: Sprint 4; actual: **Sprint 2 still open, about 2 days behind**)
 - **Done since the last plan:** SCRUM-36, 41, 43, 37 (bulk [#26](https://github.com/hamdounisabri1/releaseguard/pull/26), merged 30 Nov; Jira Done pending, the API token returns 401) · Sprint 1 close [#25](https://github.com/hamdounisabri1/releaseguard/pull/25) and graphify [#24](https://github.com/hamdounisabri1/releaseguard/pull/24) merged 28 Nov
 - **Today's Tasks (bulk, branch `feat/SCRUM-42-47-deploy-pipeline`):** SCRUM-42 → 44 → 45 → 47 → 46 (about 3.25 h). Then the rest of Sprint 2: SCRUM-35, 38, 39, 40 (TaskFlow repo), 52, 51, 53, 48, 49, 50
-- **Done today (bulk PR, open):** SCRUM-42 state machine (`deployment_service`: transitions, events, audit, follow-up jobs) · SCRUM-44 GitHub App client (App JWT, cached installation tokens, bounded retries) and the dispatch job (no double dispatch) · SCRUM-45 `POST /github/webhooks` (HMAC before parsing, delivery idempotency, exact run matching, no backwards moves) · SCRUM-47 reconcile sweep (lost webhooks recovered from the API, `run_not_found` after the dispatch timeout) · SCRUM-46 auto-deploy on release and `POST /deployments` (promotion evidence; Verifying → Succeeded placeholder) · SCRUM-52
+- **Done today (bulk PR, open):** SCRUM-42 state machine (`deployment_service`: transitions, events, audit, follow-up jobs) · SCRUM-44 GitHub App client (App JWT, cached installation tokens, bounded retries) and the dispatch job (no double dispatch) · SCRUM-45 `POST /github/webhooks` (HMAC before parsing, delivery idempotency, exact run matching, no backwards moves) · SCRUM-47 reconcile sweep (lost webhooks recovered from the API, `run_not_found` after the dispatch timeout) · SCRUM-46 auto-deploy on release and `POST /deployments` (promotion evidence; Verifying → Succeeded placeholder) · SCRUM-52 · SCRUM-51
 - **Carried over:** all of Sprint 2 except SCRUM-36, 37, 41, 43
 - **Blocked:** Jira writes (`jira.py` and the MCP server return 401: refresh `JIRA_API_TOKEN`). The GitHub App dev channel and webhook secret ([GITHUB_APP_SETUP.md](GITHUB_APP_SETUP.md)) are needed for the manual dispatch → webhook smoke test, not for the automated tests (GitHub is mocked)
 - **Next:** this bulk PR → TaskFlow repo Tasks (35, 38, 39, 40) → Sprint 2 frontend (48, 49, 50) → close → `v0.2.0`
