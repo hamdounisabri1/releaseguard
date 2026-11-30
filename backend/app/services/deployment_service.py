@@ -10,7 +10,9 @@ hold the deployment's row lock (``repositories.deployments.get_for_update``).
 
 import uuid
 from collections.abc import Mapping
-from datetime import UTC, datetime
+from dataclasses import dataclass
+from datetime import UTC, datetime, timedelta
+from pathlib import PurePosixPath
 from types import MappingProxyType
 from typing import Any
 
@@ -18,6 +20,7 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from app.core.errors import ConflictError
+from app.core.logging import get_logger
 from app.models import Deployment, DeploymentEvent, Environment, Release
 from app.models.deployments import ONE_ACTIVE_PER_ENVIRONMENT
 from app.models.enums import (
@@ -26,11 +29,16 @@ from app.models.enums import (
     EventSource,
     OperationType,
 )
+from app.repositories import applications as application_repository
 from app.repositories import deployments as deployment_repository
 from app.repositories import environments as environment_repository
+from app.repositories import integrations as integration_repository
+from app.repositories import releases as release_repository
 from app.schemas.jobs import DeploymentJobPayload, JobKind
 from app.services.audit import Actor, AuditTarget, record_audit
 from app.services.jobs import enqueue
+
+logger = get_logger(__name__)
 
 S = DeploymentStatus
 
@@ -231,3 +239,148 @@ def create_deployment(
         },
     )
     return deployment
+
+
+# --- Dispatch (worker side, SCRUM-44) --------------------------------------------------------
+
+
+def run_name(deployment_id: uuid.UUID) -> str:
+    """The ``run-name`` deploy.yml gives its run: how webhooks and the reconcile sweep find the
+    deployment a run belongs to.
+    """
+    return f"deploy-{deployment_id}"
+
+
+@dataclass(frozen=True, slots=True)
+class DispatchTarget:
+    """Everything the dispatch call needs, read in one short transaction before the HTTP call."""
+
+    deployment_id: uuid.UUID
+    installation_id: int
+    owner: str
+    repo: str
+    workflow_path: str
+    workflow_file: str
+    ref: str
+    inputs: Mapping[str, str]
+    created_at: datetime
+
+
+class DispatchImpossibleError(Exception):
+    """A queued deployment that can't be dispatched however often we retry."""
+
+    def __init__(self, reason: str) -> None:
+        self.reason = reason
+        super().__init__(reason)
+
+
+def prepare_dispatch(
+    db: Session, workspace_id: uuid.UUID, deployment_id: uuid.UUID
+) -> DispatchTarget | None:
+    """What to dispatch, or ``None`` when the deployment is no longer Queued (already dispatched
+    by an earlier attempt, or cancelled). Raises ``DispatchImpossibleError`` when the workspace
+    has no active GitHub installation, or the repository isn't in the installation's account.
+
+    The inputs are exactly the four deploy.yml accepts, built from stored rows only.
+    """
+    deployment = deployment_repository.get(db, workspace_id, deployment_id)
+    if deployment is None or deployment.status != S.QUEUED.value:
+        return None
+    integration = integration_repository.get_active_github(db, workspace_id)
+    if integration is None:
+        raise DispatchImpossibleError("no_active_github_integration")
+    release = release_repository.get(db, workspace_id, deployment.release_id)
+    environment = environment_repository.get(db, workspace_id, deployment.environment_id)
+    if release is None or environment is None:  # impossible: composite FKs
+        raise LookupError("deployment without its release or environment")
+    application = application_repository.get(db, workspace_id, release.application_id)
+    if application is None:
+        raise LookupError("release without its application")
+    # The installation token only reaches its own account's repositories, but an installation
+    # linked by another workspace's Admin must never be pointed at someone else's repository:
+    # dispatch only into the installation's own account.
+    if (integration.account_login or "").casefold() != application.repository_owner.casefold():
+        raise DispatchImpossibleError("repository_not_in_installation")
+    return DispatchTarget(
+        deployment_id=deployment.id,
+        installation_id=integration.installation_id,
+        owner=application.repository_owner,
+        repo=application.repository_name,
+        workflow_path=application.deploy_workflow_path,
+        workflow_file=PurePosixPath(application.deploy_workflow_path).name,
+        ref=application.default_branch,
+        inputs={
+            "release_id": str(release.id),
+            "image_digest": release.image_digest,
+            "environment": environment.environment_type,
+            "deployment_id": str(deployment.id),
+        },
+        created_at=deployment.created_at,
+    )
+
+
+def record_dispatch(
+    db: Session,
+    workspace_id: uuid.UUID,
+    deployment_id: uuid.UUID,
+    *,
+    workflow_run_id: int,
+    workflow_url: str,
+    now: datetime,
+) -> bool:
+    """Queued → Deploying with the run's id and URL. ``False`` (and nothing written) when the
+    deployment left Queued meanwhile. Never commits.
+    """
+    deployment = deployment_repository.get_for_update(db, workspace_id, deployment_id)
+    if deployment is None or deployment.status != S.QUEUED.value:
+        logger.warning(
+            "dispatched run for a deployment no longer queued",
+            deployment_id=str(deployment_id),
+            workflow_run_id=workflow_run_id,
+        )
+        return False
+    deployment.workflow_run_id = workflow_run_id
+    deployment.workflow_url = workflow_url
+    transition(
+        db,
+        deployment,
+        S.DEPLOYING,
+        actor=Actor.system(workspace_id),
+        source=EventSource.WORKER,
+        details={"workflow_run_id": workflow_run_id},
+        now=now,
+    )
+    return True
+
+
+def fail_dispatch(
+    db: Session,
+    workspace_id: uuid.UUID,
+    deployment_id: uuid.UUID,
+    *,
+    reason: str,
+    now: datetime | None = None,
+) -> bool:
+    """Queued → Failed (``dispatch_failed``). ``False`` when it already left Queued. Never
+    commits.
+    """
+    deployment = deployment_repository.get_for_update(db, workspace_id, deployment_id)
+    if deployment is None or deployment.status != S.QUEUED.value:
+        return False
+    transition(
+        db,
+        deployment,
+        S.FAILED,
+        actor=Actor.system(workspace_id),
+        source=EventSource.WORKER,
+        details={"reason": reason},
+        error_code=DeploymentErrorCode.DISPATCH_FAILED,
+        error_summary=f"The deploy workflow could not be dispatched ({reason}).",
+        now=now,
+    )
+    logger.warning("dispatch failed", deployment_id=str(deployment_id), reason=reason)
+    return True
+
+
+# How far before the deployment's creation a retried dispatch looks for its run (clock skew).
+RUN_SEARCH_SKEW = timedelta(minutes=2)

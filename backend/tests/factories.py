@@ -2,6 +2,7 @@
 
 import hashlib
 import uuid
+from dataclasses import dataclass
 from functools import lru_cache
 
 from sqlalchemy.orm import Session
@@ -151,12 +152,50 @@ def make_integration(
     *,
     installation_id: int | None = None,
     status: IntegrationStatus = IntegrationStatus.ACTIVE,
+    account_login: str = "octo",
 ) -> Integration:
     integration = Integration(
         workspace_id=workspace.id,
         installation_id=installation_id or uuid.uuid4().int % 10**9 + 1,
         status=status.value,
+        # Set once the worker verified it (the owner make_application uses).
+        account_login=None if status is IntegrationStatus.PENDING else account_login,
     )
     db.add(integration)
     db.flush()
     return integration
+
+
+@dataclass(frozen=True)
+class Pipeline:
+    """A deployable setup: workspace, active GitHub installation, application bound to a
+    repository id, its development environment and one release.
+    """
+
+    workspace: Workspace
+    integration: Integration | None
+    application: Application
+    environment: Environment
+    release: Release
+
+
+def make_pipeline(
+    db: Session,
+    *,
+    integration_status: IntegrationStatus | None = IntegrationStatus.ACTIVE,
+    environment_type: EnvironmentType = EnvironmentType.DEVELOPMENT,
+) -> Pipeline:
+    workspace = make_workspace(db)
+    integration = (
+        make_integration(db, workspace, status=integration_status) if integration_status else None
+    )
+    application = make_application(db, workspace)
+    application.repository_id = uuid.uuid4().int % 10**9 + 1
+    db.flush()
+    return Pipeline(
+        workspace=workspace,
+        integration=integration,
+        application=application,
+        environment=make_environment(db, application, environment_type),
+        release=make_release(db, application),
+    )

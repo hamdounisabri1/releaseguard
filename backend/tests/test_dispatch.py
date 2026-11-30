@@ -1,0 +1,278 @@
+"""The dispatch job (SCRUM-44): Queued → Deploying with the run's id and URL, retries,
+exhausted retries → Failed (``dispatch_failed``), refusals, and no double dispatch.
+"""
+
+import json
+from collections.abc import Iterator
+from contextlib import nullcontext
+from datetime import UTC, datetime, timedelta
+
+import httpx
+import pytest
+import respx
+from sqlalchemy import select
+from sqlalchemy.orm import Session
+
+from app.models import Deployment, DeploymentEvent, Job
+from app.models.enums import DeploymentStatus, EventSource, IntegrationStatus, JobStatus
+from app.schemas.jobs import JobKind
+from app.services import deployment_service
+from app.services.audit import Actor
+from app.worker.handlers.deployments import dispatch_spec
+from app.worker.runner import Worker, WorkerConfig
+from tests.factories import Pipeline, make_pipeline
+from tests.github_fakes import API, INSTALLATION_TOKEN, make_client, run_json, token_route
+
+CONFIG = WorkerConfig(lease_seconds=60, backoff_base_seconds=5, backoff_max_seconds=600)
+
+
+class Clock:
+    def __init__(self) -> None:
+        self.now = datetime.now(UTC) + timedelta(seconds=1)
+
+    def __call__(self) -> datetime:
+        return self.now
+
+
+@pytest.fixture
+def gh() -> Iterator[respx.MockRouter]:
+    with respx.mock(base_url=API, assert_all_called=False) as router:
+        yield router
+
+
+def _queued(db: Session, pipeline: Pipeline) -> Deployment:
+    deployment = deployment_service.create_deployment(
+        db,
+        release=pipeline.release,
+        environment=pipeline.environment,
+        status=DeploymentStatus.QUEUED,
+        actor=Actor.system(pipeline.workspace.id),
+        source=EventSource.POLICY,
+    )
+    db.commit()
+    return deployment
+
+
+def _worker(db: Session, clock: Clock) -> Worker:
+    return Worker(
+        session=lambda: nullcontext(db),
+        jobs={JobKind.DISPATCH_DEPLOYMENT.value: dispatch_spec(make_client())},
+        config=CONFIG,
+        clock=clock,
+    )
+
+
+def _dispatch_route(gh: respx.MockRouter, pipeline: Pipeline) -> respx.Route:
+    repo = pipeline.application.repository_name
+    return gh.post(f"/repos/octo/{repo}/actions/workflows/deploy.yml/dispatches")
+
+
+def _runs_route(gh: respx.MockRouter, pipeline: Pipeline) -> respx.Route:
+    repo = pipeline.application.repository_name
+    return gh.get(f"/repos/octo/{repo}/actions/workflows/deploy.yml/runs")
+
+
+def _ok(run_id: int = 31) -> httpx.Response:
+    return httpx.Response(
+        200,
+        json={
+            "workflow_run_id": run_id,
+            "run_url": f"{API}/repos/octo/repo/actions/runs/{run_id}",
+            "html_url": f"https://github.com/octo/repo/actions/runs/{run_id}",
+        },
+    )
+
+
+def _fresh(db: Session, deployment: Deployment) -> Deployment:
+    db.expire_all()
+    row = db.get(Deployment, deployment.id)
+    assert row is not None
+    return row
+
+
+def _job(db: Session, deployment: Deployment) -> Job:
+    return db.scalars(
+        select(Job).where(Job.dedupe_key == f"deployment.dispatch:{deployment.id}")
+    ).one()
+
+
+async def test_dispatch_moves_queued_to_deploying_with_the_run(
+    db: Session, gh: respx.MockRouter
+) -> None:
+    pipeline = make_pipeline(db)
+    assert pipeline.integration is not None
+    deployment = _queued(db, pipeline)
+    token_route(gh, pipeline.integration.installation_id)
+    route = _dispatch_route(gh, pipeline).mock(return_value=_ok(31))
+
+    assert await _worker(db, Clock()).run_once() == 1
+
+    row = _fresh(db, deployment)
+    assert row.status == "deploying"
+    assert row.workflow_run_id == 31
+    assert row.workflow_url == "https://github.com/octo/repo/actions/runs/31"
+    assert row.dispatched_at is not None
+    request = route.calls[0].request
+    assert request.headers["Authorization"] == f"Bearer {INSTALLATION_TOKEN}"
+    # Exactly the four deploy.yml inputs, from stored rows, on the default branch.
+    assert json.loads(request.content) == {
+        "ref": "main",
+        "inputs": {
+            "release_id": str(pipeline.release.id),
+            "image_digest": pipeline.release.image_digest,
+            "environment": "development",
+            "deployment_id": str(deployment.id),
+        },
+    }
+    assert _job(db, deployment).status == JobStatus.DONE.value
+    events = db.scalars(
+        select(DeploymentEvent.to_status)
+        .where(DeploymentEvent.deployment_id == deployment.id)
+        .order_by(DeploymentEvent.created_at)
+    ).all()
+    assert list(events) == ["queued", "deploying"]
+
+
+async def test_a_dispatch_that_keeps_failing_is_retried_then_fails_the_deployment(
+    db: Session, gh: respx.MockRouter
+) -> None:
+    pipeline = make_pipeline(db)
+    assert pipeline.integration is not None
+    deployment = _queued(db, pipeline)
+    token_route(gh, pipeline.integration.installation_id)
+    dispatch = _dispatch_route(gh, pipeline).mock(side_effect=httpx.ConnectTimeout("slow"))
+    _runs_route(gh, pipeline).mock(return_value=httpx.Response(200, json={"workflow_runs": []}))
+    clock = Clock()
+    worker = _worker(db, clock)
+
+    await worker.run_once()
+    assert _fresh(db, deployment).status == "queued"  # retried, still consistent
+    assert _job(db, deployment).status == JobStatus.PENDING.value
+
+    for _ in range(4):
+        clock.now += timedelta(seconds=CONFIG.backoff_max_seconds + 1)
+        await worker.run_once()
+
+    row = _fresh(db, deployment)
+    assert (row.status, row.error_code) == ("failed", "dispatch_failed")
+    assert _job(db, deployment).status == JobStatus.DEAD.value
+    assert dispatch.call_count == 5  # one per attempt, never retried in place
+
+
+async def test_a_refused_dispatch_fails_at_once(db: Session, gh: respx.MockRouter) -> None:
+    pipeline = make_pipeline(db)
+    assert pipeline.integration is not None
+    deployment = _queued(db, pipeline)
+    token_route(gh, pipeline.integration.installation_id)
+    _dispatch_route(gh, pipeline).mock(return_value=httpx.Response(422))
+
+    await _worker(db, Clock()).run_once()
+
+    row = _fresh(db, deployment)
+    assert (row.status, row.error_code) == ("failed", "dispatch_failed")
+    event = db.scalars(
+        select(DeploymentEvent).where(
+            DeploymentEvent.deployment_id == deployment.id, DeploymentEvent.to_status == "failed"
+        )
+    ).one()
+    assert event.details["reason"] == "github_422"
+    assert _job(db, deployment).status == JobStatus.DONE.value
+
+
+@pytest.mark.parametrize(
+    "status", [None, IntegrationStatus.PENDING, IntegrationStatus.DISCONNECTED]
+)
+async def test_without_an_active_installation_nothing_is_dispatched(
+    db: Session, gh: respx.MockRouter, status: IntegrationStatus | None
+) -> None:
+    pipeline = make_pipeline(db, integration_status=status)
+    deployment = _queued(db, pipeline)
+    dispatch = _dispatch_route(gh, pipeline).mock(return_value=_ok())
+
+    await _worker(db, Clock()).run_once()
+
+    row = _fresh(db, deployment)
+    assert (row.status, row.error_code) == ("failed", "dispatch_failed")
+    assert dispatch.call_count == 0
+
+
+async def test_a_deployment_no_longer_queued_is_not_dispatched(
+    db: Session, gh: respx.MockRouter
+) -> None:
+    pipeline = make_pipeline(db)
+    deployment = _queued(db, pipeline)
+    deployment_service.transition(
+        db,
+        deployment,
+        DeploymentStatus.CANCELLED,
+        actor=Actor.system(pipeline.workspace.id),
+        source=EventSource.USER,
+    )
+    db.commit()
+    dispatch = _dispatch_route(gh, pipeline).mock(return_value=_ok())
+
+    await _worker(db, Clock()).run_once()
+
+    assert _fresh(db, deployment).status == "cancelled"
+    assert dispatch.call_count == 0
+    assert _job(db, deployment).status == JobStatus.DONE.value
+
+
+async def test_a_retry_finds_the_run_an_earlier_attempt_started(
+    db: Session, gh: respx.MockRouter
+) -> None:
+    """The first dispatch answered 502 but started the run anyway: no second run."""
+    pipeline = make_pipeline(db)
+    assert pipeline.integration is not None
+    deployment = _queued(db, pipeline)
+    token_route(gh, pipeline.integration.installation_id)
+    dispatch = _dispatch_route(gh, pipeline).mock(return_value=httpx.Response(502))
+    title = deployment_service.run_name(deployment.id)
+    _runs_route(gh, pipeline).mock(
+        return_value=httpx.Response(
+            200,
+            json={"workflow_runs": [run_json(8, "deploy-someone-else"), run_json(9, title)]},
+        )
+    )
+    clock = Clock()
+    worker = _worker(db, clock)
+
+    await worker.run_once()
+    clock.now += timedelta(seconds=CONFIG.backoff_max_seconds + 1)
+    await worker.run_once()
+
+    row = _fresh(db, deployment)
+    assert (row.status, row.workflow_run_id) == ("deploying", 9)
+    assert dispatch.call_count == 1
+
+
+async def test_a_repository_outside_the_installations_account_is_never_dispatched(
+    db: Session, gh: respx.MockRouter
+) -> None:
+    """An installation linked to this workspace can't be pointed at another owner's repo."""
+    pipeline = make_pipeline(db)
+    assert pipeline.integration is not None
+    pipeline.integration.account_login = "someone-else"
+    db.flush()
+    deployment = _queued(db, pipeline)
+    dispatch = _dispatch_route(gh, pipeline).mock(return_value=_ok())
+
+    await _worker(db, Clock()).run_once()
+
+    row = _fresh(db, deployment)
+    assert (row.status, row.error_code) == ("failed", "dispatch_failed")
+    assert dispatch.call_count == 0
+
+
+async def test_the_owner_check_ignores_case(db: Session, gh: respx.MockRouter) -> None:
+    pipeline = make_pipeline(db)
+    assert pipeline.integration is not None
+    pipeline.integration.account_login = "OCTO"
+    db.flush()
+    deployment = _queued(db, pipeline)
+    token_route(gh, pipeline.integration.installation_id)
+    _dispatch_route(gh, pipeline).mock(return_value=_ok())
+
+    await _worker(db, Clock()).run_once()
+
+    assert _fresh(db, deployment).status == "deploying"
