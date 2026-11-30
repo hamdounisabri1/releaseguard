@@ -22,8 +22,8 @@ async def main() -> None:
     github = GitHubAppClient.from_settings(settings)
     worker = Worker(
         session=create_session_factory(engine),
-        jobs=build_registry(github),
-        sweeps=default_sweeps(),
+        jobs=build_registry(settings, github),
+        sweeps=default_sweeps(settings),
         config=WorkerConfig.from_settings(settings),
     )
     stop = asyncio.Event()

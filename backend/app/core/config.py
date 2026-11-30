@@ -82,6 +82,11 @@ class Settings(BaseSettings):
     # the settings object.
     github_app_private_key_path: str | None = Field(default=None, min_length=1)
     github_api_url: str = "https://api.github.com"
+    # Reconcile sweep (SCRUM-47): a Deploying deployment with no event for this long has its run
+    # read from the API; if GitHub still doesn't know the run this long after the dispatch, the
+    # deployment fails with `run_not_found`.
+    reconcile_after_seconds: int = Field(default=300, ge=30, le=86_400)
+    dispatch_timeout_seconds: int = Field(default=600, ge=60, le=86_400)
     # HMAC secret of the App's webhook (API). Unset: every delivery is refused (fails closed).
     github_webhook_secret: SecretStr | None = None
 

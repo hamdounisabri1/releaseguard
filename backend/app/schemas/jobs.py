@@ -16,6 +16,8 @@ class JobKind(StrEnum):
     # Enqueued by ``deployment_service`` when a deployment enters Queued / Verifying.
     DISPATCH_DEPLOYMENT = "deployment.dispatch"
     VERIFY_DEPLOYMENT = "deployment.verify"
+    # Enqueued by the reconcile sweep for a Deploying deployment that went quiet.
+    RECONCILE_RUN = "deployment.reconcile_run"
 
 
 class JobPayload(BaseModel):

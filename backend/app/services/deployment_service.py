@@ -439,3 +439,88 @@ def apply_run_result(
         error_summary=f"The deploy run finished with conclusion '{shown}'.",
         now=now,
     )
+
+
+# --- Reconcile (worker side, SCRUM-47) --------------------------------------------------------
+
+
+@dataclass(frozen=True, slots=True)
+class RunLookup:
+    """Which run to read from the API for a Deploying deployment."""
+
+    installation_id: int
+    owner: str
+    repo: str
+    workflow_run_id: int
+
+
+def reconcile_lookup(
+    db: Session, workspace_id: uuid.UUID, deployment_id: uuid.UUID
+) -> RunLookup | None:
+    """The run to read, or ``None`` when the deployment is no longer Deploying (a webhook won
+    the race) or the workspace has no active installation to read it with.
+    """
+    deployment = deployment_repository.get(db, workspace_id, deployment_id)
+    if (
+        deployment is None
+        or deployment.status != S.DEPLOYING.value
+        or deployment.workflow_run_id is None
+    ):
+        return None
+    integration = integration_repository.get_active_github(db, workspace_id)
+    release = release_repository.get(db, workspace_id, deployment.release_id)
+    application = (
+        application_repository.get(db, workspace_id, release.application_id) if release else None
+    )
+    if integration is None or application is None:
+        logger.warning(
+            "reconcile skipped: no active installation", deployment_id=str(deployment_id)
+        )
+        return None
+    return RunLookup(
+        installation_id=integration.installation_id,
+        owner=application.repository_owner,
+        repo=application.repository_name,
+        workflow_run_id=deployment.workflow_run_id,
+    )
+
+
+def reconcile(
+    db: Session,
+    workspace_id: uuid.UUID,
+    deployment_id: uuid.UUID,
+    *,
+    run_found: bool,
+    run_status: str | None,
+    conclusion: str | None,
+    now: datetime,
+    dispatch_timeout: timedelta,
+) -> str:
+    """Apply what the API said about the run (under the row lock). Returns the outcome:
+    ``applied`` (the run had finished: same result as its webhook), ``run_not_found``,
+    ``waiting`` (still running, or not found but within the timeout) or ``skipped``.
+    Never commits.
+    """
+    deployment = deployment_repository.get_for_update(db, workspace_id, deployment_id)
+    if deployment is None or deployment.status != S.DEPLOYING.value:
+        return "skipped"
+    if run_found:
+        if run_status != "completed":
+            return "waiting"
+        apply_run_result(db, deployment, conclusion, source=EventSource.WORKER, now=now)
+        return "applied"
+    dispatched_at = deployment.dispatched_at or deployment.created_at
+    if now - dispatched_at < dispatch_timeout:
+        return "waiting"
+    transition(
+        db,
+        deployment,
+        S.FAILED,
+        actor=Actor.system(workspace_id),
+        source=EventSource.WORKER,
+        details={"workflow_run_id": deployment.workflow_run_id},
+        error_code=DeploymentErrorCode.RUN_NOT_FOUND,
+        error_summary="GitHub has no record of the dispatched run.",
+        now=now,
+    )
+    return "run_not_found"
