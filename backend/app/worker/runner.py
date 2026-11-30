@@ -46,6 +46,8 @@ class ClaimedJob:
     payload: Mapping[str, Any]
     attempt: int
     max_attempts: int
+    # The error class of the previous attempt (``None`` on the first one).
+    last_error: str | None = None
 
     @classmethod
     def of(cls, job: Job) -> "ClaimedJob":
@@ -56,6 +58,7 @@ class ClaimedJob:
             payload=dict(job.payload),
             attempt=job.attempts,
             max_attempts=job.max_attempts,
+            last_error=job.last_error,
         )
 
 

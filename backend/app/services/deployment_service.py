@@ -22,7 +22,14 @@ from sqlalchemy.orm import Session
 from app.core.errors import ConflictError, UnprocessableError
 from app.core.logging import get_logger
 from app.core.permissions import Capability
-from app.models import Deployment, DeploymentEvent, Environment, Release
+from app.models import (
+    Application,
+    Deployment,
+    DeploymentEvent,
+    Environment,
+    Integration,
+    Release,
+)
 from app.models.deployments import ONE_ACTIVE_PER_ENVIRONMENT
 from app.models.enums import (
     ApplicationStatus,
@@ -290,6 +297,15 @@ class DispatchTarget:
     created_at: datetime
 
 
+def _in_installation(integration: Integration, application: Application) -> bool:
+    """The installation token reaches its own account's repositories, and an installation linked
+    by this workspace's Admin must never be pointed at another owner's repository: GitHub calls
+    go only to the installation's own account.
+    """
+    login = (integration.account_login or "").casefold()
+    return bool(login) and login == application.repository_owner.casefold()
+
+
 class DispatchImpossibleError(Exception):
     """A queued deployment that can't be dispatched however often we retry."""
 
@@ -320,11 +336,11 @@ def prepare_dispatch(
     application = application_repository.get(db, workspace_id, release.application_id)
     if application is None:
         raise LookupError("release without its application")
-    # The installation token only reaches its own account's repositories, but an installation
-    # linked by another workspace's Admin must never be pointed at someone else's repository:
-    # dispatch only into the installation's own account.
-    if (integration.account_login or "").casefold() != application.repository_owner.casefold():
+    if not _in_installation(integration, application):
         raise DispatchImpossibleError("repository_not_in_installation")
+    if application.repository_id is None:
+        # Webhooks match runs by repository id: without it no result would ever arrive.
+        raise DispatchImpossibleError("repository_id_missing")
     return DispatchTarget(
         deployment_id=deployment.id,
         installation_id=integration.installation_id,
@@ -496,9 +512,10 @@ def reconcile_lookup(
     application = (
         application_repository.get(db, workspace_id, release.application_id) if release else None
     )
-    if integration is None or application is None:
+    if integration is None or application is None or not _in_installation(integration, application):
+        # The deploy timeout sweep ends it if this lasts (no GitHub access needed).
         logger.warning(
-            "reconcile skipped: no active installation", deployment_id=str(deployment_id)
+            "reconcile skipped: no usable installation", deployment_id=str(deployment_id)
         )
         return None
     return RunLookup(
@@ -661,4 +678,38 @@ def complete_verification(
         details={"verification": "skipped_until_health_checks"},
         now=now,
     )
+    return True
+
+
+def fail_overdue(
+    db: Session,
+    workspace_id: uuid.UUID,
+    deployment_id: uuid.UUID,
+    *,
+    now: datetime,
+    deploy_timeout: timedelta,
+) -> bool:
+    """Deploying → Failed (``run_failed``, reason ``deploy_timeout``) once the run has had no
+    result for ``deploy_timeout`` since its dispatch. The last owner of Deploying: it needs no
+    GitHub access, so a disconnected or suspended installation can't block the environment for
+    good (guide §8: every non-terminal state has a timeout). Never commits.
+    """
+    deployment = deployment_repository.get_for_update(db, workspace_id, deployment_id)
+    if deployment is None or deployment.status != S.DEPLOYING.value:
+        return False
+    started = deployment.dispatched_at or deployment.created_at
+    if now - started < deploy_timeout:
+        return False
+    transition(
+        db,
+        deployment,
+        S.FAILED,
+        actor=Actor.system(workspace_id),
+        source=EventSource.WORKER,
+        details={"reason": "deploy_timeout", "workflow_run_id": deployment.workflow_run_id},
+        error_code=DeploymentErrorCode.RUN_FAILED,
+        error_summary="No run result arrived within the deploy timeout.",
+        now=now,
+    )
+    logger.warning("deployment timed out in deploying", deployment_id=str(deployment_id))
     return True

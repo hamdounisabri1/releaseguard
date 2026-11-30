@@ -156,7 +156,8 @@ async def test_a_dispatch_that_keeps_failing_is_retried_then_fails_the_deploymen
     row = _fresh(db, deployment)
     assert (row.status, row.error_code) == ("failed", "dispatch_failed")
     assert _job(db, deployment).status == JobStatus.DEAD.value
-    assert dispatch.call_count == 5  # one per attempt, never retried in place
+    # A connection that never opened is provably unsent: retried in place (3 tries per attempt).
+    assert dispatch.call_count == 15
 
 
 async def test_a_refused_dispatch_fails_at_once(db: Session, gh: respx.MockRouter) -> None:
@@ -276,3 +277,72 @@ async def test_the_owner_check_ignores_case(db: Session, gh: respx.MockRouter) -
     await _worker(db, Clock()).run_once()
 
     assert _fresh(db, deployment).status == "deploying"
+
+
+async def test_after_an_ambiguous_failure_the_job_never_dispatches_again(
+    db: Session, gh: respx.MockRouter
+) -> None:
+    """A 502 may hide a started run: later attempts only look it up, even when the runs list
+    never shows it, and the deployment ends Failed without a second run.
+    """
+    pipeline = make_pipeline(db)
+    assert pipeline.integration is not None
+    deployment = _queued(db, pipeline)
+    token_route(gh, pipeline.integration.installation_id)
+    dispatch = _dispatch_route(gh, pipeline).mock(return_value=httpx.Response(502))
+    runs = _runs_route(gh, pipeline).mock(
+        return_value=httpx.Response(200, json={"workflow_runs": []})
+    )
+    clock = Clock()
+    worker = _worker(db, clock)
+
+    for _ in range(5):
+        await worker.run_once()
+        clock.now += timedelta(seconds=CONFIG.backoff_max_seconds + 1)
+
+    row = _fresh(db, deployment)
+    assert (row.status, row.error_code) == ("failed", "dispatch_failed")
+    assert dispatch.call_count == 1
+    assert runs.call_count == 4
+
+
+async def test_a_read_timeout_after_sending_is_ambiguous_too(
+    db: Session, gh: respx.MockRouter
+) -> None:
+    pipeline = make_pipeline(db)
+    assert pipeline.integration is not None
+    deployment = _queued(db, pipeline)
+    token_route(gh, pipeline.integration.installation_id)
+    dispatch = _dispatch_route(gh, pipeline).mock(side_effect=httpx.ReadTimeout("slow"))
+    title = deployment_service.run_name(deployment.id)
+    _runs_route(gh, pipeline).mock(
+        return_value=httpx.Response(200, json={"workflow_runs": [run_json(12, title)]})
+    )
+    clock = Clock()
+    worker = _worker(db, clock)
+
+    await worker.run_once()
+    clock.now += timedelta(seconds=CONFIG.backoff_max_seconds + 1)
+    await worker.run_once()
+
+    assert (_fresh(db, deployment).status, _fresh(db, deployment).workflow_run_id) == (
+        "deploying",
+        12,
+    )
+    assert dispatch.call_count == 1
+
+
+async def test_an_application_without_a_repository_id_is_never_dispatched(
+    db: Session, gh: respx.MockRouter
+) -> None:
+    """Its run results could never be matched to it (webhooks bind by repository id)."""
+    pipeline = make_pipeline(db)
+    pipeline.application.repository_id = None
+    db.flush()
+    deployment = _queued(db, pipeline)
+    dispatch = _dispatch_route(gh, pipeline).mock(return_value=_ok())
+
+    await _worker(db, Clock()).run_once()
+
+    assert _fresh(db, deployment).status == "failed"
+    assert dispatch.call_count == 0

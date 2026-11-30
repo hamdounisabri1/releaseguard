@@ -16,6 +16,7 @@ from app.core.config import Settings
 from app.services.github_client import (
     API_VERSION,
     TOKEN_REFRESH_MARGIN_SECONDS,
+    GitHubAmbiguousError,
     GitHubAppClient,
     GitHubPermanentError,
     GitHubTransientError,
@@ -295,3 +296,56 @@ def test_the_worker_runs_github_jobs_only_with_a_configured_app() -> None:
         JobKind.DISPATCH_DEPLOYMENT,
         JobKind.RECONCILE_RUN,
     }
+
+
+async def test_a_dispatch_is_retried_in_place_only_when_it_was_never_sent(
+    gh: respx.MockRouter,
+) -> None:
+    token_route(gh, INSTALLATION)
+    route = gh.post("/repos/octo/repo/actions/workflows/deploy.yml/dispatches").mock(
+        side_effect=[
+            httpx.ConnectError("refused"),
+            httpx.Response(429),
+            httpx.Response(
+                200,
+                json={"workflow_run_id": 1, "run_url": "u", "html_url": "https://github.com/r"},
+            ),
+        ]
+    )
+    run = await make_client().dispatch_workflow(
+        INSTALLATION, owner="octo", repo="repo", workflow_file="deploy.yml", ref="main", inputs={}
+    )
+    assert run.workflow_run_id == 1
+    assert route.call_count == 3
+
+
+@pytest.mark.parametrize(
+    "outcome",
+    [httpx.Response(502), httpx.ReadTimeout("slow"), httpx.Response(204)],
+    ids=["5xx", "read-timeout", "no-run-details"],
+)
+async def test_a_dispatch_that_may_have_reached_github_is_ambiguous(
+    gh: respx.MockRouter, outcome: httpx.Response | Exception
+) -> None:
+    token_route(gh, INSTALLATION)
+    route = gh.post("/repos/octo/repo/actions/workflows/deploy.yml/dispatches").mock(
+        side_effect=[outcome]
+    )
+    with pytest.raises(GitHubAmbiguousError):
+        await make_client().dispatch_workflow(
+            INSTALLATION,
+            owner="octo",
+            repo="repo",
+            workflow_file="deploy.yml",
+            ref="main",
+            inputs={},
+        )
+    assert route.call_count == 1
+
+
+async def test_a_refused_installation_token_is_not_a_missing_run(gh: respx.MockRouter) -> None:
+    gh.post(f"/app/installations/{INSTALLATION}/access_tokens").mock(
+        return_value=httpx.Response(404)
+    )
+    with pytest.raises(GitHubPermanentError):
+        await make_client().get_run(INSTALLATION, owner="octo", repo="repo", run_id=1)

@@ -13,14 +13,14 @@ import respx
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from app.models import Deployment, Job
+from app.models import Deployment, DeploymentEvent, Job
 from app.models.enums import DeploymentStatus, EventSource
 from app.schemas.jobs import JobKind
 from app.services import deployment_service
 from app.services.audit import Actor
 from app.worker.handlers.deployments import reconcile_spec
 from app.worker.runner import Worker, WorkerConfig
-from app.worker.sweeps import reconcile_runs
+from app.worker.sweeps import deploy_timeouts, reconcile_runs
 from tests.factories import Pipeline, make_deployment, make_pipeline
 from tests.github_fakes import API, make_client, run_json, token_route
 
@@ -221,3 +221,60 @@ async def test_a_deployment_the_webhook_already_moved_is_not_read_again(
 
     assert _fresh(db, deployment).status == "verifying"
     assert route.call_count == 0
+
+
+# --- Deploy timeout (no GitHub access needed) -----------------------------------------------
+
+DEPLOY_TIMEOUT = timedelta(hours=1)
+
+
+def test_a_deployment_stuck_in_deploying_fails_after_the_deploy_timeout(db: Session) -> None:
+    """Even with the installation disconnected, so neither webhooks nor reconcile can help."""
+    pipeline, overdue = _deploying(db, dispatched_ago=DEPLOY_TIMEOUT + timedelta(minutes=1))
+    assert pipeline.integration is not None
+    pipeline.integration.status = "disconnected"
+    _, recent = _deploying(db, dispatched_ago=timedelta(minutes=30))
+    db.flush()
+
+    assert deploy_timeouts(db, datetime.now(UTC), deploy_timeout=DEPLOY_TIMEOUT) == 1
+
+    row = _fresh(db, overdue)
+    assert (row.status, row.error_code) == ("failed", "run_failed")
+    event = db.scalars(
+        select(DeploymentEvent).where(
+            DeploymentEvent.deployment_id == overdue.id, DeploymentEvent.to_status == "failed"
+        )
+    ).one()
+    assert event.details["reason"] == "deploy_timeout"
+    assert _fresh(db, recent).status == "deploying"
+
+
+async def test_a_refused_reconcile_leaves_the_deployment_to_the_timeout(
+    db: Session, gh: respx.MockRouter
+) -> None:
+    pipeline, deployment = _deploying(db, dispatched_ago=timedelta(minutes=6))
+    assert pipeline.integration is not None
+    gh.post(f"/app/installations/{pipeline.integration.installation_id}/access_tokens").mock(
+        return_value=httpx.Response(403)
+    )
+
+    await _reconcile(db, deployment, datetime.now(UTC))
+
+    assert _fresh(db, deployment).status == "deploying"
+    [job] = _reconcile_jobs(db, deployment)
+    assert job.status == "done"  # no retry storm; the deploy timeout ends it
+
+
+async def test_reconcile_skips_a_repository_outside_the_installations_account(
+    db: Session, gh: respx.MockRouter
+) -> None:
+    pipeline, deployment = _deploying(db, dispatched_ago=timedelta(minutes=6))
+    assert pipeline.integration is not None
+    pipeline.integration.account_login = "someone-else"
+    db.commit()
+    route = _run_route(gh, pipeline).mock(return_value=httpx.Response(404))
+
+    await _reconcile(db, deployment, datetime.now(UTC))
+
+    assert route.call_count == 0
+    assert _fresh(db, deployment).status == "deploying"

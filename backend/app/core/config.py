@@ -87,6 +87,9 @@ class Settings(BaseSettings):
     # deployment fails with `run_not_found`.
     reconcile_after_seconds: int = Field(default=300, ge=30, le=86_400)
     dispatch_timeout_seconds: int = Field(default=600, ge=60, le=86_400)
+    # The longest a deployment may stay Deploying after its dispatch before it fails
+    # (`run_failed`, reason `deploy_timeout`), even when GitHub can't be asked.
+    deploy_timeout_seconds: int = Field(default=3600, ge=300, le=86_400)
     # HMAC secret of the App's webhook (API). Unset: every delivery is refused (fails closed).
     github_webhook_secret: SecretStr | None = None
 
