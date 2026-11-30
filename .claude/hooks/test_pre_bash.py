@@ -73,3 +73,45 @@ def test_allows_branch_without_merged_pr() -> None:
 
 def test_never_checks_main() -> None:
     assert pre_bash.branches_in_command("git push origin main", None) == []
+
+
+@pytest.mark.parametrize(
+    "command",
+    [
+        "gh pr merge 30 --rebase",
+        "gh api -X PUT repos/hamdounisabri1/releaseguard/pulls/30/merge -f merge_method=rebase",
+        "cd x && gh api graphql -f query='mutation { mergePullRequest(input: {}) { clientMutationId } }'",
+        "gh api graphql -f query='mutation { enablePullRequestAutoMerge(input: {}) { clientMutationId } }'",
+        "gh -R hamdounisabri1/releaseguard pr merge 30",
+        "gh --repo=o/r pr merge 30",
+        "/usr/bin/gh pr merge 30",
+        "gh.exe pr merge 30",
+        "env GH_TOKEN=x gh pr merge 30",
+        "echo ok; command gh pr merge 30",
+    ],
+)
+def test_blocks_merging_from_the_shell(command: str) -> None:
+    assert pre_bash.GH_MERGE.search(command)
+
+
+def test_merge_regex_has_no_catastrophic_backtracking() -> None:
+    import time
+
+    for evil in ("gh " + "-a " * 5000 + "x", "gh " + "--a=b " * 5000, "; gh " * 3000, "/" * 20000):
+        start = time.perf_counter()
+        pre_bash.GH_MERGE.search(evil)
+        assert time.perf_counter() - start < 0.5
+
+
+@pytest.mark.parametrize(
+    "command",
+    [
+        "gh pr view 30 --json state",
+        "gh api repos/o/r/pulls/30",
+        "gh pr list --state merged",
+        "git commit -m 'block gh pr merge in the hook'",
+        "git commit -F - <<'EOF'\n- pre_bash.py: blocks gh pr merge and gh api merges\nEOF",
+    ],
+)
+def test_allows_reading_prs(command: str) -> None:
+    assert not pre_bash.GH_MERGE.search(command)

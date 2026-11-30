@@ -8,6 +8,8 @@
    Rebase-merge gives the commits new SHAs on main, so pushing the old branch again
    restores it on GitHub and a new PR shows already-merged work as new, with conflicts
    (PR #21, 27 Nov 2026). Fails open when gh is missing or offline.
+4. Blocks merging a PR from the shell (`gh pr merge`, or the REST/GraphQL merge through
+   `gh api`): the user merges every PR by hand. settings.json denies `gh pr merge` too.
 
 Exit code 2 blocks the tool call and shows stderr to Claude.
 """
@@ -33,6 +35,16 @@ GIT_PUSH = re.compile(
     r"(?i)\bgit\b(?:\s+-[^\s]+(?:\s+[^\s-][^\s]*)?)*\s+push\b([^;&|]*)"
 )
 GH_PR_CREATE = re.compile(r"(?i)\bgh\s+pr\s+create\b([^;&|]*)")
+# `gh` in command position only (prose such as a commit message passes), with an optional path,
+# `.exe`, wrapper (env, command, sudo, xargs) and global flags such as `-R owner/repo`. A backstop
+# for Claude's own mistakes, not a sandbox: settings.json denies `gh pr merge` too.
+GH_MERGE = re.compile(
+    r"(?im)(?:^|[;&|(`])\s*(?:(?:env|command|sudo|xargs|exec)\s+(?:-\S+\s+|\w+=\S*\s+)*)*"
+    # Unambiguous pieces (no backtracking blow-up): a flag starts with `-`, its value never does.
+    r"(?:\S{0,200}[/\\])?gh(?:\.exe)?['\"]?\s+(?:--?\w[\w-]*(?:=\S*|\s+[^\s-]\S*)?\s+)*"
+    r"(?:pr\s+merge\b|api\b[^;&|\n]*"
+    r"(?:/pulls/\d+/merge\b|mergePullRequest|enablePullRequestAutoMerge))"
+)
 PROTECTED_BRANCHES = {"main", "master", "HEAD"}
 LEAK_EXIT = 99
 
@@ -202,6 +214,9 @@ def main() -> None:
             "Blocked: this command reads a secret file (.env, *.pem or *.key). "
             "Secrets must not enter the transcript. Use .env.example for variable names."
         )
+
+    if GH_MERGE.search(command):
+        block("Blocked: Claude never merges PRs. Tell the user the PR is ready; they merge it by hand.")
 
     if GIT_COMMIT.search(command):
         run_gitleaks()

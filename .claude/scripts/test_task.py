@@ -1,0 +1,117 @@
+"""Tests for task.py (run: uv run --no-project --with pytest pytest .claude/scripts).
+
+No git, gh or network: `task.run` and the Jira entry point are replaced by fakes.
+"""
+
+from __future__ import annotations
+
+import importlib.util
+import json
+import sys
+from pathlib import Path
+from typing import Any
+
+import pytest
+
+spec = importlib.util.spec_from_file_location("task_cli", Path(__file__).with_name("task.py"))
+assert spec and spec.loader
+task = importlib.util.module_from_spec(spec)
+sys.modules["task_cli"] = task
+spec.loader.exec_module(task)
+
+BRANCH = "feat/SCRUM-48-49-releases-ui"
+PR = {"number": 30, "url": "https://example.invalid/pull/30",
+      "title": "feat(web): SCRUM-48, SCRUM-49 releases and deployments UI"}
+
+
+class Fake:
+    def __init__(self, status: str = "", merged: list[dict[str, Any]] | None = None,
+                 local: bool = True, jira_rc: int = 0) -> None:
+        self.cmds: list[list[str]] = []
+        self.jira: list[list[str]] = []
+        self.status, self.merged, self.local, self.jira_rc = status, merged, local, jira_rc
+
+    def run(self, args: list[str]) -> str:
+        self.cmds.append(args)
+        if args[:2] == ["git", "status"]:
+            return self.status
+        if args[:3] == ["git", "branch", "--show-current"]:
+            return BRANCH + "\n"
+        if args[:3] == ["git", "branch", "--list"]:
+            return f"  {BRANCH}\n" if self.local else ""
+        if args[:3] == ["gh", "pr", "list"]:
+            return json.dumps(self.merged or [])
+        return ""
+
+    def jira_main(self, argv: list[str]) -> int:
+        self.jira.append(argv)
+        return self.jira_rc if argv[0] == "done" else 0
+
+
+@pytest.fixture
+def fake(monkeypatch: pytest.MonkeyPatch) -> Fake:
+    f = Fake()
+    monkeypatch.setattr(task, "run", f.run)
+    monkeypatch.setattr(task.jira, "main", f.jira_main)
+    return f
+
+
+def test_start_branches_from_main_and_commits_today_edit(fake: Fake) -> None:
+    fake.status = " M docs/PROJECT_PLAN.md\n"
+    assert task.main(["start", "SCRUM-48", "SCRUM-49", "--branch", BRANCH, "--comment", "p"]) == 0
+    git = [c for c in fake.cmds if c[1] in ("switch", "pull", "add", "commit")]
+    assert git[:3] == [["git", "switch", "main"], ["git", "pull", "--ff-only"],
+                       ["git", "switch", "-c", BRANCH]]
+    assert git[3] == ["git", "add", "docs/PROJECT_PLAN.md"]
+    assert "SCRUM-48, SCRUM-49" in git[4][-1]
+    assert fake.jira == [["start", "SCRUM-48", "SCRUM-49", "--comment", "p"]]
+
+
+def test_start_refuses_other_dirty_files(fake: Fake, capsys: Any) -> None:
+    fake.status = " M backend/app/main.py\n M docs/PROJECT_PLAN.md\n"
+    assert task.main(["start", "SCRUM-48", "--branch", "feat/SCRUM-48-releases"]) == 1
+    assert "backend/app/main.py" in capsys.readouterr().err
+    assert fake.jira == [] and not any(c[1] == "switch" for c in fake.cmds)
+
+
+@pytest.mark.parametrize("branch", ["feat/releases-ui", "feat/SCRUM-50-other", "SCRUM-48"])
+def test_start_refuses_branch_without_first_key(fake: Fake, branch: str) -> None:
+    assert task.main(["start", "SCRUM-48", "--branch", branch]) == 1
+    assert fake.jira == []
+
+
+def test_finish_refuses_unmerged_pr(fake: Fake, capsys: Any) -> None:
+    assert task.main(["finish"]) == 1
+    assert "no merged PR" in capsys.readouterr().err
+    assert fake.jira == [] and not any(c[:2] == ["git", "switch"] for c in fake.cmds)
+
+
+def test_finish_marks_every_key_done_cleans_up_and_checks_sprint(fake: Fake) -> None:
+    fake.merged = [PR]
+    assert task.main(["finish"]) == 0
+    done, close = fake.jira
+    assert done[:3] == ["done", "SCRUM-48", "SCRUM-49"]
+    assert done[done.index("--pr") + 1] == PR["url"]
+    assert "PR #30" in done[done.index("--comment") + 1]
+    assert close == ["sprint-close"]
+    assert ["git", "branch", "-D", BRANCH] in fake.cmds
+    assert ["git", "pull", "--ff-only"] in fake.cmds
+
+
+def test_finish_still_cleans_git_when_jira_fails(fake: Fake, capsys: Any) -> None:
+    fake.merged, fake.jira_rc = [PR], 1
+    assert task.main(["finish"]) == 1
+    assert ["git", "branch", "-D", BRANCH] in fake.cmds
+    assert [j[0] for j in fake.jira] == ["done"]  # no sprint-close after a failed done
+    assert "Jira not updated" in capsys.readouterr().out
+
+
+def test_finish_dry_run_changes_nothing(fake: Fake) -> None:
+    fake.merged = [PR]
+    assert task.main(["finish", "--dry-run"]) == 0
+    assert not any(c[1] in ("switch", "pull") or c[:3] == ["git", "branch", "-D"] for c in fake.cmds)
+    assert all("--dry-run" in j for j in fake.jira)
+
+
+def test_finish_refuses_main(fake: Fake) -> None:
+    assert task.main(["finish", "--branch", "main"]) == 1
