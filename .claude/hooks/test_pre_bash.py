@@ -88,6 +88,8 @@ def test_never_checks_main() -> None:
         "gh.exe pr merge 30",
         "env GH_TOKEN=x gh pr merge 30",
         "echo ok; command gh pr merge 30",
+        "/" + "a/" * 300 + "gh pr merge 30",
+        '"C:\\Program Files\\GitHub CLI\\' + "d\\" * 150 + 'gh.exe" pr merge 30',
     ],
 )
 def test_blocks_merging_from_the_shell(command: str) -> None:
