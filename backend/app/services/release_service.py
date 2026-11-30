@@ -28,6 +28,7 @@ from app.services.application_service import ApplicationArchivedError
 from app.services.audit import Actor, AuditTarget, record_audit
 from app.services.auth_service import Principal
 from app.services.authz import ensure_can, found
+from app.services.deployment_service import auto_deploy_for_release
 
 logger = get_logger(__name__)
 
@@ -161,6 +162,7 @@ def register_ci_release(
             "github_actor": claims.actor,
         },
     )
+    auto_deploy_for_release(db, created)
     db.commit()
     db.refresh(created)
     return created, True
@@ -191,6 +193,7 @@ def register_manual_release(db: Session, principal: Principal, body: ReleaseCrea
         AuditTarget("release", created.id),
         _audit_details(created),
     )
+    auto_deploy_for_release(db, created)
     db.commit()
     db.refresh(created)
     return created

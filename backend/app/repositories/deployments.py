@@ -9,6 +9,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.models import Deployment, DeploymentEvent
+from app.models.enums import DeploymentStatus
 
 
 def add(db: Session, workspace_id: uuid.UUID, deployment: Deployment) -> Deployment:
@@ -47,3 +48,22 @@ def add_event(db: Session, workspace_id: uuid.UUID, event: DeploymentEvent) -> D
     db.add(event)
     db.flush()
     return event
+
+
+def has_succeeded(
+    db: Session, workspace_id: uuid.UUID, release_id: uuid.UUID, environment_id: uuid.UUID
+) -> bool:
+    """Whether the release has a Succeeded deployment in the environment (promotion evidence)."""
+    return (
+        db.scalar(
+            select(Deployment.id)
+            .where(
+                Deployment.workspace_id == workspace_id,
+                Deployment.release_id == release_id,
+                Deployment.environment_id == environment_id,
+                Deployment.status == DeploymentStatus.SUCCEEDED.value,
+            )
+            .limit(1)
+        )
+        is not None
+    )

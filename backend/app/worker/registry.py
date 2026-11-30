@@ -11,7 +11,7 @@ from app.core.config import Settings
 from app.core.logging import get_logger
 from app.schemas.jobs import JobKind
 from app.services.github_client import GitHubAppClient
-from app.worker.handlers.deployments import dispatch_spec, reconcile_spec
+from app.worker.handlers.deployments import dispatch_spec, reconcile_spec, verify_spec
 from app.worker.handlers.github_installation import verify_installation_spec
 from app.worker.runner import JobSpec
 
@@ -19,7 +19,8 @@ logger = get_logger(__name__)
 
 
 def build_registry(settings: Settings, github: GitHubAppClient | None) -> dict[str, JobSpec]:
-    jobs: dict[str, JobSpec] = {}
+    # No GitHub needed: moves Verifying on (a placeholder until health checks, Sprint 4).
+    jobs: dict[str, JobSpec] = {JobKind.VERIFY_DEPLOYMENT: verify_spec()}
     if github is None:
         logger.warning(
             "GitHub App not configured: GitHub jobs wait in pending",

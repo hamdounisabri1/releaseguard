@@ -794,7 +794,7 @@ Implement transitions as one table, `ALLOWED_TRANSITIONS: dict[Status, frozenset
 | Releases | `GET /applications/{id}/releases` · `GET /releases/{id}` · `POST /releases` | List, view, manual registration (fallback) | Viewer / Developer |
 | | `POST /releases/ci` | CI registration with a **GitHub OIDC bearer token**; no session. 201 created, 200 replay of the same version and build, 401 bad token, 403 claims don't match an application (`oidc_binding_mismatch`), 409 version taken by another build | CI (OIDC) |
 | Deployments | `GET /deployments?app=&env=&status=&actor=&from=&to=` · `GET /deployments/{id}` · `GET /deployments/{id}/events` | History, details, timeline | Viewer |
-| | `POST /deployments` (`Idempotency-Key` header) · `POST /deployments/{id}/cancel` | Request a deployment (created Awaiting approval or Queued); cancel before dispatch | Developer |
+| | `POST /deployments` (`Idempotency-Key` header) · `POST /deployments/{id}/cancel` | Request a deployment (created Awaiting approval or Queued); cancel before dispatch. 202 Queued; 422 `environment_mismatch`, `promotion_required` (no Succeeded deployment in `promote_from`), `approval_required` (until Sprint 3 opens approval requests); 409 `environment_busy` | Developer |
 | Approvals | `GET /approvals?status=pending` | Inbox: deployments in Awaiting approval, with release and promotion evidence | Viewer |
 | | `POST /deployments/{id}/decisions` | Approve or reject with comment | Reviewer |
 | Rollbacks | `GET /environments/{id}/rollback-candidates` · `POST /rollbacks` | Eligible releases; start a rollback (target release, reason) | Developer |

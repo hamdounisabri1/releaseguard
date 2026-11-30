@@ -199,3 +199,17 @@ def make_pipeline(
         environment=make_environment(db, application, environment_type),
         release=make_release(db, application),
     )
+
+
+def make_standard_environments(
+    db: Session, application: Application
+) -> dict[EnvironmentType, Environment]:
+    """Development, staging and production with the default policies a new application gets
+    (development auto-deploys; staging promotes from development; production needs approval).
+    """
+    from app.services.application_service import default_environments
+
+    environments = default_environments(application)
+    db.add_all(environments)
+    db.flush()
+    return {EnvironmentType(e.environment_type): e for e in environments}

@@ -125,6 +125,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/deployments": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Request a deployment (Admin/Developer); queued, the worker dispatches deploy.yml */
+        post: operations["request_deployment_api_v1_deployments_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/environments/{environment_id}": {
         parameters: {
             query?: never;
@@ -384,6 +401,76 @@ export interface components {
             /** Repository Owner */
             repository_owner?: string | null;
         };
+        /** DeploymentCreate */
+        DeploymentCreate: {
+            /**
+             * Environment Id
+             * Format: uuid
+             * @description An environment of the release's application.
+             */
+            environment_id: string;
+            /** Reason */
+            reason?: string | null;
+            /**
+             * Release Id
+             * Format: uuid
+             */
+            release_id: string;
+        };
+        /**
+         * DeploymentErrorCode
+         * @enum {string}
+         */
+        DeploymentErrorCode: "dispatch_failed" | "run_failed" | "run_cancelled" | "run_not_found";
+        /** DeploymentOut */
+        DeploymentOut: {
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+            /** Dispatched At */
+            dispatched_at: string | null;
+            /**
+             * Environment Id
+             * Format: uuid
+             */
+            environment_id: string;
+            error_code: components["schemas"]["DeploymentErrorCode"] | null;
+            /** Error Summary */
+            error_summary: string | null;
+            /** Finished At */
+            finished_at: string | null;
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            operation_type: components["schemas"]["OperationType"];
+            /** Reason */
+            reason: string | null;
+            /**
+             * Release Id
+             * Format: uuid
+             */
+            release_id: string;
+            /**
+             * Requested By
+             * @description Null when the policy started it.
+             */
+            requested_by: string | null;
+            status: components["schemas"]["DeploymentStatus"];
+            /** Workflow Run Id */
+            workflow_run_id: number | null;
+            /** Workflow Url */
+            workflow_url: string | null;
+        };
+        /**
+         * DeploymentStatus
+         * @description Deployment states (guide §8). Only ``deployment_service.transition`` changes them.
+         * @enum {string}
+         */
+        DeploymentStatus: "awaiting_approval" | "queued" | "deploying" | "verifying" | "succeeded" | "failed" | "unhealthy" | "rejected" | "expired" | "cancelled";
         /** EnvironmentOut */
         EnvironmentOut: {
             /**
@@ -627,6 +714,11 @@ export interface components {
             user: components["schemas"]["UserOut"];
             workspace: components["schemas"]["WorkspaceOut"];
         };
+        /**
+         * OperationType
+         * @enum {string}
+         */
+        OperationType: "deploy" | "rollback";
         /** Page[ApplicationOut] */
         Page_ApplicationOut_: {
             /** Items */
@@ -1322,6 +1414,75 @@ export interface operations {
                 };
             };
             /** @description Validation error. */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    request_deployment_api_v1_deployments_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["DeploymentCreate"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DeploymentOut"];
+                };
+            };
+            /** @description Missing, invalid or expired session. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Role can't request deployments. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Release or environment not found. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Another deployment is active in the environment (`environment_busy`), or the application is archived. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Environment of another application (`environment_mismatch`), no succeeded deployment where it promotes from (`promotion_required`), or the environment needs approval (`approval_required`, until Sprint 3). */
             422: {
                 headers: {
                     [name: string]: unknown;

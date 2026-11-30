@@ -24,7 +24,16 @@ from app.core.config import Settings
 from app.core.permissions import Role
 from app.core.security import CSRF_EXEMPT as APP_CSRF_EXEMPT
 from app.main import create_app
-from app.models import Application, AuditLog, Environment, Integration, Job, Release, Workspace
+from app.models import (
+    Application,
+    AuditLog,
+    Deployment,
+    Environment,
+    Integration,
+    Job,
+    Release,
+    Workspace,
+)
 from app.models.enums import EnvironmentType, IntegrationStatus
 from tests.conftest import SITE_ORIGIN, client_for, sign_in
 from tests.factories import (
@@ -74,6 +83,11 @@ BODIES: dict[tuple[str, str], dict[str, Any] | None] = {
         "image_repository": "ghcr.io/octo/sweep",
         "image_digest": "sha256:" + "b" * 64,
         "workflow_run_id": 1,
+    },
+    # Valid shape; refused before the ids are looked up (role, Origin, session).
+    ("POST", "/api/v1/deployments"): {
+        "release_id": str(uuid.uuid4()),
+        "environment_id": str(uuid.uuid4()),
     },
     # Unsigned: the sweep checks a session or cookie is no substitute for the signature.
     ("POST", "/api/v1/github/webhooks"): {
@@ -134,7 +148,7 @@ def _ids(db: Session, workspace: Workspace) -> dict[str, uuid.UUID]:
 
 
 # Tables a refused request must not add rows to.
-_COUNTED = (AuditLog, Application, Integration, Job, Release)
+_COUNTED = (AuditLog, Application, Deployment, Integration, Job, Release)
 
 
 def _snapshot(db: Session) -> tuple[int, ...]:
