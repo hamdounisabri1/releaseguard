@@ -281,3 +281,17 @@ def test_an_unreadable_key_file_leaves_the_client_off(tmp_path: Path) -> None:
     key.write_text(private_key_pem(), encoding="utf-8")
     configured = settings.model_copy(update={"github_app_private_key_path": str(key)})
     assert GitHubAppClient.from_settings(configured) is not None
+
+
+def test_the_worker_runs_github_jobs_only_with_a_configured_app() -> None:
+    from app.schemas.jobs import JobKind
+    from app.worker.registry import build_registry
+
+    settings = Settings(site_origin="http://testserver", database_url="postgresql://x")
+    assert set(build_registry(settings, None)) == {JobKind.VERIFY_DEPLOYMENT}
+    assert set(build_registry(settings, make_client())) == {
+        JobKind.VERIFY_DEPLOYMENT,
+        JobKind.VERIFY_GITHUB_INSTALLATION,
+        JobKind.DISPATCH_DEPLOYMENT,
+        JobKind.RECONCILE_RUN,
+    }

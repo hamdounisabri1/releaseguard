@@ -19,11 +19,13 @@ from typing import Any
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
-from app.core.errors import ConflictError
+from app.core.errors import ConflictError, UnprocessableError
 from app.core.logging import get_logger
+from app.core.permissions import Capability
 from app.models import Deployment, DeploymentEvent, Environment, Release
 from app.models.deployments import ONE_ACTIVE_PER_ENVIRONMENT
 from app.models.enums import (
+    ApplicationStatus,
     DeploymentErrorCode,
     DeploymentStatus,
     EventSource,
@@ -34,8 +36,13 @@ from app.repositories import deployments as deployment_repository
 from app.repositories import environments as environment_repository
 from app.repositories import integrations as integration_repository
 from app.repositories import releases as release_repository
+from app.schemas.deployments import DeploymentCreate
+from app.schemas.environments import EnvironmentPolicy
 from app.schemas.jobs import DeploymentJobPayload, JobKind
+from app.services.application_service import ApplicationArchivedError
 from app.services.audit import Actor, AuditTarget, record_audit
+from app.services.auth_service import Principal
+from app.services.authz import ensure_can, found
 from app.services.jobs import enqueue
 
 logger = get_logger(__name__)
@@ -71,6 +78,23 @@ class InvalidTransitionError(ConflictError):
 class EnvironmentBusyError(ConflictError):
     code = "environment_busy"
     message = "The environment already has a queued, deploying or verifying deployment."
+
+
+class EnvironmentMismatchError(UnprocessableError):
+    code = "environment_mismatch"
+    message = "The environment belongs to another application than the release."
+
+
+class PromotionRequiredError(UnprocessableError):
+    code = "promotion_required"
+    message = "The release needs a succeeded deployment in the environment it promotes from."
+
+
+class ApprovalRequiredError(UnprocessableError):
+    """Sprint 3 (SCRUM-55) opens approval requests; until then such environments refuse."""
+
+    code = "approval_required"
+    message = "This environment requires approval; approval requests aren't available yet."
 
 
 def _target(deployment: Deployment) -> AuditTarget:
@@ -524,3 +548,117 @@ def reconcile(
         now=now,
     )
     return "run_not_found"
+
+
+# --- Requests and auto-deploy (SCRUM-46) -------------------------------------------------------
+
+
+def request_deployment(db: Session, principal: Principal, body: DeploymentCreate) -> Deployment:
+    """``POST /deployments``: an Admin or Developer asks to deploy a release to an environment
+    of its application. Created Queued (with its dispatch job) when the policy allows it now.
+
+    404 for another workspace's release or environment; 422 for an environment of another
+    application, missing promotion evidence or an approval-gated environment; 409 for an
+    archived application or a busy environment.
+    """
+    ensure_can(principal, Capability.REQUEST_DEPLOYMENTS)
+    workspace_id = principal.workspace_id
+    release = found(release_repository.get(db, workspace_id, body.release_id))
+    environment = found(environment_repository.get(db, workspace_id, body.environment_id))
+    if environment.application_id != release.application_id:
+        raise EnvironmentMismatchError()
+    application = found(application_repository.get(db, workspace_id, release.application_id))
+    if application.status == ApplicationStatus.ARCHIVED.value:
+        raise ApplicationArchivedError()
+    policy = EnvironmentPolicy.model_validate(environment.policy)
+    promote_from = policy.promote_from_environment_id
+    if promote_from is not None and not deployment_repository.has_succeeded(
+        db, workspace_id, release.id, promote_from
+    ):
+        raise PromotionRequiredError(details={"promote_from_environment_id": str(promote_from)})
+    if policy.requires_approval:
+        raise ApprovalRequiredError()
+    deployment = create_deployment(
+        db,
+        release=release,
+        environment=environment,
+        status=S.QUEUED,
+        actor=principal.actor,
+        source=EventSource.USER,
+        reason=body.reason,
+    )
+    db.commit()
+    db.refresh(deployment)
+    return deployment
+
+
+def auto_deploy_for_release(db: Session, release: Release) -> list[Deployment]:
+    """Queue a deployment of a newly registered release to each environment whose policy says
+    ``auto_deploy_on_release`` (development by default), in the registration's transaction.
+
+    Environments that also need approval or promotion evidence are skipped (a brand new release
+    can't have any). A busy environment is skipped with an audit entry, and the release still
+    registers. Never commits.
+    """
+    created: list[Deployment] = []
+    actor = Actor.system(release.workspace_id)
+    environments = environment_repository.list_for_application(
+        db, release.workspace_id, release.application_id
+    )
+    for environment in environments:
+        policy = EnvironmentPolicy.model_validate(environment.policy)
+        if not policy.auto_deploy_on_release:
+            continue
+        if policy.requires_approval or policy.promote_from_environment_id is not None:
+            logger.info(
+                "auto-deploy skipped: the policy needs approval or promotion",
+                environment_id=str(environment.id),
+            )
+            continue
+        try:
+            created.append(
+                create_deployment(
+                    db,
+                    release=release,
+                    environment=environment,
+                    status=S.QUEUED,
+                    actor=actor,
+                    source=EventSource.POLICY,
+                    details={"trigger": "auto_deploy_on_release"},
+                )
+            )
+        except EnvironmentBusyError:
+            record_audit(
+                db,
+                actor,
+                "deployment.auto_deploy_skipped",
+                AuditTarget("environment", environment.id),
+                {
+                    "release_id": str(release.id),
+                    "version": release.version,
+                    "reason": "environment_busy",
+                },
+            )
+    return created
+
+
+def complete_verification(
+    db: Session, workspace_id: uuid.UUID, deployment_id: uuid.UUID, *, now: datetime
+) -> bool:
+    """Verifying → Succeeded right away. **Sprint 2 placeholder:** Sprint 4 replaces it with
+    health-check verification (``verify_successes`` passes within ``verify_timeout_seconds``,
+    else Unhealthy). ``False`` when the deployment isn't Verifying. Never commits.
+    """
+    deployment = deployment_repository.get_for_update(db, workspace_id, deployment_id)
+    if deployment is None or deployment.status != S.VERIFYING.value:
+        return False
+    transition(
+        db,
+        deployment,
+        S.SUCCEEDED,
+        actor=Actor.system(workspace_id),
+        source=EventSource.WORKER,
+        details={"verification": "skipped_until_health_checks"},
+        now=now,
+    )
+    return True

@@ -19,13 +19,15 @@ from sqlalchemy.orm import Session
 from app.api.deps import get_oidc_verifier
 from app.core.oidc import GITHUB_OIDC_ISSUER, OidcVerifier
 from app.core.permissions import Role
-from app.models import Application, AuditLog, Release, Workspace
-from app.models.enums import ActorType, ApplicationStatus
+from app.models import Application, AuditLog, Deployment, Job, Release, Workspace
+from app.models.enums import ActorType, ApplicationStatus, DeploymentStatus, EnvironmentType
 from tests.conftest import SITE_ORIGIN, client_for, sign_in
 from tests.factories import (
     digest,
     make_application,
+    make_deployment,
     make_release,
+    make_standard_environments,
     make_workspace,
     make_workspace_user,
 )
@@ -489,3 +491,82 @@ async def test_a_manual_release_needs_a_digest(db_client: AsyncClient, db: Sessi
     )
 
     assert response.status_code == 422
+
+
+# --- Auto-deploy on release (SCRUM-46) ------------------------------------------------------
+
+
+def _deployments(db: Session, release_id: str) -> list[Deployment]:
+    return list(
+        db.scalars(select(Deployment).where(Deployment.release_id == uuid.UUID(release_id)))
+    )
+
+
+async def test_a_ci_release_is_queued_for_development_at_once(
+    ci_client: AsyncClient, db: Session
+) -> None:
+    application = _app(db)
+    environments = make_standard_environments(db, application)
+
+    response = await _post_ci(ci_client, application)
+
+    assert response.status_code == 201, response.text
+    [deployment] = _deployments(db, response.json()["id"])
+    assert deployment.environment_id == environments[EnvironmentType.DEVELOPMENT].id
+    assert (deployment.status, deployment.requested_by) == ("queued", None)
+    assert deployment.policy_snapshot["auto_deploy_on_release"] is True
+    dispatch = db.scalars(
+        select(Job).where(Job.dedupe_key == f"deployment.dispatch:{deployment.id}")
+    ).one()
+    assert dispatch.workspace_id == application.workspace_id
+    # Staging and production wait for a request.
+    again = await _post_ci(ci_client, application)
+    assert again.status_code == 200
+    assert len(_deployments(db, response.json()["id"])) == 1  # a replay deploys nothing new
+
+
+async def test_a_manual_release_auto_deploys_too(db_client: AsyncClient, db: Session) -> None:
+    workspace = make_workspace(db)
+    _as(db_client, db, Role.DEVELOPER, workspace)
+    application = make_application(db, workspace)
+    make_standard_environments(db, application)
+
+    response = await db_client.post(MANUAL, json=_manual_body(application), headers=ORIGIN)
+
+    assert response.status_code == 201
+    [deployment] = _deployments(db, response.json()["id"])
+    assert deployment.status == "queued"
+
+
+async def test_a_busy_development_environment_skips_the_auto_deploy(
+    ci_client: AsyncClient, db: Session
+) -> None:
+    application = _app(db)
+    environments = make_standard_environments(db, application)
+    development = environments[EnvironmentType.DEVELOPMENT]
+    make_deployment(db, make_release(db, application), development, DeploymentStatus.DEPLOYING)
+
+    response = await _post_ci(ci_client, application)
+
+    assert response.status_code == 201  # the release still registers
+    assert _deployments(db, response.json()["id"]) == []
+    skipped = db.scalars(
+        select(AuditLog).where(
+            AuditLog.action == "deployment.auto_deploy_skipped",
+            AuditLog.target_id == development.id,
+        )
+    ).one()
+    assert skipped.details_json["reason"] == "environment_busy"
+
+
+async def test_without_an_auto_deploy_policy_nothing_is_queued(
+    ci_client: AsyncClient, db: Session
+) -> None:
+    application = _app(db)
+    environments = make_standard_environments(db, application)
+    environments[EnvironmentType.DEVELOPMENT].policy = {"auto_deploy_on_release": False}
+    db.flush()
+
+    response = await _post_ci(ci_client, application)
+
+    assert _deployments(db, response.json()["id"]) == []

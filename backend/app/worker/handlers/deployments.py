@@ -1,4 +1,5 @@
-"""Deployment jobs: ``deployment.dispatch`` (SCRUM-44) and ``deployment.reconcile_run`` (SCRUM-47).
+"""Deployment jobs: ``deployment.dispatch`` (SCRUM-44), ``deployment.reconcile_run`` (SCRUM-47)
+and ``deployment.verify`` (SCRUM-46 placeholder).
 
 Dispatch: read what to dispatch in one short transaction → call GitHub with no transaction
 open → record the run and move Queued → Deploying in a new transaction (under the row lock).
@@ -161,5 +162,29 @@ def reconcile_spec(github: GitHubAppClient, *, dispatch_timeout: timedelta) -> J
 
         outcome = await asyncio.to_thread(write)
         logger.info("run reconciled", deployment_id=str(deployment_id), outcome=outcome)
+
+    return JobSpec(handler)
+
+
+def verify_spec() -> JobSpec:
+    """``deployment.verify``: Verifying → Succeeded at once. **Sprint 2 placeholder** until
+    health-check verification lands in Sprint 4 (it needs no GitHub, so it always runs).
+    """
+
+    async def handler(context: JobContext) -> None:
+        job = context.job
+        if job.workspace_id is None:
+            raise ValueError("verify job without a workspace")
+        workspace_id = job.workspace_id
+        deployment_id = _payload(job).deployment_id
+
+        def write() -> None:
+            with context.session() as db:
+                deployment_service.complete_verification(
+                    db, workspace_id, deployment_id, now=context.now
+                )
+                db.commit()
+
+        await asyncio.to_thread(write)
 
     return JobSpec(handler)
