@@ -23,6 +23,7 @@ from tests.factories import (
     make_release,
     make_workspace,
 )
+from tests.snapshots import table_counts
 
 
 @pytest.mark.parametrize("active", sorted(ACTIVE_STATUSES))
@@ -33,9 +34,12 @@ def test_a_second_active_deployment_in_one_environment_is_refused(
     release = make_release(db, application)
     environment = make_environment(db, application)
     make_deployment(db, release, environment, DeploymentStatus.QUEUED)
+    before = table_counts(db)
 
-    with pytest.raises(IntegrityError, match=ONE_ACTIVE_PER_ENVIRONMENT):
+    with pytest.raises(IntegrityError, match=ONE_ACTIVE_PER_ENVIRONMENT), db.begin_nested():
         make_deployment(db, release, environment, active)
+
+    assert table_counts(db) == before
 
 
 def test_terminal_deployments_and_other_environments_do_not_block(db: Session) -> None:

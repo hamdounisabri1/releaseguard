@@ -20,6 +20,7 @@ from app.models.enums import DeploymentStatus, IntegrationStatus
 from app.services import deployment_service
 from tests.conftest import build_app, client_for
 from tests.factories import Pipeline, make_deployment, make_pipeline
+from tests.snapshots import table_counts
 
 SECRET = "whsec-test-secret"  # noqa: S105 (test fixture)
 URL = "/api/v1/github/webhooks"
@@ -114,10 +115,6 @@ def _event_count(db: Session, deployment: Deployment) -> int:
     )
 
 
-def _deliveries(db: Session) -> int:
-    return db.scalar(select(func.count()).select_from(WebhookDelivery)) or 0
-
-
 # --- Signature ----------------------------------------------------------------------------
 
 
@@ -153,14 +150,14 @@ async def test_a_bad_signature_is_refused_before_anything_is_read(
     db: Session, hook: AsyncClient, signature: str
 ) -> None:
     pipeline, deployment = _deploying(db)
-    before = _deliveries(db)
+    before = table_counts(db)
 
     response = await _post(hook, _event(pipeline, deployment), signature=signature)
 
     assert response.status_code == 401
     assert response.json()["error"]["code"] == "invalid_signature"
     assert _fresh(db, deployment).status == "deploying"
-    assert _deliveries(db) == before
+    assert table_counts(db) == before
 
 
 async def test_a_signature_over_unparseable_bytes_is_still_checked_first(
@@ -205,7 +202,10 @@ async def test_a_duplicate_delivery_does_nothing(db: Session, hook: AsyncClient)
     delivery = str(uuid.uuid4())
 
     first = await _post(hook, payload, delivery=delivery)
+    after_first = table_counts(db)
     second = await _post(hook, payload, delivery=delivery)
+
+    assert table_counts(db) == after_first
 
     assert first.json() == {"outcome": "applied"}
     assert second.status_code == 200
@@ -312,6 +312,7 @@ async def test_out_of_order_events_never_move_a_deployment_backwards(
 ) -> None:
     pipeline, deployment = _deploying(db)
     await _post(hook, _event(pipeline, deployment))  # completed → verifying
+    before = table_counts(db)
 
     late_progress = await _post(
         hook, _event(pipeline, deployment, action="in_progress", conclusion=None)
@@ -322,3 +323,7 @@ async def test_out_of_order_events_never_move_a_deployment_backwards(
     assert second_completed.json() == {"outcome": "ignored_state"}
     assert _fresh(db, deployment).status == "verifying"
     assert _event_count(db, deployment) == 1
+    # Only the two deliveries are recorded (for de-duplication); nothing else is written.
+    after = table_counts(db)
+    assert after.pop("webhook_deliveries") == before.pop("webhook_deliveries") + 2
+    assert after == before

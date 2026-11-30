@@ -186,12 +186,17 @@ async def test_a_run_that_never_appears_fails_with_run_not_found(
     db: Session, gh: respx.MockRouter
 ) -> None:
     pipeline, deployment = _deploying(db, dispatched_ago=TIMEOUT + timedelta(minutes=1))
-    _run_route(gh, pipeline).mock(return_value=httpx.Response(404))
+    route = _run_route(gh, pipeline).mock(return_value=httpx.Response(404))
 
     await _reconcile(db, deployment, datetime.now(UTC))
 
     row = _fresh(db, deployment)
     assert (row.status, row.error_code) == ("failed", "run_not_found")
+    assert route.call_count == 1
+    [failed] = db.scalars(
+        select(DeploymentEvent).where(DeploymentEvent.deployment_id == deployment.id)
+    ).all()
+    assert (failed.from_status, failed.to_status) == ("deploying", "failed")
 
 
 async def test_a_deployment_the_webhook_already_moved_is_not_read_again(
