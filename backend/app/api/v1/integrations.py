@@ -8,7 +8,12 @@ from fastapi import APIRouter, Depends, Request, Response, status
 from app.api.deps import DbSession, require_capability
 from app.core.permissions import Capability
 from app.schemas.errors import UNAUTHORIZED_RESPONSE, ErrorResponse
-from app.schemas.integrations import GitHubInstallCallback, GitHubInstallUrlOut, IntegrationOut
+from app.schemas.integrations import (
+    GitHubInstallCallback,
+    GitHubInstallStartOut,
+    GitHubInstallUrlOut,
+    IntegrationOut,
+)
 from app.services import integration_service
 from app.services.auth_service import Principal
 
@@ -35,17 +40,49 @@ def github_install_url(principal: Admin, request: Request) -> GitHubInstallUrlOu
 
 
 @router.post(
+    "/github/install-state",
+    status_code=status.HTTP_201_CREATED,
+    responses={
+        409: {
+            "model": ErrorResponse,
+            "description": "`GITHUB_APP_SLUG`, `GITHUB_APP_CLIENT_ID` or "
+            "`GITHUB_APP_CLIENT_SECRET` isn't set (`github_app_not_configured`).",
+        }
+    },
+    summary="Start Connect (Admin): the install link with a fresh single-use state for this "
+    "session",
+)
+def start_github_install(
+    principal: Admin, db: DbSession, request: Request
+) -> GitHubInstallStartOut:
+    settings = request.app.state.settings
+    url, expires_at = integration_service.start_github_install(
+        db,
+        principal,
+        settings.github_app_slug,
+        oauth_configured=bool(settings.github_app_client_id and settings.github_app_client_secret),
+    )
+    return GitHubInstallStartOut(url=url, expires_at=expires_at)
+
+
+@router.post(
     "/github/callback",
     status_code=status.HTTP_202_ACCEPTED,
     responses={
         200: {"model": IntegrationOut, "description": "Already linked to this workspace."},
+        403: {
+            "model": ErrorResponse,
+            "description": "Not an Admin, or `state` isn't this session's unexpired, unused "
+            "install state (`invalid_install_state`); nothing is written.",
+        },
         409: {
             "model": ErrorResponse,
             "description": "Linked elsewhere (`installation_unavailable`), or the workspace "
             "already has another one (`integration_exists`).",
         },
     },
-    summary="Link a GitHub App installation (Admin); the worker verifies it with GitHub",
+    summary="Link a GitHub App installation (Admin); the worker checks with GitHub that the "
+    "Admin can access it",
 )
 def github_install_callback(
     body: GitHubInstallCallback, principal: Admin, db: DbSession, response: Response

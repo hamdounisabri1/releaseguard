@@ -2,6 +2,7 @@
 bounded retries, against ``respx`` routes.
 """
 
+import base64
 import json
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -20,10 +21,14 @@ from app.services.github_client import (
     GitHubPermanentError,
     GitHubTransientError,
 )
+from app.services.integration_service import InstallationInfo, VerificationRefused
 from tests.github_fakes import (
     API,
     APP_ID,
+    CLIENT_ID,
+    CLIENT_SECRET,
     INSTALLATION_TOKEN,
+    USER_TOKEN,
     make_client,
     private_key_pem,
     public_key,
@@ -230,19 +235,252 @@ async def test_find_run_by_title_matches_the_run_name(gh: respx.MockRouter) -> N
     assert params["created"] == ">=2026-11-30T11:00:00Z"
 
 
-async def test_get_installation(gh: respx.MockRouter) -> None:
-    gh.get("/app/installations/1").mock(
+# --- Installation ownership (SCRUM-113) -----------------------------------------------------
+
+
+USER_ID = 501
+
+
+def _installation(
+    installation_id: int, login: str = "octo", *, kind: str = "User", account_id: int = USER_ID
+) -> dict[str, object]:
+    return {
+        "id": installation_id,
+        "account": {"login": login, "id": account_id, "type": kind},
+        "permissions": {"actions": "write", "contents": "read"},
+    }
+
+
+def _repos(*admin: bool, total: int | None = None) -> httpx.Response:
+    repositories = [
+        {"id": i, "full_name": f"acme/r{i}", "permissions": {"admin": a, "push": True}}
+        for i, a in enumerate(admin)
+    ]
+    count = len(repositories) if total is None else total
+    return httpx.Response(200, json={"total_count": count, "repositories": repositories})
+
+
+def _org_routes(
+    gh: respx.MockRouter, user_view: httpx.Response, covered: int
+) -> tuple[respx.Route, respx.Route]:
+    """An organization's installation 77: the user's view of its repositories, and how many it
+    covers (read with an installation token).
+    """
+    gh.get("/user/installations").mock(
         return_value=httpx.Response(
-            200, json={"account": {"login": "octo"}, "permissions": {"actions": "write"}}
+            200,
+            json={
+                "total_count": 1,
+                "installations": [_installation(77, "acme", kind="Organization", account_id=9)],
+            },
         )
     )
-    gh.get("/app/installations/2").mock(return_value=httpx.Response(404))
+    user_repos = gh.get("/user/installations/77/repositories").mock(return_value=user_view)
+    token_route(gh, 77)
+    covered_route = gh.get("/installation/repositories").mock(
+        return_value=httpx.Response(200, json={"total_count": covered, "repositories": []})
+    )
+    return user_repos, covered_route
+
+
+def _ownership_routes(
+    gh: respx.MockRouter,
+    *,
+    exchange: httpx.Response | None = None,
+    pages: list[httpx.Response] | None = None,
+) -> tuple[respx.Route, respx.Route, respx.Route]:
+    exchange_route = gh.post("/login/oauth/access_token").mock(
+        return_value=exchange
+        or httpx.Response(200, json={"access_token": USER_TOKEN, "token_type": "bearer"})
+    )
+    list_route = gh.get("/user/installations").mock(
+        side_effect=pages
+        or [httpx.Response(200, json={"total_count": 1, "installations": [_installation(77)]})]
+    )
+    revoke_route = gh.delete(f"/applications/{CLIENT_ID}/token").mock(
+        return_value=httpx.Response(204)
+    )
+    gh.get("/user").mock(return_value=httpx.Response(200, json={"id": USER_ID, "login": "octo"}))
+    return exchange_route, list_route, revoke_route
+
+
+async def test_an_installation_the_user_can_access_is_confirmed_and_the_token_revoked(
+    gh: respx.MockRouter,
+) -> None:
+    exchange, listing, revoke = _ownership_routes(gh)
+
+    result = await make_client().verify_user_installation("the-code", 77)
+
+    assert isinstance(result, InstallationInfo)
+    assert result.account_login == "octo"
+    assert dict(result.permissions) == {"actions": "write", "contents": "read"}
+    sent = json.loads(exchange.calls[0].request.content)
+    assert sent == {"client_id": CLIENT_ID, "client_secret": CLIENT_SECRET, "code": "the-code"}
+    assert exchange.calls[0].request.headers["Accept"] == "application/json"
+    assert "Authorization" not in exchange.calls[0].request.headers
+    assert listing.calls[0].request.headers["Authorization"] == f"Bearer {USER_TOKEN}"
+    assert listing.calls[0].request.url.params["per_page"] == "100"
+    # Revoked with the client's Basic credentials, never the user token as a bearer.
+    revoke_request = revoke.calls[0].request
+    basic = base64.b64encode(f"{CLIENT_ID}:{CLIENT_SECRET}".encode()).decode()
+    assert revoke_request.headers["Authorization"] == f"Basic {basic}"
+    assert json.loads(revoke_request.content) == {"access_token": USER_TOKEN}
+    assert USER_TOKEN not in repr(result)
+    # Exchange, list, /user, revoke: no installation token for a personal account.
+    assert gh.calls.call_count == 4
+
+
+async def test_an_installation_on_a_later_page_is_found(gh: respx.MockRouter) -> None:
+    first = [_installation(i) for i in range(1000, 1100)]
+    _, listing, _ = _ownership_routes(
+        gh,
+        pages=[
+            httpx.Response(200, json={"total_count": 101, "installations": first}),
+            httpx.Response(200, json={"total_count": 101, "installations": [_installation(77)]}),
+        ],
+    )
+
+    result = await make_client().verify_user_installation("the-code", 77)
+
+    assert isinstance(result, InstallationInfo)
+    assert [call.request.url.params["page"] for call in listing.calls] == ["1", "2"]
+
+
+async def test_a_personal_installation_of_another_user_is_refused(gh: respx.MockRouter) -> None:
+    # Listed for this user (they collaborate on one of its repositories), but not theirs.
+    _, _, revoke = _ownership_routes(
+        gh,
+        pages=[
+            httpx.Response(
+                200, json={"total_count": 1, "installations": [_installation(77, account_id=7)]}
+            )
+        ],
+    )
+
+    result = await make_client().verify_user_installation("the-code", 77)
+
+    assert result is VerificationRefused.NOT_INSTALLATION_ADMIN
+    assert revoke.called
+
+
+async def test_an_org_installation_is_confirmed_for_an_admin_of_every_repository(
+    gh: respx.MockRouter,
+) -> None:
+    _ownership_routes(gh)
+    user_repos, covered = _org_routes(gh, _repos(True, True), covered=2)
     client = make_client()
 
-    info = await client.get_installation(1)
-    assert info is not None
-    assert (info.account_login, dict(info.permissions)) == ("octo", {"actions": "write"})
-    assert await client.get_installation(2) is None
+    result = await client.verify_user_installation("the-code", 77)
+
+    assert isinstance(result, InstallationInfo) and result.account_login == "acme"
+    assert user_repos.calls[0].request.headers["Authorization"] == f"Bearer {USER_TOKEN}"
+    assert covered.calls[0].request.headers["Authorization"] == f"Bearer {INSTALLATION_TOKEN}"
+
+
+@pytest.mark.parametrize(
+    ("user_view", "covered"),
+    [
+        (_repos(True, False), 2),  # write but not admin on one repository
+        (_repos(True), 2),  # can't even see one of the covered repositories
+        (_repos(), 0),
+    ],
+)
+async def test_an_org_installation_is_refused_unless_the_user_administers_all_of_it(
+    gh: respx.MockRouter, user_view: httpx.Response, covered: int
+) -> None:
+    _ownership_routes(gh)
+    _org_routes(gh, user_view, covered)
+    client = make_client()
+
+    result = await client.verify_user_installation("the-code", 77)
+
+    assert result is VerificationRefused.NOT_INSTALLATION_ADMIN
+    assert 77 not in client._tokens  # the refused installation's token isn't kept
+
+
+async def test_an_installation_the_user_cant_access_is_refused(gh: respx.MockRouter) -> None:
+    # Someone else's installation of our App: GitHub knows it, but not for this user.
+    _, _, revoke = _ownership_routes(
+        gh,
+        pages=[
+            httpx.Response(200, json={"total_count": 1, "installations": [_installation(5)]}),
+        ],
+    )
+
+    result = await make_client().verify_user_installation("the-code", 77)
+
+    assert result is VerificationRefused.NOT_IN_USER_INSTALLATIONS
+    assert revoke.called
+
+
+@pytest.mark.parametrize(
+    "answer",
+    [
+        httpx.Response(200, json={"error": "bad_verification_code"}),
+        httpx.Response(200, json={"error": "incorrect_client_credentials"}),
+        httpx.Response(200, json={}),
+        httpx.Response(200, text="not json"),
+        httpx.Response(401),
+        httpx.Response(404),
+    ],
+)
+async def test_a_refused_code_exchange_is_refused_without_a_token(
+    gh: respx.MockRouter, answer: httpx.Response
+) -> None:
+    _, listing, revoke = _ownership_routes(gh, exchange=answer)
+
+    result = await make_client().verify_user_installation("the-code", 77)
+
+    assert result is VerificationRefused.CODE_EXCHANGE_FAILED
+    assert not listing.called and not revoke.called
+
+
+async def test_an_ambiguous_code_exchange_is_not_resent(gh: respx.MockRouter) -> None:
+    # The code is single use: a 5xx may have consumed it, so the client doesn't send it again.
+    exchange, _, _ = _ownership_routes(gh, exchange=httpx.Response(502))
+
+    with pytest.raises(GitHubAmbiguousError):
+        await make_client().verify_user_installation("the-code", 77)
+    assert exchange.call_count == 1
+
+
+@pytest.mark.parametrize(
+    "pages",
+    [
+        [httpx.Response(503)] * 3,  # GitHub down after the exchange
+        [httpx.Response(200, text="<html>proxy error</html>")],
+        [httpx.Response(200, json={"total_count": 1, "installations": [{"id": 77}]})],
+    ],
+)
+async def test_after_the_exchange_a_failure_ends_the_check_and_still_revokes(
+    gh: respx.MockRouter, pages: list[httpx.Response]
+) -> None:
+    # The code is spent, so nothing is raised for a retry that could only fail its exchange.
+    exchange, _, revoke = _ownership_routes(gh, pages=pages)
+
+    result = await make_client().verify_user_installation("the-code", 77)
+
+    assert result is VerificationRefused.GITHUB_UNREACHABLE
+    assert exchange.call_count == 1
+    assert revoke.called
+
+
+async def test_a_refused_list_is_refused_and_a_failed_revoke_doesnt_matter(
+    gh: respx.MockRouter,
+) -> None:
+    _, _, revoke = _ownership_routes(gh, pages=[httpx.Response(403)])
+    revoke.mock(return_value=httpx.Response(422))
+
+    result = await make_client().verify_user_installation("the-code", 77)
+
+    assert result is VerificationRefused.NOT_IN_USER_INSTALLATIONS
+
+
+async def test_ownership_checks_need_the_oauth_client() -> None:
+    client = make_client(client_id=None, client_secret=None)
+    assert not client.can_verify_users
+    with pytest.raises(RuntimeError):
+        await client.verify_user_installation("the-code", 77)
 
 
 def test_the_client_is_off_until_the_app_is_configured() -> None:
@@ -283,6 +521,10 @@ def test_the_worker_runs_github_jobs_only_with_a_configured_app() -> None:
 
     settings = Settings(site_origin="http://testserver", database_url="postgresql://x")
     assert set(build_registry(settings, None)) == {JobKind.VERIFY_DEPLOYMENT}
+    # Without the OAuth client, installation checks wait (they can't prove ownership).
+    assert JobKind.VERIFY_GITHUB_INSTALLATION not in build_registry(
+        settings, make_client(client_secret=None)
+    )
     assert set(build_registry(settings, make_client())) == {
         JobKind.VERIFY_DEPLOYMENT,
         JobKind.VERIFY_GITHUB_INSTALLATION,

@@ -82,6 +82,13 @@ class Settings(BaseSettings):
     # the settings object.
     github_app_private_key_path: str | None = Field(default=None, min_length=1)
     github_api_url: str = "https://api.github.com"
+    # The App's OAuth client (worker only; SCRUM-113): the install callback's code is exchanged
+    # with these for a user token, to check the Admin can access the installation. Either unset:
+    # the worker doesn't run `github.verify_installation`, whose jobs wait in `pending`.
+    github_app_client_id: str | None = Field(default=None, pattern=r"^[A-Za-z0-9._-]{1,64}$")
+    github_app_client_secret: SecretStr | None = None
+    # Where GitHub's OAuth endpoints live (`/login/oauth/access_token`).
+    github_web_url: str = "https://github.com"
     # The App's URL name (github.com/apps/<slug>), for the Settings page's "Connect" link (API).
     # Unset: the page explains how to install the App by hand.
     github_app_slug: str | None = Field(
@@ -136,6 +143,8 @@ class Settings(BaseSettings):
         "github_app_id",
         "github_app_private_key_path",
         "github_app_slug",
+        "github_app_client_id",
+        "github_app_client_secret",
         "github_webhook_secret",
         mode="before",
     )

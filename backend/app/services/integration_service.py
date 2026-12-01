@@ -1,25 +1,40 @@
 """The GitHub App integration: link an installation to a workspace, verify it, disconnect it.
 
 The install callback is **untrusted**: its ``installation_id`` comes from a browser redirect and
-the API makes no outbound calls. So it only records a ``pending`` link and enqueues a job; the
-worker asks GitHub whether the installation exists for our App and then marks it ``active`` or
-``invalid``. Only ``active`` installations are used for dispatches.
+the API makes no outbound calls (SCRUM-113):
+
+1. **Connect** (``start_github_install``) stores a random ``state`` on the Admin's session (its
+   SHA-256, 10 minutes) and puts it on the App's install link.
+2. GitHub sends the Admin back with ``installation_id``, an OAuth ``code`` and that ``state``.
+   ``connect_github`` claims the state first (single use, this session only; anything else is a
+   403 and nothing is written), then records a ``pending`` link holding the code and enqueues
+   ``github.verify_installation``.
+3. The worker exchanges the code for a user token, and marks the link ``active`` only if the
+   installation is in that user's ``GET /user/installations``; otherwise ``invalid``. The code is
+   cleared either way, and the user token is never stored.
+
+Only ``active`` installations are used for dispatches.
 """
 
+import hashlib
+import secrets
 import uuid
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
+from enum import StrEnum
 from typing import Any
+from urllib.parse import urlencode
 
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
-from app.core.errors import ConflictError
+from app.core.errors import ConflictError, ForbiddenError
 from app.core.permissions import Capability
 from app.models import Integration
 from app.models.enums import LINKED_INTEGRATION_STATUSES, IntegrationProvider, IntegrationStatus
 from app.models.integrations import INSTALLATION_LINKED, WORKSPACE_PROVIDER_LINKED
+from app.repositories import identity as identity_repository
 from app.repositories import integrations as integration_repository
 from app.schemas.integrations import GitHubInstallCallback
 from app.schemas.jobs import JobKind, VerifyInstallationPayload
@@ -41,12 +56,53 @@ class IntegrationExistsError(ConflictError):
     message = "The workspace already has a GitHub installation. Disconnect it first."
 
 
+class InvalidInstallStateError(ForbiddenError):
+    """Missing, expired, already used or another session's ``state``: not this Admin's Connect."""
+
+    code = "invalid_install_state"
+    message = "This GitHub link expired, was already used or didn't start here. Connect again."
+
+
+class GitHubAppNotConfiguredError(ConflictError):
+    code = "github_app_not_configured"
+    message = (
+        "The GitHub App isn't fully configured "
+        "(GITHUB_APP_SLUG, GITHUB_APP_CLIENT_ID, GITHUB_APP_CLIENT_SECRET)."
+    )
+
+
+# How long a Connect may take on GitHub before its state is refused.
+INSTALL_STATE_TTL = timedelta(minutes=10)
+
+
 @dataclass(frozen=True, slots=True)
 class InstallationInfo:
     """What the worker learned from GitHub about an installation of our App."""
 
     account_login: str
     permissions: Mapping[str, str]
+
+
+class VerificationRefused(StrEnum):
+    """Why the worker marked a link ``invalid`` (the audit entry's ``reason``)."""
+
+    NO_USER_AUTHORIZATION = "no_user_authorization"  # a pending link without an OAuth code
+    CODE_EXCHANGE_FAILED = "code_exchange_failed"
+    NOT_IN_USER_INSTALLATIONS = "not_in_user_installations"
+    # The user can see the installation but doesn't control it: not the personal account it is
+    # on, or not an admin of every repository an organization's installation covers.
+    NOT_INSTALLATION_ADMIN = "not_installation_admin"
+    GITHUB_UNREACHABLE = "github_unreachable"
+
+
+@dataclass(frozen=True, slots=True)
+class PendingVerification:
+    installation_id: int
+    oauth_code: str | None
+
+
+def _state_hash(state: str) -> bytes:
+    return hashlib.sha256(state.encode()).digest()
 
 
 def _target(integration: Integration) -> AuditTarget:
@@ -66,10 +122,20 @@ def connect_github(
     here, e.g. GitHub's ``setup_action=update`` redirect).
     """
     ensure_can(principal, Capability.MANAGE_GITHUB_INTEGRATION)
+    # Before anything else: only the state this session's own Connect issued, once.
+    if not identity_repository.claim_github_install_state(
+        db, principal.session_id, _state_hash(data.state), datetime.now(UTC)
+    ):
+        raise InvalidInstallStateError()
+    db.commit()  # used up now, whatever follows (a 409 below doesn't hand it back)
     workspace_id = principal.workspace_id
     linked = integration_repository.get_linked(db, workspace_id, IntegrationProvider.GITHUB)
     if linked is not None:
         if linked.installation_id == data.installation_id:
+            if linked.status == IntegrationStatus.PENDING.value:
+                # Still waiting for its check: the newest code is the one GitHub will accept.
+                linked.oauth_code = data.code
+            db.commit()
             return linked, False
         raise IntegrationExistsError()
 
@@ -79,6 +145,7 @@ def connect_github(
         provider=IntegrationProvider.GITHUB.value,
         installation_id=data.installation_id,
         status=IntegrationStatus.PENDING.value,
+        oauth_code=data.code,
     )
     try:
         with db.begin_nested():
@@ -120,6 +187,7 @@ def disconnect(db: Session, principal: Principal, integration_id: uuid.UUID) -> 
         return
     previous = integration.status
     integration.status = IntegrationStatus.DISCONNECTED.value
+    integration.oauth_code = None
     integration.disconnected_at = datetime.now(UTC)
     record_audit(
         db,
@@ -131,46 +199,46 @@ def disconnect(db: Session, principal: Principal, integration_id: uuid.UUID) -> 
     db.commit()
 
 
-def pending_installation_id(
+def pending_verification(
     db: Session, workspace_id: uuid.UUID, integration_id: uuid.UUID
-) -> int | None:
-    """The installation to verify, or ``None`` when the integration is no longer pending
-    (disconnected meanwhile, or verified by an earlier attempt).
+) -> PendingVerification | None:
+    """The installation to verify and its OAuth code, or ``None`` when the integration is no
+    longer pending (disconnected meanwhile, or verified by an earlier attempt).
     """
     integration = integration_repository.get(db, workspace_id, integration_id)
     if integration is None or integration.status != IntegrationStatus.PENDING.value:
         return None
-    return integration.installation_id
+    return PendingVerification(integration.installation_id, integration.oauth_code)
 
 
 def complete_verification(
     db: Session,
     workspace_id: uuid.UUID,
     integration_id: uuid.UUID,
-    info: InstallationInfo | None,
-    *,
-    reason: str = "not_found",
+    result: InstallationInfo | VerificationRefused,
 ) -> None:
-    """Worker side: ``active`` with the account and permissions GitHub reported, or ``invalid``
-    when GitHub doesn't know the installation (or never answered). Only a still-pending
-    integration changes, so a disconnect in the meantime wins. The caller commits (the failure
-    hook runs inside the worker's own transaction).
+    """Worker side: ``active`` with the account and permissions GitHub reported for the Admin's
+    own installation, or ``invalid`` with the reason. The OAuth code is cleared either way. Only
+    a still-pending integration changes, so a disconnect in the meantime wins. The caller
+    commits (the failure hook runs inside the worker's own transaction).
     """
     integration = integration_repository.get_for_update(db, workspace_id, integration_id)
     if integration is None or integration.status != IntegrationStatus.PENDING.value:
         return
     actor = Actor.system(workspace_id)
     details: dict[str, Any] = {"installation_id": integration.installation_id}
-    if info is None:
+    integration.oauth_code = None
+    if isinstance(result, VerificationRefused):
         integration.status = IntegrationStatus.INVALID.value
         record_audit(
             db,
             actor,
             "integration.verification_failed",
             _target(integration),
-            details | {"reason": reason},
+            details | {"reason": result.value},
         )
     else:
+        info = result
         integration.status = IntegrationStatus.ACTIVE.value
         integration.account_login = info.account_login
         integration.permissions_summary = dict(info.permissions)
@@ -184,9 +252,42 @@ def complete_verification(
         )
 
 
+def _install_page(app_slug: str) -> str:
+    return f"https://github.com/apps/{app_slug}/installations/new"
+
+
 def github_install_url(principal: Principal, app_slug: str | None) -> str | None:
-    """The App's install page, where GitHub sends the Admin back to the Setup URL (the Settings
-    page) with ``installation_id``. Built from configuration only, never from request input.
+    """The App's install page (without a state), or ``None`` when the slug isn't configured: the
+    Settings page shows **Connect** only when there is one. Built from configuration only.
     """
     ensure_can(principal, Capability.MANAGE_GITHUB_INTEGRATION)
-    return f"https://github.com/apps/{app_slug}/installations/new" if app_slug else None
+    return _install_page(app_slug) if app_slug else None
+
+
+def start_github_install(
+    db: Session, principal: Principal, app_slug: str | None, *, oauth_configured: bool
+) -> tuple[str, datetime]:
+    """**Connect**: a fresh random ``state`` on this session (replacing any earlier one) and the
+    install link that carries it. GitHub echoes it back with the OAuth code, and
+    ``connect_github`` accepts only that state, once, within ``INSTALL_STATE_TTL``.
+
+    Refused unless the App's OAuth client is configured too: otherwise the worker can't check
+    the code, which expires (10 minutes) while its job waits.
+    """
+    ensure_can(principal, Capability.MANAGE_GITHUB_INTEGRATION)
+    if not app_slug or not oauth_configured:
+        raise GitHubAppNotConfiguredError()
+    state = secrets.token_urlsafe(32)
+    expires_at = datetime.now(UTC) + INSTALL_STATE_TTL
+    identity_repository.set_github_install_state(
+        db, principal.session_id, _state_hash(state), expires_at
+    )
+    record_audit(
+        db,
+        principal.actor,
+        "integration.install_started",
+        AuditTarget("workspace", principal.workspace_id),
+        {"provider": IntegrationProvider.GITHUB.value, "expires_at": expires_at.isoformat()},
+    )
+    db.commit()
+    return f"{_install_page(app_slug)}?{urlencode({'state': state})}", expires_at
