@@ -40,6 +40,7 @@ from tests.factories import (
     make_application,
     make_environment,
     make_integration,
+    make_release,
     make_workspace,
     make_workspace_user,
 )
@@ -140,10 +141,12 @@ def _ids(db: Session, workspace: Workspace) -> dict[str, uuid.UUID]:
     application = make_application(db, workspace)
     environment = make_environment(db, application, EnvironmentType.PRODUCTION)
     integration = make_integration(db, workspace, status=IntegrationStatus.ACTIVE)
+    release = make_release(db, application)
     return {
         "application_id": application.id,
         "environment_id": environment.id,
         "integration_id": integration.id,
+        "release_id": release.id,
     }
 
 

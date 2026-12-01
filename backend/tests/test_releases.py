@@ -5,6 +5,7 @@ fallback. Every refused request is checked to write nothing.
 import time
 import uuid
 from collections.abc import AsyncIterator, Callable
+from datetime import timedelta
 from typing import Any
 
 import jwt
@@ -539,3 +540,83 @@ async def test_without_an_auto_deploy_policy_nothing_is_queued(
     response = await _post_ci(ci_client, application)
 
     assert _deployments(db, response.json()["id"]) == []
+
+
+# --- Reading releases (SCRUM-48) ---
+
+
+@pytest.mark.parametrize("role", list(Role))
+async def test_every_role_lists_an_applications_releases_newest_first(
+    db_client: AsyncClient, db: Session, role: Role
+) -> None:
+    workspace = make_workspace(db)
+    _as(db_client, db, role, workspace)
+    application = make_application(db, workspace)
+    older = make_release(db, application, version="1.0.0")
+    newer = make_release(db, application, version="1.1.0")
+    newer.created_at = older.created_at + timedelta(minutes=1)
+    make_release(db, make_application(db, workspace, name="Other"))  # another application's
+    db.flush()
+
+    response = await db_client.get(f"/api/v1/applications/{application.id}/releases")
+
+    assert response.status_code == 200, response.text
+    body = response.json()
+    assert [item["version"] for item in body["items"]] == ["1.1.0", "1.0.0"]
+    assert (body["total"], body["page"], body["page_size"]) == (2, 1, 20)
+
+
+async def test_the_release_list_pages(db_client: AsyncClient, db: Session) -> None:
+    workspace = make_workspace(db)
+    _as(db_client, db, Role.VIEWER, workspace)
+    application = make_application(db, workspace)
+    for n in range(3):
+        make_release(db, application, version=f"2.0.{n}")
+
+    response = await db_client.get(
+        f"/api/v1/applications/{application.id}/releases", params={"page": 2, "page_size": 2}
+    )
+
+    body = response.json()
+    assert (len(body["items"]), body["total"], body["page"]) == (1, 3, 2)
+
+
+async def test_another_workspaces_release_list_is_404(db_client: AsyncClient, db: Session) -> None:
+    _as(db_client, db, Role.ADMIN, make_workspace(db))
+    foreign = make_application(db, make_workspace(db))
+    make_release(db, foreign)
+
+    response = await db_client.get(f"/api/v1/applications/{foreign.id}/releases")
+
+    assert response.status_code == 404
+    assert response.json()["error"]["code"] == "not_found"
+
+
+async def test_one_release_shows_its_build(db_client: AsyncClient, db: Session) -> None:
+    workspace = make_workspace(db)
+    _as(db_client, db, Role.VIEWER, workspace)
+    release = make_release(db, make_application(db, workspace), version="3.1.4")
+
+    response = await db_client.get(f"/api/v1/releases/{release.id}")
+
+    assert response.status_code == 200, response.text
+    body = response.json()
+    assert (body["version"], body["image_digest"], body["commit_sha"]) == (
+        "3.1.4",
+        release.image_digest,
+        release.commit_sha,
+    )
+
+
+@pytest.mark.parametrize("foreign", [True, False], ids=["another-workspace", "unknown"])
+async def test_a_release_outside_the_workspace_is_404(
+    db_client: AsyncClient, db: Session, foreign: bool
+) -> None:
+    _as(db_client, db, Role.ADMIN, make_workspace(db))
+    release_id = (
+        make_release(db, make_application(db, make_workspace(db))).id if foreign else uuid.uuid4()
+    )
+
+    response = await db_client.get(f"/api/v1/releases/{release_id}")
+
+    assert response.status_code == 404
