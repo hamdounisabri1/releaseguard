@@ -3,12 +3,12 @@
 import uuid
 from typing import Annotated
 
-from fastapi import APIRouter, Depends, Response, status
+from fastapi import APIRouter, Depends, Request, Response, status
 
 from app.api.deps import DbSession, require_capability
 from app.core.permissions import Capability
 from app.schemas.errors import UNAUTHORIZED_RESPONSE, ErrorResponse
-from app.schemas.integrations import GitHubInstallCallback, IntegrationOut
+from app.schemas.integrations import GitHubInstallCallback, GitHubInstallUrlOut, IntegrationOut
 from app.services import integration_service
 from app.services.auth_service import Principal
 
@@ -23,6 +23,15 @@ def list_integrations(principal: Admin, db: DbSession) -> list[IntegrationOut]:
         IntegrationOut.model_validate(item)
         for item in integration_service.list_integrations(db, principal)
     ]
+
+
+@router.get(
+    "/github/install-url",
+    summary="Where to install the GitHub App (Admin); null when GITHUB_APP_SLUG is unset",
+)
+def github_install_url(principal: Admin, request: Request) -> GitHubInstallUrlOut:
+    slug = request.app.state.settings.github_app_slug
+    return GitHubInstallUrlOut(url=integration_service.github_install_url(principal, slug))
 
 
 @router.post(

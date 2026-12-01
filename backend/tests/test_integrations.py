@@ -7,6 +7,7 @@ from contextlib import nullcontext
 from datetime import UTC, datetime, timedelta
 
 import pytest
+from fastapi import FastAPI
 from httpx import AsyncClient
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
@@ -359,3 +360,38 @@ async def test_github_unreachable_retries_then_marks_the_link_invalid(
     integration = db.get(Integration, integration_id)
     db.refresh(integration)
     assert integration is not None and integration.status == IntegrationStatus.INVALID.value
+
+
+# --- Install URL for the Settings page (SCRUM-50) ---
+
+INSTALL_URL = f"{BASE}/github/install-url"
+
+
+@pytest.mark.parametrize(
+    ("slug", "expected"),
+    [
+        (None, None),
+        ("releaseguard-dev", "https://github.com/apps/releaseguard-dev/installations/new"),
+    ],
+)
+async def test_the_admin_gets_the_apps_install_url(
+    db_app: FastAPI, db_client: AsyncClient, db: Session, slug: str | None, expected: str | None
+) -> None:
+    db_app.state.settings = db_app.state.settings.model_copy(update={"github_app_slug": slug})
+    _as(db_client, db, Role.ADMIN)
+
+    response = await db_client.get(INSTALL_URL)
+
+    assert response.status_code == 200, response.text
+    assert response.json() == {"url": expected}
+
+
+@pytest.mark.parametrize("role", [Role.DEVELOPER, Role.REVIEWER, Role.VIEWER])
+async def test_only_an_admin_gets_the_install_url(
+    db_client: AsyncClient, db: Session, role: Role
+) -> None:
+    _as(db_client, db, role)
+
+    response = await db_client.get(INSTALL_URL)
+
+    assert response.status_code == 403

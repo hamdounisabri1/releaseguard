@@ -39,3 +39,10 @@ class IntegrationOut(BaseModel):
     created_at: datetime
     connected_at: datetime | None
     disconnected_at: datetime | None
+
+
+class GitHubInstallUrlOut(BaseModel):
+    url: str | None = Field(
+        description="Where an Admin installs the GitHub App (`GITHUB_APP_SLUG`); null when "
+        "the slug isn't configured."
+    )

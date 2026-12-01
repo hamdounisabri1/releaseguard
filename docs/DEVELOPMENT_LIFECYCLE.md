@@ -799,7 +799,7 @@ Implement transitions as one table, `ALLOWED_TRANSITIONS: dict[Status, frozenset
 | | `POST /deployments/{id}/decisions` | Approve or reject with comment | Reviewer |
 | Rollbacks | `GET /environments/{id}/rollback-candidates` · `POST /rollbacks` | Eligible releases; start a rollback (target release, reason) | Developer |
 | Health | `GET /environments/{id}/health` · `GET /environments/{id}/health-checks` · `POST /environments/{id}/health/check-now` | Current status, history, enqueue an immediate check | Viewer / Admin |
-| GitHub | `POST /github/webhooks` (HMAC-verified, no session) · `GET /integrations` · `POST /integrations/github/callback` (202 `pending`, verified by the worker; 200 if already linked here) · `DELETE /integrations/{id}` (204, idempotent) | Webhook intake; App install and uninstall | system / Admin |
+| GitHub | `POST /github/webhooks` (HMAC-verified, no session) · `GET /integrations` · `GET /integrations/github/install-url` (from `GITHUB_APP_SLUG`) · `POST /integrations/github/callback` (202 `pending`, verified by the worker; 200 if already linked here) · `DELETE /integrations/{id}` (204, idempotent) | Webhook intake; App install and uninstall | system / Admin |
 | AI | `POST /deployments/{id}/ai-analysis` · `GET /deployments/{id}/ai-analysis` · `POST /releases/{id}/release-notes` | Enqueue or view AI analysis and release notes | Viewer / Developer |
 | Audit | `GET /audit-logs?target_type=&target_id=&actor=` | Audit trail | Viewer |
 | Ops | `GET /healthz` · `GET /readyz` | Liveness and readiness of ReleaseGuard itself | public |
@@ -1100,6 +1100,7 @@ docker compose -f infra/docker-compose.yml up -d --wait   # db + backend (migrat
 | `DATABASE_URL` | backend, worker | `postgresql+psycopg://…`. Required. Tests use `TEST_DATABASE_URL` (a separate database, rebuilt from the migrations each run) |
 | `SEED_PASSWORD` | seed script | Password of the seeded local users (default `releaseguard-dev`). The seed refuses `ENV=production` |
 | `GITHUB_APP_ID`, `GITHUB_APP_PRIVATE_KEY_PATH`, `GITHUB_WEBHOOK_SECRET` | backend, worker | **Backend only.** Never `NEXT_PUBLIC_*`. The key is a `.pem` file outside the repo (mounted read-only in containers); the variable holds its path. Setup: [GITHUB_APP_SETUP.md](GITHUB_APP_SETUP.md) |
+| `GITHUB_APP_SLUG` | backend | The App's URL name (`github.com/apps/<slug>`); `GET /integrations/github/install-url` builds Settings → GitHub's **Connect** link from it. Not secret; empty means the page shows manual install steps |
 | `GITHUB_API_URL` | worker | GitHub REST base URL (default `https://api.github.com`). The worker runs the GitHub jobs only when `GITHUB_APP_ID` and `GITHUB_APP_PRIVATE_KEY_PATH` are both set; otherwise they wait in `pending` |
 | `GITHUB_OIDC_AUDIENCE` | backend | Expected `aud` of CI OIDC tokens (for example `releaseguard`); not secret. Unset: `POST /releases/ci` refuses every token (fails closed) |
 | `SITE_ORIGIN` | backend | The public origin (`https://<host>`) for the CSRF Origin check |

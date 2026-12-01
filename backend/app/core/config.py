@@ -82,6 +82,11 @@ class Settings(BaseSettings):
     # the settings object.
     github_app_private_key_path: str | None = Field(default=None, min_length=1)
     github_api_url: str = "https://api.github.com"
+    # The App's URL name (github.com/apps/<slug>), for the Settings page's "Connect" link (API).
+    # Unset: the page explains how to install the App by hand.
+    github_app_slug: str | None = Field(
+        default=None, pattern=r"^[a-z0-9](?:[a-z0-9-]{0,32}[a-z0-9])?$"
+    )
     # Reconcile sweep (SCRUM-47): a Deploying deployment with no event for this long has its run
     # read from the API; if GitHub still doesn't know the run this long after the dispatch, the
     # deployment fails with `run_not_found`.
@@ -128,7 +133,11 @@ class Settings(BaseSettings):
             raise ValueError("each entry must be an IP address or CIDR network") from None
 
     @field_validator(
-        "github_app_id", "github_app_private_key_path", "github_webhook_secret", mode="before"
+        "github_app_id",
+        "github_app_private_key_path",
+        "github_app_slug",
+        "github_webhook_secret",
+        mode="before",
     )
     @classmethod
     def _blank_is_unset(cls, value: object) -> object:

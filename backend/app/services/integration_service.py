@@ -182,3 +182,11 @@ def complete_verification(
             _target(integration),
             details | {"account_login": info.account_login, "permissions": dict(info.permissions)},
         )
+
+
+def github_install_url(principal: Principal, app_slug: str | None) -> str | None:
+    """The App's install page, where GitHub sends the Admin back to the Setup URL (the Settings
+    page) with ``installation_id``. Built from configuration only, never from request input.
+    """
+    ensure_can(principal, Capability.MANAGE_GITHUB_INTEGRATION)
+    return f"https://github.com/apps/{app_slug}/installations/new" if app_slug else None
