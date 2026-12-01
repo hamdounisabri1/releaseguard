@@ -1,0 +1,417 @@
+"use client";
+
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { ExternalLink, Loader2, PlugZap, Unplug } from "lucide-react";
+import Link from "next/link";
+import { useRouter, useSearchParams } from "next/navigation";
+import { useCallback, useEffect, useRef, useState } from "react";
+
+import { FormAlert } from "@/components/forms/form-input";
+import { ApiErrorState } from "@/components/states/api-error-state";
+import { LoadingState } from "@/components/states/loading-state";
+import { PermissionDenied } from "@/components/states/permission-denied";
+import {
+  AlertDialog,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
+  AlertDialogTrigger,
+} from "@/components/ui/alert-dialog";
+import { Badge } from "@/components/ui/badge";
+import { Button } from "@/components/ui/button";
+import { Card, CardAction, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
+import { formatDateTime } from "@/lib/format";
+import { can } from "@/lib/permissions";
+import { ApiError } from "@/services/api";
+import { applicationsQueryOptions } from "@/services/applications";
+import { meQueryOptions } from "@/services/auth";
+import {
+  claimInstallState,
+  connectGitHub,
+  currentIntegration,
+  disconnectIntegration,
+  type Integration,
+  integrationsQueryKey,
+  integrationsQueryOptions,
+  installLinkWithState,
+  installUrlQueryOptions,
+  parseSetupParams,
+} from "@/services/integrations";
+
+export const SETTINGS_GITHUB_PATH = "/settings/github";
+
+const STATUS: Record<Integration["status"], { label: string; className: string }> = {
+  pending: {
+    label: "Checking with GitHub",
+    className: "border-transparent bg-blue-600 text-white dark:bg-blue-500",
+  },
+  active: {
+    label: "Connected",
+    className:
+      "border-transparent bg-emerald-600 text-white dark:bg-emerald-500 dark:text-emerald-950",
+  },
+  invalid: {
+    label: "Not recognized by GitHub",
+    className: "border-transparent bg-red-600 text-white dark:bg-red-500",
+  },
+  disconnected: {
+    label: "Disconnected",
+    className: "border-transparent bg-muted text-muted-foreground",
+  },
+};
+
+function failureMessage(error: unknown, action: "connect" | "disconnect"): string {
+  if (!(error instanceof ApiError)) {
+    return "Couldn't reach ReleaseGuard. Check your connection and try again.";
+  }
+  if (error.status === 403) {
+    return `Your role in this workspace doesn't allow you to ${action} the GitHub App.`;
+  }
+  if (error.status === 409 || error.status === 404) return error.message;
+  return `The GitHub App couldn't be ${action}ed. Try again in a moment.`;
+}
+
+function Field({ label, children }: { label: string; children: React.ReactNode }) {
+  return (
+    <div className="flex flex-col gap-0.5">
+      <dt className="text-xs text-muted-foreground">{label}</dt>
+      <dd className="text-sm break-all">{children}</dd>
+    </div>
+  );
+}
+
+/** "Connect GitHub" (the App's install page), or how to install it by hand without a slug. */
+function ConnectButton({ label }: { label: string }) {
+  const installUrl = useQuery(installUrlQueryOptions());
+  if (installUrl.isPending) return null;
+  if (installUrl.isError) {
+    return (
+      <div className="flex flex-col items-start gap-2">
+        <FormAlert>The GitHub install link couldn&apos;t be loaded.</FormAlert>
+        <Button variant="outline" size="sm" onClick={() => void installUrl.refetch()}>
+          Try again
+        </Button>
+      </div>
+    );
+  }
+  const url = installUrl.data;
+  if (!url) {
+    return (
+      <p className="text-sm text-muted-foreground">
+        Install the ReleaseGuard GitHub App on the account that owns your repositories; GitHub then
+        sends you back here. (Set <code className="font-mono">GITHUB_APP_SLUG</code> to show a
+        Connect button.)
+      </p>
+    );
+  }
+  return (
+    <Button onClick={() => window.location.assign(installLinkWithState(url))}>
+      <PlugZap aria-hidden="true" />
+      {label}
+    </Button>
+  );
+}
+
+function DisconnectButton({ integration }: { integration: Integration }) {
+  const queryClient = useQueryClient();
+  const [open, setOpen] = useState(false);
+  const disconnect = useMutation({
+    mutationFn: () => disconnectIntegration(integration.id),
+    onSuccess: async () => {
+      setOpen(false);
+      await queryClient.invalidateQueries({ queryKey: integrationsQueryKey });
+    },
+  });
+  return (
+    <AlertDialog
+      open={open}
+      onOpenChange={(next) => {
+        setOpen(next);
+        if (!next) disconnect.reset();
+      }}
+    >
+      <AlertDialogTrigger asChild>
+        <Button variant="outline">
+          <Unplug aria-hidden="true" />
+          Disconnect
+        </Button>
+      </AlertDialogTrigger>
+      <AlertDialogContent>
+        <AlertDialogHeader>
+          <AlertDialogTitle>Disconnect GitHub?</AlertDialogTitle>
+          <AlertDialogDescription>
+            ReleaseGuard stops dispatching deploy workflows at once. Releases, deployments and the
+            audit log stay. Uninstall the App on GitHub as well if you no longer need it.
+          </AlertDialogDescription>
+        </AlertDialogHeader>
+        {disconnect.isError ? (
+          <FormAlert>{failureMessage(disconnect.error, "disconnect")}</FormAlert>
+        ) : null}
+        <AlertDialogFooter>
+          <AlertDialogCancel disabled={disconnect.isPending}>Cancel</AlertDialogCancel>
+          {/* A plain button, not AlertDialogAction: that one closes the dialog before the request ends. */}
+          <Button
+            variant="destructive"
+            disabled={disconnect.isPending}
+            onClick={() => disconnect.mutate()}
+          >
+            {disconnect.isPending ? <Loader2 aria-hidden="true" className="animate-spin" /> : null}
+            Disconnect
+          </Button>
+        </AlertDialogFooter>
+      </AlertDialogContent>
+    </AlertDialog>
+  );
+}
+
+/** The applications whose repositories the installation's account owns. */
+function ConnectedRepositories({ account }: { account: string | null }) {
+  // Archived applications too: they keep their repository binding.
+  const applications = useQuery(applicationsQueryOptions(true));
+  if (!account) {
+    return <span className="text-muted-foreground">Known once GitHub confirms the install</span>;
+  }
+  const repos = (applications.data?.items ?? [])
+    .filter((app) => app.repository_owner.toLowerCase() === account.toLowerCase())
+    .map((app) => ({ id: app.id, name: `${app.repository_owner}/${app.repository_name}` }));
+  if (applications.isPending) return <span className="text-muted-foreground">Loading…</span>;
+  const partial =
+    applications.data !== undefined && applications.data.total > applications.data.items.length;
+  if (repos.length === 0) {
+    return (
+      <span className="text-muted-foreground">
+        {partial ? "None among the first 100 applications" : "No application uses this account yet"}
+      </span>
+    );
+  }
+  return (
+    <ul className="flex flex-col gap-1">
+      {repos.map((repo) => (
+        <li key={repo.id}>
+          <Link
+            href={`/applications/${repo.id}`}
+            className="font-mono text-xs underline-offset-4 hover:underline"
+          >
+            {repo.name}
+          </Link>
+        </li>
+      ))}
+      {partial ? (
+        <li className="text-xs text-muted-foreground">Checked the first 100 applications only.</li>
+      ) : null}
+    </ul>
+  );
+}
+
+function IntegrationCard({ integration }: { integration: Integration | undefined }) {
+  const status = integration ? STATUS[integration.status] : undefined;
+  const linked = integration !== undefined && integration.status !== "disconnected";
+  return (
+    <Card>
+      <CardHeader>
+        <CardTitle>
+          <h2 className="flex flex-wrap items-center gap-2">
+            GitHub App
+            {linked && status ? (
+              <Badge className={status.className}>
+                <span className="sr-only">Installation status: </span>
+                {status.label}
+              </Badge>
+            ) : (
+              <Badge variant="outline">Not connected</Badge>
+            )}
+          </h2>
+        </CardTitle>
+        {linked ? (
+          <CardAction>
+            <DisconnectButton integration={integration} />
+          </CardAction>
+        ) : null}
+      </CardHeader>
+      <CardContent className="flex flex-col gap-4">
+        {linked ? (
+          <>
+            {integration.status === "invalid" ? (
+              <FormAlert>
+                GitHub doesn&apos;t know this installation (it was removed or never finished).
+                Disconnect it, then connect again.
+              </FormAlert>
+            ) : null}
+            <dl className="grid gap-3 sm:grid-cols-2">
+              <Field label="Account">
+                {integration.account_login ? (
+                  <a
+                    href={`https://github.com/${integration.account_login}`}
+                    target="_blank"
+                    rel="noreferrer noopener"
+                    className="inline-flex items-center gap-1 underline-offset-4 hover:underline"
+                  >
+                    {integration.account_login}
+                    <ExternalLink aria-hidden="true" className="size-3" />
+                    <span className="sr-only">(opens GitHub in a new tab)</span>
+                  </a>
+                ) : (
+                  <span className="text-muted-foreground">Not confirmed yet</span>
+                )}
+              </Field>
+              <Field label="Installation id">
+                <span className="font-mono text-xs">{integration.installation_id}</span>
+              </Field>
+              <Field label="Connected">
+                {integration.connected_at ? (
+                  <time dateTime={integration.connected_at}>
+                    {formatDateTime(integration.connected_at)}
+                  </time>
+                ) : (
+                  <span className="text-muted-foreground">Not yet</span>
+                )}
+              </Field>
+              <Field label="Repositories">
+                <ConnectedRepositories account={integration.account_login} />
+              </Field>
+            </dl>
+          </>
+        ) : (
+          <>
+            <p className="text-sm text-muted-foreground">
+              Connect the GitHub App so ReleaseGuard can start your deploy workflows and follow
+              their runs. It asks only for Actions (read and write), Contents (read) and Metadata
+              (read).
+            </p>
+            <div>
+              <ConnectButton label="Connect GitHub" />
+            </div>
+          </>
+        )}
+      </CardContent>
+    </Card>
+  );
+}
+
+/**
+ * Handles GitHub's redirect to the Setup URL (`?installation_id=…&setup_action=…&state=…`).
+ * The id is untrusted (anyone can craft the link), so it's linked without asking only when
+ * `state` is the one this tab put on its install link; otherwise the Admin must confirm. The
+ * backend still stores it `pending` until the worker confirms it with GitHub.
+ */
+function useSetupCallback(enabled: boolean) {
+  const router = useRouter();
+  const searchParams = useSearchParams();
+  const queryClient = useQueryClient();
+  const handled = useRef(false);
+  const rawId = searchParams.get("installation_id");
+  const returnedState = searchParams.get("state");
+  const setup = parseSetupParams(rawId, searchParams.get("setup_action"));
+  const connect = useMutation({
+    mutationFn: connectGitHub,
+    onSettled: () => queryClient.invalidateQueries({ queryKey: integrationsQueryKey }),
+  });
+  const { mutate } = connect;
+  const installationId = setup?.installation_id;
+  const setupAction = setup?.setup_action;
+
+  const link = useCallback(() => {
+    if (installationId === undefined || setupAction === undefined) return;
+    mutate({ installation_id: installationId, setup_action: setupAction });
+    router.replace(SETTINGS_GITHUB_PATH);
+  }, [installationId, setupAction, mutate, router]);
+  const dismiss = useCallback(() => router.replace(SETTINGS_GITHUB_PATH), [router]);
+
+  useEffect(() => {
+    if (!enabled || installationId === undefined || handled.current) return;
+    handled.current = true;
+    if (claimInstallState(returnedState)) link();
+  }, [enabled, installationId, returnedState, link]);
+
+  return {
+    connect,
+    link,
+    dismiss,
+    // Shown until the Admin links or dismisses it (a matching state links it at once instead).
+    unconfirmed: setup !== null && connect.isIdle ? setup.installation_id : null,
+    malformed: rawId !== null && setup === null,
+  };
+}
+
+function ConfirmInstallation({
+  installationId,
+  onLink,
+  onDismiss,
+}: {
+  installationId: number;
+  onLink: () => void;
+  onDismiss: () => void;
+}) {
+  return (
+    <Card>
+      <CardHeader>
+        <CardTitle>
+          <h2>Link installation {installationId}?</h2>
+        </CardTitle>
+      </CardHeader>
+      <CardContent className="flex flex-col gap-3">
+        <p className="text-sm text-muted-foreground">
+          This link names a GitHub App installation, but it didn&apos;t come from a Connect started
+          on this page. Link it only if you just installed the ReleaseGuard App yourself.
+        </p>
+        <div className="flex flex-wrap gap-2">
+          <Button onClick={onLink}>Link installation {installationId}</Button>
+          <Button variant="outline" onClick={onDismiss}>
+            Ignore
+          </Button>
+        </div>
+      </CardContent>
+    </Card>
+  );
+}
+
+/** Settings → GitHub: the App installation's status, its account and repositories (Admin). */
+export function GitHubIntegrationSettings() {
+  const { data: me } = useQuery(meQueryOptions);
+  const allowed = can(me?.role, "manage_github_integration");
+  const integrations = useQuery({ ...integrationsQueryOptions(), enabled: allowed });
+  const { connect, link, dismiss, unconfirmed, malformed } = useSetupCallback(allowed);
+
+  const heading = (
+    <section className="flex flex-col gap-1">
+      <h1 className="text-2xl font-semibold tracking-tight">GitHub</h1>
+      <p className="text-sm text-muted-foreground">
+        The GitHub App lets ReleaseGuard dispatch deploy workflows and receive their results.
+      </p>
+    </section>
+  );
+
+  if (me && !allowed) {
+    return (
+      <>
+        {heading}
+        <PermissionDenied what="manage the GitHub integration" />
+      </>
+    );
+  }
+  if (!me || integrations.isPending) return <LoadingState label="Loading GitHub integration…" />;
+  if (integrations.data === undefined) {
+    return <ApiErrorState error={integrations.error} onRetry={() => void integrations.refetch()} />;
+  }
+
+  const current = currentIntegration(integrations.data);
+  return (
+    <>
+      {heading}
+      {connect.isError ? <FormAlert>{failureMessage(connect.error, "connect")}</FormAlert> : null}
+      {malformed ? (
+        <FormAlert>
+          GitHub sent back an installation link that isn&apos;t valid. Try again.
+        </FormAlert>
+      ) : null}
+      {unconfirmed !== null ? (
+        <ConfirmInstallation installationId={unconfirmed} onLink={link} onDismiss={dismiss} />
+      ) : null}
+      {connect.isPending ? <LoadingState label="Linking the installation…" rows={1} /> : null}
+      <IntegrationCard integration={current} />
+    </>
+  );
+}
