@@ -2,10 +2,17 @@
 
 import uuid
 from datetime import datetime
+from typing import Any
 
 from pydantic import BaseModel, ConfigDict, Field
 
-from app.models.enums import DeploymentErrorCode, DeploymentStatus, OperationType
+from app.models.enums import (
+    DeploymentErrorCode,
+    DeploymentStatus,
+    EnvironmentType,
+    EventSource,
+    OperationType,
+)
 
 
 class DeploymentCreate(BaseModel):
@@ -33,3 +40,29 @@ class DeploymentOut(BaseModel):
     created_at: datetime
     dispatched_at: datetime | None
     finished_at: datetime | None
+
+
+class DeploymentItem(DeploymentOut):
+    """A deployment with what a list or details page shows next to its status: the
+    application, the environment and the release version (frontend.md).
+    """
+
+    application_id: uuid.UUID
+    application_name: str
+    environment_type: EnvironmentType
+    release_version: str
+
+
+class DeploymentEventOut(BaseModel):
+    """One status change on the deployment's timeline."""
+
+    model_config = ConfigDict(from_attributes=True)
+
+    id: uuid.UUID
+    from_status: DeploymentStatus | None = Field(description="Null for the creation event.")
+    to_status: DeploymentStatus
+    source: EventSource
+    actor_id: uuid.UUID | None = Field(description="Null when the system moved it.")
+    actor_name: str | None = Field(description="The actor's display name, when a person.")
+    details: dict[str, Any]
+    created_at: datetime

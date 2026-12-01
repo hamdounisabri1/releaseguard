@@ -34,10 +34,11 @@ from app.models import (
     Release,
     Workspace,
 )
-from app.models.enums import EnvironmentType, IntegrationStatus
+from app.models.enums import DeploymentStatus, EnvironmentType, IntegrationStatus
 from tests.conftest import SITE_ORIGIN, client_for, sign_in
 from tests.factories import (
     make_application,
+    make_deployment,
     make_environment,
     make_integration,
     make_release,
@@ -142,7 +143,9 @@ def _ids(db: Session, workspace: Workspace) -> dict[str, uuid.UUID]:
     environment = make_environment(db, application, EnvironmentType.PRODUCTION)
     integration = make_integration(db, workspace, status=IntegrationStatus.ACTIVE)
     release = make_release(db, application)
+    deployment = make_deployment(db, release, environment, DeploymentStatus.SUCCEEDED)
     return {
+        "deployment_id": deployment.id,
         "application_id": application.id,
         "environment_id": environment.id,
         "integration_id": integration.id,
