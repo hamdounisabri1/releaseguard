@@ -343,7 +343,8 @@ Jira project **`SCRUM`** is the only work tracker (one board sprint plus one Epi
 
 ### Today
 <!-- Claude rewrites this block in the first session of each day (jira-workflow.md §1), keys only, no prose. -->
-- **Date:** Mon 30 Nov 2026 (timetable: Sprint 4; actual: **Sprint 2 still open, about 2 days behind**)
+- **Date:** Tue 1 Dec 2026 (timetable: Sprint 5; actual: **Sprint 2 still open, about 2 days behind**)
+- **Now:** SCRUM-35 (TaskFlow app, PR in the `taskflow` repo; plan tick here)
 - **Done since the last plan:** SCRUM-36, 41, 43, 37 (bulk [#26](https://github.com/hamdounisabri1/releaseguard/pull/26), merged 30 Nov; Jira Done pending, the API token returns 401) · Sprint 1 close [#25](https://github.com/hamdounisabri1/releaseguard/pull/25) and graphify [#24](https://github.com/hamdounisabri1/releaseguard/pull/24) merged 28 Nov
 - **Today's Tasks (bulk, branch `feat/SCRUM-42-47-deploy-pipeline`):** SCRUM-42 → 44 → 45 → 47 → 46 (about 3.25 h). Then the rest of Sprint 2: SCRUM-35, 38, 39, 40 (TaskFlow repo), 52, 51, 53, 48, 49, 50
 - **Done today (bulk PR, open):** SCRUM-42 state machine (`deployment_service`: transitions, events, audit, follow-up jobs) · SCRUM-44 GitHub App client (App JWT, cached installation tokens, bounded retries) and the dispatch job (no double dispatch) · SCRUM-45 `POST /github/webhooks` (HMAC before parsing, delivery idempotency, exact run matching, no backwards moves) · SCRUM-47 reconcile sweep (lost webhooks recovered from the API, `run_not_found` after the dispatch timeout) · SCRUM-46 auto-deploy on release and `POST /deployments` (promotion evidence; Verifying → Succeeded placeholder) · SCRUM-52 · SCRUM-51 · SCRUM-53
