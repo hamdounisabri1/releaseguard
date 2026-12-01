@@ -87,6 +87,10 @@ class UserSession(Base):
     created_at: Mapped[CreatedAt]
     last_seen_at: Mapped[Timestamp]  # the idle timeout counts from here
     expires_at: Mapped[Timestamp]  # absolute expiry
+    # The GitHub App install `state` this session started (SCRUM-113): its SHA-256 and expiry.
+    # One outstanding per session; claiming it clears both, so it works once.
+    github_install_state_hash: Mapped[bytes | None] = mapped_column(LargeBinary)
+    github_install_state_expires_at: Mapped[Timestamp | None]
 
 
 class LoginAttempt(Base):
