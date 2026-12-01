@@ -119,6 +119,8 @@ Every day runs 09:00–13:00 and 14:00–20:00. Each sprint ends with a 15-minut
 | Wed 2 Dec | S6 Delivery | 09:00–13:00 SCRUM-93, 94, 96, 95, 97, 105 · 14:00–17:00 SCRUM-99, 100, 101, 102, 103 · 17:00–19:45 SCRUM-104, 106, 107, 109, 108 · 19:45 close → **`v1.0.0`** | 9.75 h + 15 min | 0 |
 | **Total** | | SCRUM-98 (Prometheus/Grafana, 30 min) is done only if buffer is left (cut list #2) | **65.25 h of 70 h** | **≈ 4.75 h** |
 
+> **Scope change (1 Dec 2026):** the **GitHub repository picker** joins the MVP at the developer's request (Tasks SCRUM-114…116, 3.5 h), placed in **Sprint 2** right after SCRUM-113 because it extends the GitHub integration built there (SCRUM-43, 50) and depends only on SCRUM-113. After Connect, the worker syncs the repositories the App installation can access; Admins and Developers pick one in New application instead of typing owner/name, and `repository_id` (needed for CI OIDC registration) is filled automatically. Typed entry stays as the fallback. SCRUM-114 is blocked by SCRUM-113 (installation ownership), so a workspace can never list a foreign installation's repositories.
+
 > **Design revision (23 Nov 2026):** the checklists below follow the reviewed architecture ([ARCHITECTURE_REVIEW.md](ARCHITECTURE_REVIEW.md), ADRs 0001–0007). The main changes: the worker and jobs table move to **S2** (staging dispatch needs them), TaskFlow has **one `deploy.yml`** (S4 needs no rollback workflow), approvals live on the deployment (no `approval_requests` or `rollback_events` tables), and releases register through **GitHub OIDC**.
 
 ---
@@ -170,7 +172,7 @@ Each Task carries its estimate in hours next to its key, *(1 h)*; each sprint he
 
 ---
 
-### Sprint 2: Releases and tracking (Sat 28 Nov 2026, 09:00–20:00 · 9.75 h planned of 10 h) → `v0.2.0` · Epic SCRUM-13
+### Sprint 2: Releases and tracking (Sat 28 Nov 2026, 09:00–20:00 · 9.75 h planned of 10 h, + 3.5 h repository picker added 1 Dec) → `v0.2.0` · Epic SCRUM-13
 **Goal:** a real CI run in the TaskFlow repo registers a release, ReleaseGuard deploys it to dev automatically and to staging on request, and both deployments are tracked live.
 
 **TaskFlow (sample app repo)**
@@ -194,6 +196,11 @@ Each Task carries its estimate in hours next to its key, *(1 h)*; each sprint he
 - [x] SCRUM-48 *(30 min)* Releases list and release details (version, SHA, digest, source, workflow link, deployments)
 - [x] SCRUM-49 *(30 min)* Deployment list (recent, per environment) and deployment details with **state timeline**; poll active deployments
 - [x] SCRUM-50 *(15 min)* Settings → GitHub integration page
+
+**GitHub repository picker** (added 1 Dec 2026, after SCRUM-113)
+- [ ] SCRUM-114 *(1.5 h)* Worker job `github.sync_repositories` + `installation_repositories` table: the repositories the App installation can access, synced after Connect (blocked by SCRUM-113)
+- [ ] SCRUM-115 *(1 h)* API: list and refresh the synced repositories (Admin/Developer); a callback for an active installation re-syncs; `POST /applications` fills `repository_id` from the synced list
+- [ ] SCRUM-116 *(1 h)* Repository picker in New application (typed entry kept as fallback) and the synced list on Settings → GitHub
 
 **Tests**
 - [x] SCRUM-51 *(15 min)* Unit: every allowed transition plus every forbidden pair
@@ -344,13 +351,13 @@ Jira project **`SCRUM`** is the only work tracker (one board sprint plus one Epi
 ### Today
 <!-- Claude rewrites this block in the first session of each day (jira-workflow.md §1), keys only, no prose. -->
 - **Date:** Tue 1 Dec 2026 (timetable: Sprint 5; actual: **Sprint 2 still open, about 2 days behind**)
-- **Now:** bulk SCRUM-48 → 49 → 50 (branch `feat/SCRUM-48-50-releases-deployments-ui`; backend reads + UI). SCRUM-35 waits on taskflow PR #1
+- **Now:** bulk SCRUM-39 → 40 → 38 in the TaskFlow repo (branch `feat/SCRUM-38-40-ci-deploy`; ReleaseGuard side `chore/SCRUM-38-40-taskflow-deploy`). SCRUM-48 → 50 merged ([#32](https://github.com/hamdounisabri1/releaseguard/pull/32)), SCRUM-35 merged (taskflow#1)
 - **Done since the last plan:** SCRUM-36, 41, 43, 37 (bulk [#26](https://github.com/hamdounisabri1/releaseguard/pull/26), merged 30 Nov; Jira Done pending, the API token returns 401) · Sprint 1 close [#25](https://github.com/hamdounisabri1/releaseguard/pull/25) and graphify [#24](https://github.com/hamdounisabri1/releaseguard/pull/24) merged 28 Nov
-- **Today's Tasks (bulk, branch `feat/SCRUM-48-50-releases-deployments-ui`):** SCRUM-48 → 49 → 50 (backend reads + UI). Then the rest of Sprint 2: SCRUM-38, 39, 40 (TaskFlow repo)
+- **Today's Tasks (bulk, TaskFlow repo):** SCRUM-39 deploy target (Compose per environment over SSH on the VPS) → SCRUM-40 `deploy.yml` → SCRUM-38 `ci.yml` (Trivy, GHCR, OIDC registration)
 - **Done today (bulk PR, open):** SCRUM-42 state machine (`deployment_service`: transitions, events, audit, follow-up jobs) · SCRUM-44 GitHub App client (App JWT, cached installation tokens, bounded retries) and the dispatch job (no double dispatch) · SCRUM-45 `POST /github/webhooks` (HMAC before parsing, delivery idempotency, exact run matching, no backwards moves) · SCRUM-47 reconcile sweep (lost webhooks recovered from the API, `run_not_found` after the dispatch timeout) · SCRUM-46 auto-deploy on release and `POST /deployments` (promotion evidence; Verifying → Succeeded placeholder) · SCRUM-52 · SCRUM-51 · SCRUM-53 · SCRUM-35 · SCRUM-48 · SCRUM-49 · SCRUM-50
 - **Carried over:** all of Sprint 2 except SCRUM-36, 37, 41, 43
 - **Blocked:** Jira writes (`jira.py` and the MCP server return 401: refresh `JIRA_API_TOKEN`). The GitHub App dev channel and webhook secret ([GITHUB_APP_SETUP.md](GITHUB_APP_SETUP.md)) are needed for the manual dispatch → webhook smoke test, not for the automated tests (GitHub is mocked)
-- **Next:** this bulk PR → TaskFlow repo Tasks (35 merge, 38, 39, 40) → close → `v0.2.0`
+- **Next:** this bulk PR → SCRUM-113 → repository picker SCRUM-114 → 115 → 116 (bulk) → TaskFlow repo Tasks (35 merge, 38, 39, 40) → close → `v0.2.0`
 - **Schedule:** **behind**: MVP is Wed 2 Dec 20:00 and Sprints 3–6 (about 38 h) remain after Sprint 2. Apply the [cut list](#6-buffer-risks-and-cut-list) at the 13:00 scope check, in order, and never cut the "never cut" items
 
 ### Labels
