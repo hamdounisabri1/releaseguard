@@ -266,6 +266,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/integrations/github/install-url": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Where to install the GitHub App (Admin); null when GITHUB_APP_SLUG is unset */
+        get: operations["github_install_url_api_v1_integrations_github_install_url_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/integrations/{integration_id}": {
         parameters: {
             query?: never;
@@ -806,6 +823,14 @@ export interface components {
              * @enum {string}
              */
             setup_action: "install" | "update";
+        };
+        /** GitHubInstallUrlOut */
+        GitHubInstallUrlOut: {
+            /**
+             * Url
+             * @description Where an Admin installs the GitHub App (`GITHUB_APP_SLUG`); null when the slug isn't configured.
+             */
+            url: string | null;
         };
         /** HealthResponse */
         HealthResponse: {
@@ -2201,6 +2226,53 @@ export interface operations {
             };
             /** @description Linked elsewhere (`installation_unavailable`), or the workspace already has another one (`integration_exists`). */
             409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Validation error. */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    github_install_url_api_v1_integrations_github_install_url_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["GitHubInstallUrlOut"];
+                };
+            };
+            /** @description Missing, invalid or expired session. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Forbidden (role, or foreign `Origin`). */
+            403: {
                 headers: {
                     [name: string]: unknown;
                 };

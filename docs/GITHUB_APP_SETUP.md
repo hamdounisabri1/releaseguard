@@ -52,7 +52,7 @@ Go to **Settings → Developer settings → GitHub Apps → New GitHub App** (<h
 | Expire user authorization tokens | leave the default (unused) |
 | Request user authorization (OAuth) during installation | **unchecked** |
 | Enable Device Flow | **unchecked** |
-| Setup URL | The **Settings → GitHub** page once it exists (SCRUM-50); empty until then. GitHub redirects there with `?installation_id=…&setup_action=…`, and the page posts both to `POST /api/v1/integrations/github/callback` (SCRUM-43) with the Admin's session. Before the page exists, post the id from the browser's dev tools or `curl` (Admin session cookie plus `Origin`) |
+| Setup URL | The **Settings → GitHub** page: `http://localhost:3000/settings/github` in local dev (`https://<host>/settings/github` on the VPS). GitHub redirects there with `?installation_id=…&setup_action=…`, and the page posts both to `POST /api/v1/integrations/github/callback` (SCRUM-43) with the Admin's session. Set `GITHUB_APP_SLUG` to the App's URL name so the page's **Connect** button opens the install page |
 | Webhook: Active | **checked** |
 | Webhook URL | the smee channel URL from step 1 |
 | Webhook secret | the value from step 2 |

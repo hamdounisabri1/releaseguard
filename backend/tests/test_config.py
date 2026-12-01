@@ -169,3 +169,14 @@ def test_trusted_proxies_parse_from_a_comma_separated_list(
 def test_trusted_proxies_reject_anything_but_addresses(value: str) -> None:
     with pytest.raises(ValidationError, match="IP address or CIDR"):
         Settings(_env_file=None, site_origin="https://rg.example.com", trusted_proxies=[value])
+
+
+@pytest.mark.parametrize("slug", ["Release_Guard", "-x", "a" * 40, "x/../y"])
+def test_a_malformed_github_app_slug_fails_fast(no_env_file: None, slug: str) -> None:
+    with pytest.raises(ValidationError, match="github_app_slug"):
+        Settings(site_origin="http://localhost:3000", github_app_slug=slug)
+
+
+def test_a_blank_github_app_slug_means_unset(no_env_file: None) -> None:
+    settings = Settings(site_origin="http://localhost:3000", github_app_slug=" ")
+    assert settings.github_app_slug is None
