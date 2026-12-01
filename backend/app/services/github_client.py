@@ -11,6 +11,10 @@ process.
   job runner logs.
 - Path segments that come from the database (owner, repository, workflow file) are
   percent-encoded, so a stored value can't change which endpoint is called.
+- **One user token, never kept** (SCRUM-113): ``verify_user_installation`` exchanges the install
+  callback's OAuth code for a user token, reads ``GET /user/installations`` with it and revokes
+  it at once. The token (and its refresh token) only ever live in that call's local variables;
+  the App never acts as a user otherwise.
 """
 
 import asyncio
@@ -33,7 +37,7 @@ from tenacity import (
 
 from app.core.config import Settings
 from app.core.logging import get_logger
-from app.services.integration_service import InstallationInfo
+from app.services.integration_service import InstallationInfo, VerificationRefused
 
 logger = get_logger(__name__)
 
@@ -41,6 +45,9 @@ logger = get_logger(__name__)
 # answers 200 with the new run's id and URLs (``workflow_run_id``, ``run_url``, ``html_url``).
 API_VERSION = "2026-03-10"
 DEFAULT_API_URL = "https://api.github.com"
+DEFAULT_WEB_URL = "https://github.com"
+# /user/installations pages read while looking for the installation (100 per page).
+_MAX_INSTALLATION_PAGES = 10
 # GitHub accepts App JWTs for at most 10 minutes; backdate ``iat`` for clock drift.
 _JWT_LIFETIME_SECONDS = 9 * 60
 _JWT_BACKDATE_SECONDS = 60
@@ -128,9 +135,15 @@ class GitHubAppClient:
         transport: httpx.AsyncBaseTransport | None = None,
         clock: Callable[[], float] = time.time,
         retry_wait_seconds: float = 1.0,
+        client_id: str | None = None,
+        client_secret: str | None = None,
+        web_url: str = DEFAULT_WEB_URL,
     ) -> None:
         self._app_id = app_id
         self._private_key = private_key
+        self._client_id = client_id
+        self._client_secret = client_secret
+        self._web_url = web_url.rstrip("/")
         self._clock = clock
         self._retry_wait = retry_wait_seconds
         self._http = httpx.AsyncClient(
@@ -160,7 +173,20 @@ class GitHubAppClient:
         except OSError as exc:
             logger.error("GitHub App private key unreadable", error=type(exc).__name__)
             return None
-        return cls(settings.github_app_id, private_key, base_url=settings.github_api_url)
+        secret = settings.github_app_client_secret
+        return cls(
+            settings.github_app_id,
+            private_key,
+            base_url=settings.github_api_url,
+            client_id=settings.github_app_client_id,
+            client_secret=secret.get_secret_value() if secret is not None else None,
+            web_url=settings.github_web_url,
+        )
+
+    @property
+    def can_verify_users(self) -> bool:
+        """Whether the OAuth client is configured, so installation checks can run."""
+        return bool(self._client_id and self._client_secret)
 
     async def aclose(self) -> None:
         await self._http.aclose()
@@ -199,10 +225,12 @@ class GitHubAppClient:
         method: str,
         url: str,
         *,
-        bearer: str,
+        bearer: str | None,
         json: Mapping[str, Any] | None = None,
         params: Mapping[str, str | int] | None = None,
         idempotent: bool = True,
+        headers: Mapping[str, str] | None = None,
+        auth: httpx.Auth | None = None,
     ) -> httpx.Response:
         """One call, retried in place on transient errors.
 
@@ -210,7 +238,12 @@ class GitHubAppClient:
         never processed the request are retried in place: a connection that never opened, a
         429 or a rate-limit 403. Anything after the request may have been processed (a 5xx, a
         read timeout, a dropped connection) raises ``GitHubAmbiguousError`` at once.
+
+        ``bearer=None`` sends no bearer token (``auth`` or the request body authenticates it).
         """
+        request_headers = dict(headers or {})
+        if bearer is not None:
+            request_headers["Authorization"] = f"Bearer {bearer}"
         retrying = AsyncRetrying(
             stop=stop_after_attempt(_ATTEMPTS),
             wait=wait_exponential(multiplier=self._retry_wait, max=self._retry_wait * 4),
@@ -225,7 +258,8 @@ class GitHubAppClient:
                         url,
                         json=json,
                         params=params,
-                        headers={"Authorization": f"Bearer {bearer}"},
+                        headers=request_headers,
+                        auth=auth if auth is not None else httpx.USE_CLIENT_DEFAULT,
                     )
                 except (httpx.ConnectError, httpx.ConnectTimeout):
                     raise GitHubTransientError() from None  # never sent
@@ -251,23 +285,164 @@ class GitHubAppClient:
 
     # --- endpoints ----------------------------------------------------------------------------
 
-    async def get_installation(self, installation_id: int) -> InstallationInfo | None:
-        """``InstallationLookup`` for ``github.verify_installation``: ``None`` on 404 (not an
-        installation of our App).
+    async def verify_user_installation(
+        self, code: str, installation_id: int
+    ) -> InstallationInfo | VerificationRefused:
+        """``InstallationLookup`` for ``github.verify_installation``: whether the user who
+        installed (the install callback's OAuth ``code``) controls ``installation_id``.
+
+        Exchanges the code for a user token, then requires:
+
+        1. the installation in that user's ``GET /user/installations`` (only our App's
+           installations are listed, but any read access to one covered repository is enough to
+           be listed there, so this alone doesn't prove control);
+        2. for a personal account, that account being the user (``GET /user``);
+        3. for an organization, the user being an admin of **every** repository it covers:
+           ``GET /user/installations/{id}/repositories`` shows admin on each, and lists as many
+           as the installation covers (``GET /installation/repositories``, one installation
+           token, read only).
+
+        The token is revoked whatever happens. The account and permissions come from the listed
+        entry. Raises a
+        ``GitHubTransientError`` when GitHub can't answer, so the job is retried (a code is single
+        use: once it has been exchanged, nothing is raised for a retry, which could only fail;
+        GitHub failing after the exchange is ``GITHUB_UNREACHABLE``).
+        """
+        if not self.can_verify_users:
+            raise RuntimeError("GitHub App OAuth client not configured")
+        token = await self._exchange_code(code)
+        if token is None:
+            return VerificationRefused.CODE_EXCHANGE_FAILED
+        result: InstallationInfo | VerificationRefused
+        try:
+            result = await self._check_user_installation(token, installation_id)
+        except (GitHubError, ValueError, KeyError, TypeError, AttributeError) as exc:
+            # The code is spent: a retried job would only fail its exchange.
+            logger.warning("GitHub user installations unavailable", error=type(exc).__name__)
+            result = VerificationRefused.GITHUB_UNREACHABLE
+        finally:
+            await self._revoke_user_token(token)
+        if isinstance(result, VerificationRefused):
+            # An installation token read the repository count: don't keep it for one we refused.
+            self._tokens.pop(installation_id, None)
+        return result
+
+    async def _exchange_code(self, code: str) -> str | None:
+        """The user access token for ``code``, or ``None`` when GitHub refuses the code (bad,
+        expired or already used) or the client credentials. Single use, so never retried after
+        it may have reached GitHub (``idempotent=False``).
         """
         try:
             response = await self._request(
-                "GET", f"/app/installations/{installation_id}", bearer=self.app_jwt()
+                "POST",
+                f"{self._web_url}/login/oauth/access_token",
+                bearer=None,
+                json={
+                    "client_id": self._client_id,
+                    "client_secret": self._client_secret,
+                    "code": code,
+                },
+                headers={"Accept": "application/json"},
+                idempotent=False,
             )
         except GitHubPermanentError as exc:
-            if exc.status == 404:
-                return None
-            raise
-        data = response.json()
+            logger.warning("GitHub refused the OAuth code exchange", status=exc.status)
+            return None
+        try:
+            data = response.json()
+        except ValueError:
+            data = None  # GitHub answered, so the code may be spent: don't retry it
+        token = data.get("access_token") if isinstance(data, dict) else None
+        if not isinstance(token, str) or not token:
+            # GitHub answers 200 with {"error": "bad_verification_code", ...}: log the code
+            # name only (it's GitHub's error id, never a credential).
+            error = data.get("error") if isinstance(data, dict) else None
+            logger.warning(
+                "GitHub refused the OAuth code exchange",
+                oauth_error=str(error)[:64] if error else "no_access_token",
+            )
+            return None
+        return token
+
+    async def _check_user_installation(
+        self, token: str, installation_id: int
+    ) -> InstallationInfo | VerificationRefused:
+        item = await self._find_user_installation(token, installation_id)
+        if item is None:
+            return VerificationRefused.NOT_IN_USER_INSTALLATIONS
+        account = item["account"]
+        if account.get("type") == "User":
+            user = (await self._request("GET", "/user", bearer=token)).json()
+            if int(user["id"]) != int(account["id"]):
+                return VerificationRefused.NOT_INSTALLATION_ADMIN
+        elif not await self._administers_every_repository(token, installation_id):
+            return VerificationRefused.NOT_INSTALLATION_ADMIN
         return InstallationInfo(
-            account_login=str(data["account"]["login"]),
-            permissions={str(k): str(v) for k, v in (data.get("permissions") or {}).items()},
+            account_login=str(account["login"]),
+            permissions={str(k): str(v) for k, v in (item.get("permissions") or {}).items()},
         )
+
+    async def _administers_every_repository(self, token: str, installation_id: int) -> bool:
+        seen = 0
+        for page in range(1, _MAX_INSTALLATION_PAGES + 1):
+            response = await self._request(
+                "GET",
+                f"/user/installations/{int(installation_id)}/repositories",
+                bearer=token,
+                params={"per_page": 100, "page": page},
+            )
+            data = response.json()
+            repositories = data["repositories"]
+            for repository in repositories:
+                if (repository.get("permissions") or {}).get("admin") is not True:
+                    return False
+            seen += len(repositories)
+            if len(repositories) < 100 or seen >= int(data["total_count"]):
+                break
+        else:
+            return False  # more than we check: refuse rather than guess
+        covered = await self._as_installation(
+            installation_id, "GET", "/installation/repositories", params={"per_page": 1}
+        )
+        return seen > 0 and seen == int(covered.json()["total_count"])
+
+    async def _find_user_installation(
+        self, token: str, installation_id: int
+    ) -> Mapping[str, Any] | None:
+        for page in range(1, _MAX_INSTALLATION_PAGES + 1):
+            try:
+                response = await self._request(
+                    "GET",
+                    "/user/installations",
+                    bearer=token,
+                    params={"per_page": 100, "page": page},
+                )
+            except GitHubPermanentError as exc:
+                logger.warning("GitHub refused the user's installation list", status=exc.status)
+                return None
+            data = response.json()
+            installations = data.get("installations") or []
+            for item in installations:
+                if item.get("id") == installation_id:
+                    return dict(item)
+            if len(installations) < 100 or page * 100 >= int(data.get("total_count") or 0):
+                break
+        return None
+
+    async def _revoke_user_token(self, token: str) -> None:
+        """Best effort: the token isn't stored anywhere, and it expires by itself (8 h)."""
+        if self._client_id is None or self._client_secret is None:
+            return
+        try:
+            await self._request(
+                "DELETE",
+                f"/applications/{_segment(self._client_id)}/token",
+                bearer=None,
+                json={"access_token": token},
+                auth=httpx.BasicAuth(self._client_id, self._client_secret),
+            )
+        except GitHubError as exc:
+            logger.warning("Couldn't revoke the GitHub user token", error=type(exc).__name__)
 
     async def dispatch_workflow(
         self,

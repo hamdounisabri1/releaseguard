@@ -31,7 +31,13 @@ def build_registry(settings: Settings, github: GitHubAppClient | None) -> dict[s
             ],
         )
         return jobs
-    jobs[JobKind.VERIFY_GITHUB_INSTALLATION] = verify_installation_spec(github)
+    if github.can_verify_users:
+        jobs[JobKind.VERIFY_GITHUB_INSTALLATION] = verify_installation_spec(github)
+    else:
+        logger.warning(
+            "GitHub App OAuth client not configured: installation checks wait in pending",
+            kinds=[JobKind.VERIFY_GITHUB_INSTALLATION],
+        )
     jobs[JobKind.DISPATCH_DEPLOYMENT] = dispatch_spec(github)
     jobs[JobKind.RECONCILE_RUN] = reconcile_spec(
         github, dispatch_timeout=timedelta(seconds=settings.dispatch_timeout_seconds)

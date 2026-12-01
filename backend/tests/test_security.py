@@ -70,7 +70,12 @@ BODIES: dict[tuple[str, str], dict[str, Any] | None] = {
     ("PATCH", "/api/v1/applications/{application_id}"): {"name": "Tampered"},
     ("POST", "/api/v1/applications/{application_id}/archive"): None,
     ("PATCH", "/api/v1/environments/{environment_id}"): {"failure_threshold": 7},
-    ("POST", "/api/v1/integrations/github/callback"): {"installation_id": 424242},
+    ("POST", "/api/v1/integrations/github/callback"): {
+        "installation_id": 424242,
+        "code": "sweep-code",
+        "state": "S" * 43,
+    },
+    ("POST", "/api/v1/integrations/github/install-state"): None,
     ("DELETE", "/api/v1/integrations/{integration_id}"): None,
     ("POST", "/api/v1/releases"): {
         "application_id": str(uuid.uuid4()),

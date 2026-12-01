@@ -8,7 +8,7 @@ import uuid
 from datetime import datetime
 from typing import Any
 
-from sqlalchemy import delete, func, select
+from sqlalchemy import delete, func, select, update
 from sqlalchemy.orm import Session
 
 from app.models import LoginAttempt, User, UserSession, Workspace, WorkspaceMember
@@ -86,6 +86,36 @@ def get_session_by_token_hash(db: Session, token_hash: bytes) -> UserSession | N
 
 def delete_session(db: Session, session_id: uuid.UUID) -> None:
     db.execute(delete(UserSession).where(UserSession.id == session_id))
+
+
+def set_github_install_state(
+    db: Session, session_id: uuid.UUID, state_hash: bytes, expires_at: datetime
+) -> None:
+    """Replaces the session's outstanding install state (one per session)."""
+    db.execute(
+        update(UserSession)
+        .where(UserSession.id == session_id)
+        .values(github_install_state_hash=state_hash, github_install_state_expires_at=expires_at)
+    )
+
+
+def claim_github_install_state(
+    db: Session, session_id: uuid.UUID, state_hash: bytes, now: datetime
+) -> bool:
+    """Atomically uses up the session's install state: ``True`` only for this session's own,
+    unexpired, unused state. A replay, another session's state or an expired one matches nothing.
+    """
+    claimed = db.scalar(
+        update(UserSession)
+        .where(
+            UserSession.id == session_id,
+            UserSession.github_install_state_hash == state_hash,
+            UserSession.github_install_state_expires_at > now,
+        )
+        .values(github_install_state_hash=None, github_install_state_expires_at=None)
+        .returning(UserSession.id)
+    )
+    return claimed is not None
 
 
 # --- Login attempts (throttling, SCRUM-110) ------------------------------------------------

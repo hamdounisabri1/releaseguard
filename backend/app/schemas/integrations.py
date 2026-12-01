@@ -13,14 +13,22 @@ _MAX_BIGINT = 2**63 - 1
 
 
 class GitHubInstallCallback(BaseModel):
-    """What GitHub's Setup URL redirect carries (``?installation_id=…&setup_action=…``); the
-    frontend posts it here with the Admin's session.
+    """What GitHub's redirect after an install carries (``?code=…&installation_id=…&
+    setup_action=…&state=…``, with "Request user authorization (OAuth) during installation" on);
+    the frontend posts it here with the Admin's session. ``state`` must be the one this session
+    got from ``POST /integrations/github/install-state``; the worker exchanges ``code`` to check
+    that the Admin can access the installation.
     """
 
     model_config = ConfigDict(extra="forbid")
 
     installation_id: int = Field(gt=0, le=_MAX_BIGINT)
     setup_action: Literal["install", "update"] = "install"
+    code: str = Field(pattern=r"^[A-Za-z0-9_-]{1,255}$", description="GitHub's OAuth code.")
+    state: str = Field(
+        pattern=r"^[A-Za-z0-9_-]{16,128}$",
+        description="The install state this session started (single use, 10 minutes).",
+    )
 
 
 class IntegrationOut(BaseModel):
@@ -32,7 +40,8 @@ class IntegrationOut(BaseModel):
     status: IntegrationStatus = Field(
         description="`pending` until the worker confirms the installation with GitHub; "
         "`active` once it does (only then are dispatches allowed); `invalid` when GitHub "
-        "doesn't know it; `disconnected` after an Admin removes it."
+        "couldn't confirm the Admin who connected it can access it (or doesn't know it); "
+        "`disconnected` after an Admin removes it."
     )
     account_login: str | None = Field(description="The GitHub account the App is installed on.")
     permissions_summary: dict[str, Any]
@@ -46,3 +55,11 @@ class GitHubInstallUrlOut(BaseModel):
         description="Where an Admin installs the GitHub App (`GITHUB_APP_SLUG`); null when "
         "the slug isn't configured."
     )
+
+
+class GitHubInstallStartOut(BaseModel):
+    url: str = Field(
+        description="The App's install page with a fresh `state` bound to this session; open it "
+        "and GitHub sends the Admin back to Settings → GitHub with that `state`."
+    )
+    expires_at: datetime = Field(description="When the state stops being accepted.")
