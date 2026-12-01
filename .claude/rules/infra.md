@@ -28,6 +28,7 @@ paths:
 - Deploy sequence: `docker compose pull` → `docker compose run --rm backend alembic upgrade head` → `docker compose up -d` → `curl -fsS https://<host>/api/v1/healthz`.
 - The env file on the VPS is readable only by the deploy user (`chmod 600`).
 - TaskFlow environments run as separate Compose projects (`taskflow-dev`, `taskflow-staging`, `taskflow-prod`) if they share the VPS.
+- **TaskFlow deploy target** (taskflow repo `deploy/`, SCRUM-39): ports 8081/8082/8083 on the VPS, health URLs `http://<VPS_IP>:808x/health`. Each environment has **its own deploy key**, pinned in `authorized_keys` as `restrict,command="/opt/taskflow/bin/taskflow-deploy <environment>"`, so a key can only deploy a digest to its own environment. One shared key would let any workflow that can read the development secrets deploy production. The script, the compose file and `authorized_keys` are owned by root and installed by `deploy/install.sh`. The script never runs `compose up --wait` on health: an unhealthy release must deploy and be caught by ReleaseGuard's verification as `unhealthy`, not fail the run.
 
 ## Backups
 - `infra/scripts/backup.sh`: nightly `pg_dump` (compressed), keeping 7 daily and 4 weekly copies, plus an **off-host** copy.
