@@ -258,8 +258,25 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Link a GitHub App installation (Admin); the worker verifies it with GitHub */
+        /** Link a GitHub App installation (Admin); the worker checks with GitHub that the Admin can access it */
         post: operations["github_install_callback_api_v1_integrations_github_callback_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/integrations/github/install-state": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Start Connect (Admin): the install link with a fresh single-use state for this session */
+        post: operations["start_github_install_api_v1_integrations_github_install_state_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -811,10 +828,18 @@ export interface components {
         EventSource: "user" | "policy" | "webhook" | "worker";
         /**
          * GitHubInstallCallback
-         * @description What GitHub's Setup URL redirect carries (``?installation_id=…&setup_action=…``); the
-         *     frontend posts it here with the Admin's session.
+         * @description What GitHub's redirect after an install carries (``?code=…&installation_id=…&
+         *     setup_action=…&state=…``, with "Request user authorization (OAuth) during installation" on);
+         *     the frontend posts it here with the Admin's session. ``state`` must be the one this session
+         *     got from ``POST /integrations/github/install-state``; the worker exchanges ``code`` to check
+         *     that the Admin can access the installation.
          */
         GitHubInstallCallback: {
+            /**
+             * Code
+             * @description GitHub's OAuth code.
+             */
+            code: string;
             /** Installation Id */
             installation_id: number;
             /**
@@ -823,6 +848,25 @@ export interface components {
              * @enum {string}
              */
             setup_action: "install" | "update";
+            /**
+             * State
+             * @description The install state this session started (single use, 10 minutes).
+             */
+            state: string;
+        };
+        /** GitHubInstallStartOut */
+        GitHubInstallStartOut: {
+            /**
+             * Expires At
+             * Format: date-time
+             * @description When the state stops being accepted.
+             */
+            expires_at: string;
+            /**
+             * Url
+             * @description The App's install page with a fresh `state` bound to this session; open it and GitHub sends the Admin back to Settings → GitHub with that `state`.
+             */
+            url: string;
         };
         /** GitHubInstallUrlOut */
         GitHubInstallUrlOut: {
@@ -874,7 +918,7 @@ export interface components {
                 [key: string]: unknown;
             };
             provider: components["schemas"]["IntegrationProvider"];
-            /** @description `pending` until the worker confirms the installation with GitHub; `active` once it does (only then are dispatches allowed); `invalid` when GitHub doesn't know it; `disconnected` after an Admin removes it. */
+            /** @description `pending` until the worker confirms the installation with GitHub; `active` once it does (only then are dispatches allowed); `invalid` when GitHub couldn't confirm the Admin who connected it can access it (or doesn't know it); `disconnected` after an Admin removes it. */
             status: components["schemas"]["IntegrationStatus"];
         };
         /**
@@ -2215,7 +2259,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorResponse"];
                 };
             };
-            /** @description Forbidden (role, or foreign `Origin`). */
+            /** @description Not an Admin, or `state` isn't this session's unexpired, unused install state (`invalid_install_state`); nothing is written. */
             403: {
                 headers: {
                     [name: string]: unknown;
@@ -2225,6 +2269,62 @@ export interface operations {
                 };
             };
             /** @description Linked elsewhere (`installation_unavailable`), or the workspace already has another one (`integration_exists`). */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Validation error. */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    start_github_install_api_v1_integrations_github_install_state_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["GitHubInstallStartOut"];
+                };
+            };
+            /** @description Missing, invalid or expired session. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Forbidden (role, or foreign `Origin`). */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description `GITHUB_APP_SLUG`, `GITHUB_APP_CLIENT_ID` or `GITHUB_APP_CLIENT_SECRET` isn't set (`github_app_not_configured`). */
             409: {
                 headers: {
                     [name: string]: unknown;

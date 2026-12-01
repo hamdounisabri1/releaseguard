@@ -59,47 +59,42 @@ export function disconnectIntegration(integrationId: string): Promise<void> {
 }
 
 /**
- * The `?installation_id=…&setup_action=…` GitHub appends to the Setup URL, or null when absent
- * or malformed (only digits and the two known actions pass).
+ * Starts **Connect** (Admin): the App's install link with a fresh `state` the backend bound to
+ * this session (single use, 10 minutes). Fails with 409 `github_app_not_configured`.
  */
-export function parseSetupParams(
-  installationId: string | null,
-  setupAction: string | null,
-): GitHubInstallCallback | null {
-  // At most 15 digits: every such id is a safe integer, so `Number` can't round it.
-  if (installationId === null || !/^[1-9]\d{0,14}$/.test(installationId)) return null;
-  const action = setupAction ?? "install";
-  if (action !== "install" && action !== "update") return null;
-  return { installation_id: Number(installationId), setup_action: action };
+export function startGitHubInstall(): Promise<string> {
+  return unwrap(api.POST("/api/v1/integrations/github/install-state")).then((body) => body.url);
 }
-
-const INSTALL_STATE_KEY = "rg_github_install_state";
 
 /**
- * Starts an install from this tab: a random `state` goes on the install link and into this
- * tab's `sessionStorage`. GitHub echoes `state` back to the Setup URL, and only a matching one
- * lets the page link the installation without asking (`claimInstallState`).
+ * What GitHub's redirect after an install carries (`?code=…&installation_id=…&setup_action=…
+ * &state=…`): `none` without an installation id, `malformed` when a value isn't valid,
+ * `update` for GitHub's own redirect after an Admin changed the installation there (no code or
+ * state: nothing to link), `unverifiable` when the OAuth `code` or the `state` is missing (the
+ * link didn't come from a Connect started here, or the App doesn't request OAuth during
+ * install), otherwise the body to post. The patterns match the backend's.
  */
-export function installLinkWithState(installUrl: string): string {
-  const state = crypto.randomUUID();
-  try {
-    sessionStorage.setItem(INSTALL_STATE_KEY, state);
-  } catch {
-    // Storage blocked: the page will ask for confirmation instead.
-  }
-  const url = new URL(installUrl);
-  url.searchParams.set("state", state);
-  return url.toString();
-}
+export type CallbackParams =
+  | { kind: "none" }
+  | { kind: "malformed" }
+  | { kind: "update" }
+  | { kind: "unverifiable"; installationId: number }
+  | { kind: "ready"; body: GitHubInstallCallback };
 
-/** Whether `returned` is the state this tab put on its install link. One use only. */
-export function claimInstallState(returned: string | null): boolean {
-  let expected: string | null = null;
-  try {
-    expected = sessionStorage.getItem(INSTALL_STATE_KEY);
-    sessionStorage.removeItem(INSTALL_STATE_KEY);
-  } catch {
-    return false;
+export function parseCallbackParams(params: { get(name: string): string | null }): CallbackParams {
+  const installationId = params.get("installation_id");
+  if (installationId === null) return { kind: "none" };
+  // At most 15 digits: every such id is a safe integer, so `Number` can't round it.
+  if (!/^[1-9]\d{0,14}$/.test(installationId)) return { kind: "malformed" };
+  const action = params.get("setup_action") ?? "install";
+  if (action !== "install" && action !== "update") return { kind: "malformed" };
+  const id = Number(installationId);
+  const code = params.get("code");
+  const state = params.get("state");
+  if (code === null && state === null && action === "update") return { kind: "update" };
+  if (code === null || state === null) return { kind: "unverifiable", installationId: id };
+  if (!/^[A-Za-z0-9_-]{1,255}$/.test(code) || !/^[A-Za-z0-9_-]{16,128}$/.test(state)) {
+    return { kind: "malformed" };
   }
-  return expected !== null && returned !== null && expected === returned;
+  return { kind: "ready", body: { installation_id: id, setup_action: action, code, state } };
 }
