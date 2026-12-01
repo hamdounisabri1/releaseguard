@@ -90,6 +90,7 @@ Some tools only pay off once the code is big enough. They're installed and docum
 | `.claude/hooks/post_edit.py` | PostToolUse hook (Edit, Write, MultiEdit) | Backend `*.py`: `uv run ruff format` + `ruff check --fix`. Frontend TS/JS: `eslint --fix` (eslint's JS entry run with `node`, so route-group paths like `app/(app)/…` work on Windows). Silent until `backend/pyproject.toml` or `frontend/node_modules` exists. Regression tests: `uv run --no-project --with pytest pytest .claude/hooks` |
 | `release-safety-reviewer` | Subagent | Read-only review of a diff against the state-machine, approval, concurrency, tenancy, webhook, dispatch and secrets invariants |
 | `/sprint-status` | Command | Current sprint summary from the plan and Jira |
+| `/sprint-plan` | Command | Rest of the sprint as runs (bulk/single) in execution order, with parallel tracks, a model per run (by review tier), and a description and goal per Task |
 | `/new-adr <title>` | Command | Creates the next `docs/adr/NNNN-*.md` from the template |
 | `/lesson <bug>` | Command | Records a lesson in the matching rules file (only when `maintenance.md` §3 says so) |
 | `/dod-check` | Command | Walks the Definition of Done against the current diff |
