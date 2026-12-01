@@ -86,17 +86,19 @@ Some tools only pay off once the code is big enough. They're installed and docum
 
 | Item | Type | What it does |
 |---|---|---|
+| `.claude/hooks/session_start.py` | SessionStart hook (startup, resume, compact) | When the current branch has a plan saved by `task.py start --plan`, prints `task.py status` (plan path, done / next / remaining) so a new, resumed or compacted session picks up a half-done `/bulk` run. Silent on other branches; fails open. Tests: `test_session_start.py` |
 | `.claude/hooks/pre_bash.py` | PreToolUse hook (Bash, PowerShell) | Blocks commands that read `.env`, `*.pem` or `*.key` (`.env.example` is allowed). On `git commit` runs `gitleaks` on staged changes **if a `gitleaks` binary is on `PATH`** and blocks on findings. The main secret gate is the pre-commit gitleaks hook, which needs no separate install. On `git push` and `gh pr create`, blocks a branch that already has a merged PR (stale branches re-pushed after a rebase-merge make duplicate PRs with conflicts); fails open without `gh`. Blocks merging a PR from the shell (`gh pr merge`, or REST/GraphQL merges through `gh api`), because the user merges by hand. Tests: `test_pre_bash.py` |
 | `.claude/hooks/post_edit.py` | PostToolUse hook (Edit, Write, MultiEdit) | Backend `*.py`: `uv run ruff format` + `ruff check --fix`. Frontend TS/JS: `eslint --fix` (eslint's JS entry run with `node`, so route-group paths like `app/(app)/…` work on Windows). Silent until `backend/pyproject.toml` or `frontend/node_modules` exists. Regression tests: `uv run --no-project --with pytest pytest .claude/hooks` |
+| `task-builder` | Subagent | Builds exactly one Task of a `/bulk` run in a fresh context (default model `sonnet`): reads the saved read-only plan and the Task's acceptance criteria, implements it, runs that area's tests, ticks the plan and makes one commit with a `Bulk-Task: <key>` trailer. Never pushes, branches or spawns agents |
 | `release-safety-reviewer` | Subagent | Read-only review of a diff against the state-machine, approval, concurrency, tenancy, webhook, dispatch and secrets invariants |
 | `/sprint-status` | Command | Current sprint summary from the plan and Jira |
 | `/sprint-plan` | Command | Rest of the sprint as runs (bulk/single) in execution order, with parallel tracks, a model per run (by review tier), and a description and goal per Task |
 | `/new-adr <title>` | Command | Creates the next `docs/adr/NNNN-*.md` from the template |
 | `/lesson <bug>` | Command | Records a lesson in the matching rules file (only when `maintenance.md` §3 says so) |
 | `/dod-check` | Command | Walks the Definition of Done against the current diff |
-| `/bulk last N \| rest \| <keys> \| done` | Command | Bulk mode: runs several Tasks with one plan, one branch, a commit per Task, a single push and PR at the end, and one review and DoD pass on the combined diff. `done` marks them Done after the user merges |
+| `/bulk last N \| rest \| <keys> \| done` | Command | Bulk mode: runs several Tasks with one plan, one branch, a commit per Task built by its own fresh `task-builder` agent (so the main context doesn't grow and nobody types `/clear`; no arguments resumes a saved run), a single push and PR at the end, and one review and DoD pass on the combined diff. `done` marks them Done after the user merges |
 | `.claude/scripts/jira.py` | Script (stdlib Python) | Primary Jira path: `brief`, `start`, `done`, `today` and `sprint-close` across many tickets per call, in compact output, with `--dry-run` on writes. Reads `JIRA_URL`, `JIRA_EMAIL` and `JIRA_API_TOKEN`; never prints them. `tick` (local, no credentials) ticks plan checkboxes and fills "Done today" without Claude reading the plan. Tests: `.claude/scripts/test_jira.py` |
-| `.claude/scripts/task.py` | Script (stdlib Python) | One call each to start and finish a Task or bulk set. `start` pulls `main`, creates the branch, commits the Today edit and runs `jira start`. `finish` refuses unless the PR is merged, then runs `jira done` for every key, pulls `main`, deletes the branch and runs `sprint-close`. Tests: `.claude/scripts/test_task.py` |
+| `.claude/scripts/task.py` | Script (stdlib Python) | One call each to start and finish a Task or bulk set. `start` pulls `main`, creates the branch, commits the Today edit and runs `jira start`; with `--plan` it also saves the approved plan read-only in the git dir (`rg-bulk/`, never committed, sha256-checked, never overwritten). `status` shows that plan's done / next / remaining from the `Bulk-Task` commit trailers. `finish` refuses unless the PR is merged, then runs `jira done` for every key, pulls `main`, deletes the branch and runs `sprint-close`, and deletes the saved plan. Tests: `.claude/scripts/test_task.py` |
 | `/project-progress [short \| page]` | Skill | Full project report for stakeholders (RAG, SPI, milestones, features, stack, environments, risks) from `skills/project-progress/scripts/collect.py` (tests: `test_collect.py`) and `jira.py`; `page` publishes it as an artifact |
 
 Hooks run with `python`. On Windows, if `python` opens the Microsoft Store stub, install Python from python.org or change the hook command to `py -3` in your `.claude/settings.local.json`.
@@ -163,7 +165,7 @@ For Jira, create an API token at <https://id.atlassian.com/manage-profile/securi
 claude plugin list   # all five plugins: enabled
 claude mcp list      # github, context7 and jira: Connected
 ```
-In a session, `/memory` lists the loaded `CLAUDE.md` and rules, and `/hooks` lists the two hooks.
+In a session, `/memory` lists the loaded `CLAUDE.md` and rules, and `/hooks` lists the three hooks.
 
 ---
 
