@@ -18,7 +18,9 @@ Design background: [guide §10.4](DEVELOPMENT_LIFECYCLE.md#104-github-app), [`se
 | Subscribed events | **Workflow run** only | Status sync. No `push`, `deployment` or `check_run` |
 | Where it can be installed | **Only on this account** | |
 | Installed on | **`taskflow` only** (Only select repositories) | Least privilege. Never "All repositories" |
-| User authorization (OAuth), device flow, callback URL | Off / empty | ReleaseGuard has its own login; the App never acts as a user |
+| **Request user authorization (OAuth) during installation** | **On**, with the Callback URL set to the Settings → GitHub page | Proves who installed (SCRUM-113): the install callback's `installation_id` comes from a browser redirect anyone can craft, so the worker exchanges GitHub's OAuth `code` for a user token, links the installation only if that user controls it (it's their personal account, or they administer every repository the installation covers), then revokes the token. The App never acts as a user otherwise, and the token is never stored |
+| Device flow, Expire user authorization tokens | Off / default | Unused |
+| Client secret | Generated, **outside the repo** (`GITHUB_APP_CLIENT_SECRET`) | With the Client ID, exchanges the install callback's code (worker only) |
 | Webhook secret | 32 random bytes, hex | HMAC-SHA256 check of `X-Hub-Signature-256` |
 | Private key | A `.pem` file **outside the repo** | Signs the App JWT that is exchanged for installation tokens |
 
@@ -48,11 +50,11 @@ Go to **Settings → Developer settings → GitHub Apps → New GitHub App** (<h
 | GitHub App name | `releaseguard-dev-<your-login>` (names are global, max 34 characters) |
 | Description | `ReleaseGuard development App (local stack). Dispatches deploy.yml and receives workflow_run events.` |
 | Homepage URL | The `releaseguard` repository URL |
-| Callback URL | *empty* |
-| Expire user authorization tokens | leave the default (unused) |
-| Request user authorization (OAuth) during installation | **unchecked** |
+| Callback URL | The **Settings → GitHub** page: `http://localhost:3000/settings/github` in local dev (`https://<host>/settings/github` on the VPS). After the install GitHub asks the Admin to authorize the App, then redirects here with `?code=…&installation_id=…&setup_action=…&state=…`. The page posts them to `POST /api/v1/integrations/github/callback` with the Admin's session; the backend accepts the `state` only from that session's own **Connect** (SCRUM-113) |
+| Expire user authorization tokens | leave the default (the worker revokes the token right after its one check) |
+| Request user authorization (OAuth) during installation | **checked** (SCRUM-113). GitHub then asks the installer to authorize the App and redirects to the Callback URL with a `code` |
 | Enable Device Flow | **unchecked** |
-| Setup URL | The **Settings → GitHub** page: `http://localhost:3000/settings/github` in local dev (`https://<host>/settings/github` on the VPS). GitHub redirects there with `?installation_id=…&setup_action=…`, and the page posts both to `POST /api/v1/integrations/github/callback` (SCRUM-43) with the Admin's session. Set `GITHUB_APP_SLUG` to the App's URL name so the page's **Connect** button opens the install page |
+| Setup URL | *empty* (with OAuth during installation checked, GitHub sends the Admin to the Callback URL after the authorization step). Set `GITHUB_APP_SLUG` to the App's URL name so the page's **Connect** button opens the install page |
 | Webhook: Active | **checked** |
 | Webhook URL | the smee channel URL from step 1 |
 | Webhook secret | the value from step 2 |
@@ -67,7 +69,7 @@ Click **Create GitHub App**.
 
 ### 4. Note the App ID and generate the private key
 On the App's **General** page:
-1. Copy the **App ID** (a number). It goes in `.env` as `GITHUB_APP_ID`. It is not secret.
+1. Copy the **App ID** (a number). It goes in `.env` as `GITHUB_APP_ID`. It is not secret. Copy the **Client ID** too (`Iv23…`, also not secret): it goes in `.env` as `GITHUB_APP_CLIENT_ID`.
 2. Under **Private keys**, click **Generate a private key**. The browser downloads `<app-name>.<date>.private-key.pem`.
 3. Move the file out of `Downloads` into a folder **outside any repository**, and make it readable only by you:
 
@@ -82,6 +84,8 @@ On the App's **General** page:
 
 Never copy the key into the repository, a chat, a Jira comment or a screenshot. `.gitignore` ignores `*.pem` as a backstop, not as the plan.
 
+4. Under **Client secrets**, click **Generate a new client secret** and copy it straight into `.env` as `GITHUB_APP_CLIENT_SECRET` (GitHub shows it once). Same rules as the key: never in the repository, a chat or a screenshot. Without the Client ID and secret, the worker leaves installation checks `pending`.
+
 ### 5. Install it on `taskflow` only
 In the App's sidebar, click **Install App** → **Install** next to your account → **Only select repositories** → pick **`taskflow`** → **Install**.
 
@@ -93,6 +97,8 @@ Copy `.env.example` to `.env` (git-ignored) if you haven't already, then set:
 ```dotenv
 GITHUB_APP_ID=<App ID from step 4>
 GITHUB_APP_PRIVATE_KEY_PATH=C:/Users/<you>/.releaseguard/github-app-dev.pem
+GITHUB_APP_CLIENT_ID=<Client ID from step 4>
+GITHUB_APP_CLIENT_SECRET=<client secret from step 4>
 GITHUB_WEBHOOK_SECRET=<value from step 2>
 ```
 
@@ -117,7 +123,8 @@ Use forward slashes in the path. Close the terminal from step 2.
    Any extra key in `permissions` or `events` fails the check: edit the App (**Permissions & events**) and remove it.
 2. **Installation scope:** <https://github.com/settings/installations> → **Configure** next to the App shows **Only select repositories: `taskflow`**.
 3. **Nothing leaked into the repo:** `git status` is clean apart from intended changes, `git ls-files '*.pem'` prints nothing, and the pre-commit gitleaks hook passes on every commit. For a full-history scan on demand, use a gitleaks binary: `gitleaks git --redact .`.
-4. **Webhook reaches your machine:** follow [Run the webhook tunnel → Verify](#verify-a-real-delivery). Note that **Recent deliveries** shows a green tick (smee.io answered 200) whether or not anything on your machine received the event; only the receiver's log proves it arrived.
+4. **Connect proves ownership:** Settings → GitHub → **Connect GitHub** → install on `taskflow` → **Authorize**. The page shows "Checking with GitHub", then **Connected** with your account. Installing on an organization needs you to be an admin of every repository you select; otherwise it ends "Couldn't be verified". Opening `http://localhost:3000/settings/github?installation_id=1` by hand links nothing (the page says the link didn't come from a Connect started here). If GitHub returns without `state` or `code`, check that OAuth during installation is checked and that the Callback URL is the Settings page.
+5. **Webhook reaches your machine:** follow [Run the webhook tunnel → Verify](#verify-a-real-delivery). Note that **Recent deliveries** shows a green tick (smee.io answered 200) whether or not anything on your machine received the event; only the receiver's log proves it arrived.
 
 ## Run the webhook tunnel
 
@@ -179,11 +186,12 @@ Never weaken the endpoint's HMAC check to make a tunnel work.
 | Private key exposed (committed, pasted, sent) | Immediately: App page → **Private keys** → **Delete** the exposed key, then generate a new one and update the file. Deleting the key revokes it; rewriting git history does not |
 | Routine key rotation | Generate a second key, switch `GITHUB_APP_PRIVATE_KEY_PATH` to it, restart backend and worker, then delete the old key in GitHub |
 | Webhook secret exposed or rotated | Generate a new one, set it in the App (**General → Webhook secret**) and in `.env`, then restart the backend. Deliveries signed with the old secret are rejected with 401 |
-| Machine lost or reinstalled | Delete all the dev App's private keys in GitHub and generate a new one |
+| Client secret exposed or rotated | **General → Client secrets** → generate a new one, update `GITHUB_APP_CLIENT_SECRET`, restart the worker, then delete the old secret in GitHub |
+| Machine lost or reinstalled | Delete all the dev App's private keys and client secrets in GitHub and generate new ones |
 
 ## Production App (SCRUM-95)
 
 Same contract and steps, with these differences:
-- Name `releaseguard-<your-login>`, webhook URL `https://<host>/api/v1/github/webhooks` (no tunnel), Setup URL set to the Settings → GitHub page.
-- New webhook secret and private key. **Never reuse the development values.**
+- Name `releaseguard-<your-login>`, webhook URL `https://<host>/api/v1/github/webhooks` (no tunnel), Callback URL set to the Settings → GitHub page with OAuth during installation checked.
+- New webhook secret, private key and client secret. **Never reuse the development values.**
 - The key file lives on the VPS beside the env file (owned by the deploy user, `chmod 600`) and is mounted read-only into the backend and worker containers. `GITHUB_APP_PRIVATE_KEY_PATH` points at the path inside the container.

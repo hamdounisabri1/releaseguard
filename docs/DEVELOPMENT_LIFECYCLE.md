@@ -529,6 +529,8 @@ erDiagram
         timestamptz created_at
         timestamptz expires_at
         timestamptz last_seen_at
+        bytea github_install_state_hash "Connect's state, single use"
+        timestamptz github_install_state_expires_at
     }
     login_attempts {
         uuid id PK
@@ -545,6 +547,7 @@ erDiagram
         string account_login
         jsonb permissions_summary
         string status "pending|active|invalid|disconnected"
+        string oauth_code "install callback's code, only while pending"
         timestamptz created_at
         timestamptz connected_at
         timestamptz disconnected_at
@@ -799,7 +802,7 @@ Implement transitions as one table, `ALLOWED_TRANSITIONS: dict[Status, frozenset
 | | `POST /deployments/{id}/decisions` | Approve or reject with comment | Reviewer |
 | Rollbacks | `GET /environments/{id}/rollback-candidates` · `POST /rollbacks` | Eligible releases; start a rollback (target release, reason) | Developer |
 | Health | `GET /environments/{id}/health` · `GET /environments/{id}/health-checks` · `POST /environments/{id}/health/check-now` | Current status, history, enqueue an immediate check | Viewer / Admin |
-| GitHub | `POST /github/webhooks` (HMAC-verified, no session) · `GET /integrations` · `GET /integrations/github/install-url` (from `GITHUB_APP_SLUG`) · `POST /integrations/github/callback` (202 `pending`, verified by the worker; 200 if already linked here) · `DELETE /integrations/{id}` (204, idempotent) | Webhook intake; App install and uninstall | system / Admin |
+| GitHub | `POST /github/webhooks` (HMAC-verified, no session) · `GET /integrations` · `GET /integrations/github/install-url` (from `GITHUB_APP_SLUG`) · `POST /integrations/github/install-state` (201: the install link with a single-use state bound to the session) · `POST /integrations/github/callback` (with GitHub's OAuth `code` and that `state`; 202 `pending`, ownership checked by the worker; 200 if already linked here; 403 `invalid_install_state`) · `DELETE /integrations/{id}` (204, idempotent) | Webhook intake; App install and uninstall | system / Admin |
 | AI | `POST /deployments/{id}/ai-analysis` · `GET /deployments/{id}/ai-analysis` · `POST /releases/{id}/release-notes` | Enqueue or view AI analysis and release notes | Viewer / Developer |
 | Audit | `GET /audit-logs?target_type=&target_id=&actor=` | Audit trail | Viewer |
 | Ops | `GET /healthz` · `GET /readyz` | Liveness and readiness of ReleaseGuard itself | public |
@@ -865,6 +868,7 @@ sequenceDiagram
 - **Permissions:** Actions read/write (dispatch, runs, logs), Contents read, Metadata read. Nothing else.
 - **Webhook events:** `workflow_run` only.
 - Short-lived installation tokens, cached and refreshed before expiry, used only in the worker.
+- **Request user authorization (OAuth) during installation** is on, only to prove that the installer controls the installation: the worker exchanges the install callback's code for a user token once, reads `GET /user/installations` (plus `GET /user` or the installation's repositories, §10.5), revokes the token and never stores it (SCRUM-113).
 - A separate development App (webhooks through a smee.io or cloudflared tunnel) and a production App. Registration steps, verification and key rotation: [GITHUB_APP_SETUP.md](GITHUB_APP_SETUP.md).
 
 ### 10.5 Defense in depth
@@ -985,7 +989,17 @@ ReleaseGuard has authority over production release decisions, so security is par
 - Validate webhook signatures with **HMAC-SHA256** (`X-Hub-Signature-256`) and a **constant-time comparison**, before parsing the body.
 - Reject duplicate deliveries using `X-GitHub-Delivery` IDs.
 - Authenticate CI release registration with **GitHub OIDC** and bind the token's `repository_id`, `workflow_ref` and `sha` to the application. No shared secret.
-- **The install callback is untrusted** (its `installation_id` comes from a browser redirect): `POST /integrations/github/callback` (Admin) only records a `pending` link and enqueues `github.verify_installation`; the worker asks GitHub (`GET /app/installations/{id}` with the App JWT) and marks it `active` or `invalid`. Only `active` installations are used. An installation linked (pending or active) to one workspace is refused for any other (409 `installation_unavailable`, without naming the holder). Known gap: an Admin could link an installation of our App that nobody has linked yet but that belongs to another GitHub account; closing it needs a user-to-server OAuth check during install (backlog).
+- **The install callback is untrusted** (its `installation_id` comes from a browser redirect anyone can craft), so linking proves ownership (SCRUM-113):
+  1. **Connect** (`POST /integrations/github/install-state`, Admin) stores a random `state` on the Admin's session (SHA-256, 10 minutes, one per session) and returns the App's install link carrying it.
+  2. With OAuth during installation on, GitHub redirects to Settings → GitHub with `code`, `installation_id`, `setup_action` and `state`. `POST /integrations/github/callback` claims the state **before any work**, atomically, and commits that at once, so it's used up even if the link is then refused; a missing, replayed, expired or other session's state is 403 `invalid_install_state` and writes nothing. It then records a `pending` link holding the code and enqueues `github.verify_installation`.
+  3. The worker exchanges the code for a user token and marks the link `active` only if that user **controls** the installation, then revokes the token:
+     - It must be in the user's `GET /user/installations`, which lists only our App's installations and supplies the account and permissions. Read access to one covered repository is enough to be listed, so this alone isn't proof.
+     - **Personal account:** the account is the user (`GET /user`).
+     - **Organization:** the user is an admin of every repository it covers. `GET /user/installations/{id}/repositories` must show admin on each one and list as many as `GET /installation/repositories`, which is the only installation-token call before the link is `active`. It is read only, and a refused installation's token is dropped.
+
+     Otherwise the link becomes `invalid` with the reason (`code_exchange_failed`, `not_in_user_installations`, `not_installation_admin`, `no_user_authorization`, `github_unreachable`). The code is cleared on every outcome (a CHECK keeps it off non-pending rows), and the token is never stored. Codes are single use, so a GitHub failure after the exchange ends `github_unreachable` without a retry, and the Admin connects again.
+
+  Only `active` installations are used. An installation linked (pending or active) to one workspace is refused for any other (409 `installation_unavailable`, without naming the holder).
 - Rotate and revoke credentials when an integration is disconnected: disconnecting makes the installation unusable at once (dispatch reads only `active` integrations), and cached installation tokens are dropped with it (SCRUM-44).
 
 ### 13.3 Deployment safety
@@ -1100,6 +1114,8 @@ docker compose -f infra/docker-compose.yml up -d --wait   # db + backend (migrat
 | `DATABASE_URL` | backend, worker | `postgresql+psycopg://…`. Required. Tests use `TEST_DATABASE_URL` (a separate database, rebuilt from the migrations each run) |
 | `SEED_PASSWORD` | seed script | Password of the seeded local users (default `releaseguard-dev`). The seed refuses `ENV=production` |
 | `GITHUB_APP_ID`, `GITHUB_APP_PRIVATE_KEY_PATH`, `GITHUB_WEBHOOK_SECRET` | backend, worker | **Backend only.** Never `NEXT_PUBLIC_*`. The key is a `.pem` file outside the repo (mounted read-only in containers); the variable holds its path. Setup: [GITHUB_APP_SETUP.md](GITHUB_APP_SETUP.md) |
+| `GITHUB_APP_CLIENT_ID`, `GITHUB_APP_CLIENT_SECRET` | worker | The App's OAuth client. The secret is **backend/worker only**, never `NEXT_PUBLIC_*`. They exchange the install callback's code to check that the Admin can access the installation (SCRUM-113); either unset, `github.verify_installation` waits in `pending` |
+| `GITHUB_WEB_URL` | worker | GitHub's web host for the OAuth token exchange (default `https://github.com`) |
 | `GITHUB_APP_SLUG` | backend | The App's URL name (`github.com/apps/<slug>`); `GET /integrations/github/install-url` builds Settings → GitHub's **Connect** link from it. Not secret; empty means the page shows manual install steps |
 | `GITHUB_API_URL` | worker | GitHub REST base URL (default `https://api.github.com`). The worker runs the GitHub jobs only when `GITHUB_APP_ID` and `GITHUB_APP_PRIVATE_KEY_PATH` are both set; otherwise they wait in `pending` |
 | `GITHUB_OIDC_AUDIENCE` | backend | Expected `aud` of CI OIDC tokens (for example `releaseguard`); not secret. Unset: `POST /releases/ci` refuses every token (fails closed) |
