@@ -4,7 +4,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { ExternalLink, Loader2, PlugZap, Unplug } from "lucide-react";
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 
 import { FormAlert } from "@/components/forms/form-input";
 import { ApiErrorState } from "@/components/states/api-error-state";
@@ -29,16 +29,15 @@ import { ApiError } from "@/services/api";
 import { applicationsQueryOptions } from "@/services/applications";
 import { meQueryOptions } from "@/services/auth";
 import {
-  claimInstallState,
   connectGitHub,
   currentIntegration,
   disconnectIntegration,
   type Integration,
   integrationsQueryKey,
   integrationsQueryOptions,
-  installLinkWithState,
   installUrlQueryOptions,
-  parseSetupParams,
+  parseCallbackParams,
+  startGitHubInstall,
 } from "@/services/integrations";
 
 export const SETTINGS_GITHUB_PATH = "/settings/github";
@@ -54,7 +53,7 @@ const STATUS: Record<Integration["status"], { label: string; className: string }
       "border-transparent bg-emerald-600 text-white dark:bg-emerald-500 dark:text-emerald-950",
   },
   invalid: {
-    label: "Not recognized by GitHub",
+    label: "Couldn't be verified",
     className: "border-transparent bg-red-600 text-white dark:bg-red-500",
   },
   disconnected: {
@@ -66,6 +65,9 @@ const STATUS: Record<Integration["status"], { label: string; className: string }
 function failureMessage(error: unknown, action: "connect" | "disconnect"): string {
   if (!(error instanceof ApiError)) {
     return "Couldn't reach ReleaseGuard. Check your connection and try again.";
+  }
+  if (error.code === "invalid_install_state") {
+    return "This GitHub link expired, was already used or didn't start on this page, so nothing was linked. Connect again.";
   }
   if (error.status === 403) {
     return `Your role in this workspace doesn't allow you to ${action} the GitHub App.`;
@@ -83,9 +85,26 @@ function Field({ label, children }: { label: string; children: React.ReactNode }
   );
 }
 
-/** "Connect GitHub" (the App's install page), or how to install it by hand without a slug. */
+/**
+ * "Connect GitHub": gets an install link whose `state` the backend bound to this session, then
+ * opens it. Without a slug, how to install it by hand.
+ */
 function ConnectButton({ label }: { label: string }) {
   const installUrl = useQuery(installUrlQueryOptions());
+  const start = useMutation({
+    mutationFn: startGitHubInstall,
+    onSuccess: (url) => window.location.assign(url),
+  });
+  const { reset } = start;
+  // Back from GitHub restores this page from the back-forward cache with the button still
+  // disabled (it stays disabled after success so a double click can't replace the state).
+  useEffect(() => {
+    const onShow = (event: PageTransitionEvent) => {
+      if (event.persisted) reset();
+    };
+    window.addEventListener("pageshow", onShow);
+    return () => window.removeEventListener("pageshow", onShow);
+  }, [reset]);
   if (installUrl.isPending) return null;
   if (installUrl.isError) {
     return (
@@ -108,10 +127,17 @@ function ConnectButton({ label }: { label: string }) {
     );
   }
   return (
-    <Button onClick={() => window.location.assign(installLinkWithState(url))}>
-      <PlugZap aria-hidden="true" />
-      {label}
-    </Button>
+    <div className="flex flex-col items-start gap-2">
+      <Button disabled={start.isPending || start.isSuccess} onClick={() => start.mutate()}>
+        {start.isPending ? (
+          <Loader2 aria-hidden="true" className="animate-spin" />
+        ) : (
+          <PlugZap aria-hidden="true" />
+        )}
+        {label}
+      </Button>
+      {start.isError ? <FormAlert>{failureMessage(start.error, "connect")}</FormAlert> : null}
+    </div>
   );
 }
 
@@ -236,8 +262,8 @@ function IntegrationCard({ integration }: { integration: Integration | undefined
           <>
             {integration.status === "invalid" ? (
               <FormAlert>
-                GitHub doesn&apos;t know this installation (it was removed or never finished).
-                Disconnect it, then connect again.
+                GitHub didn&apos;t confirm that the account you connected with can access this
+                installation (or the check expired). Disconnect it, then connect again.
               </FormAlert>
             ) : null}
             <dl className="grid gap-3 sm:grid-cols-2">
@@ -292,80 +318,46 @@ function IntegrationCard({ integration }: { integration: Integration | undefined
 }
 
 /**
- * Handles GitHub's redirect to the Setup URL (`?installation_id=…&setup_action=…&state=…`).
- * The id is untrusted (anyone can craft the link), so it's linked without asking only when
- * `state` is the one this tab put on its install link; otherwise the Admin must confirm. The
- * backend still stores it `pending` until the worker confirms it with GitHub.
+ * Handles GitHub's redirect after an install (`?code=…&installation_id=…&setup_action=…&state=…`).
+ * The id is untrusted (anyone can craft the link): the page posts it only with GitHub's OAuth
+ * `code` and the `state`, which the backend accepts only from this session's own Connect, once.
+ * A link without them is never posted. The worker then checks with GitHub that the Admin can
+ * access the installation.
  */
 function useSetupCallback(enabled: boolean) {
   const router = useRouter();
   const searchParams = useSearchParams();
   const queryClient = useQueryClient();
   const handled = useRef(false);
-  const rawId = searchParams.get("installation_id");
-  const returnedState = searchParams.get("state");
-  const setup = parseSetupParams(rawId, searchParams.get("setup_action"));
+  const callback = parseCallbackParams(searchParams);
   const connect = useMutation({
     mutationFn: connectGitHub,
     onSettled: () => queryClient.invalidateQueries({ queryKey: integrationsQueryKey }),
   });
   const { mutate } = connect;
-  const installationId = setup?.installation_id;
-  const setupAction = setup?.setup_action;
-
-  const link = useCallback(() => {
-    if (installationId === undefined || setupAction === undefined) return;
-    mutate({ installation_id: installationId, setup_action: setupAction });
-    router.replace(SETTINGS_GITHUB_PATH);
-  }, [installationId, setupAction, mutate, router]);
-  const dismiss = useCallback(() => router.replace(SETTINGS_GITHUB_PATH), [router]);
+  const body = callback.kind === "ready" ? callback.body : null;
+  const update = callback.kind === "update";
 
   useEffect(() => {
-    if (!enabled || installationId === undefined || handled.current) return;
+    if (!enabled || handled.current) return;
+    if (update) {
+      // GitHub's redirect after a change made there: nothing to link.
+      handled.current = true;
+      router.replace(SETTINGS_GITHUB_PATH);
+      return;
+    }
+    if (body === null) return;
     handled.current = true;
-    if (claimInstallState(returnedState)) link();
-  }, [enabled, installationId, returnedState, link]);
+    mutate(body);
+    // Drops the code and state from the address bar (and the browser history).
+    router.replace(SETTINGS_GITHUB_PATH);
+  }, [enabled, body, update, mutate, router]);
 
   return {
     connect,
-    link,
-    dismiss,
-    // Shown until the Admin links or dismisses it (a matching state links it at once instead).
-    unconfirmed: setup !== null && connect.isIdle ? setup.installation_id : null,
-    malformed: rawId !== null && setup === null,
+    problem:
+      callback.kind === "malformed" || callback.kind === "unverifiable" ? callback.kind : null,
   };
-}
-
-function ConfirmInstallation({
-  installationId,
-  onLink,
-  onDismiss,
-}: {
-  installationId: number;
-  onLink: () => void;
-  onDismiss: () => void;
-}) {
-  return (
-    <Card>
-      <CardHeader>
-        <CardTitle>
-          <h2>Link installation {installationId}?</h2>
-        </CardTitle>
-      </CardHeader>
-      <CardContent className="flex flex-col gap-3">
-        <p className="text-sm text-muted-foreground">
-          This link names a GitHub App installation, but it didn&apos;t come from a Connect started
-          on this page. Link it only if you just installed the ReleaseGuard App yourself.
-        </p>
-        <div className="flex flex-wrap gap-2">
-          <Button onClick={onLink}>Link installation {installationId}</Button>
-          <Button variant="outline" onClick={onDismiss}>
-            Ignore
-          </Button>
-        </div>
-      </CardContent>
-    </Card>
-  );
 }
 
 /** Settings → GitHub: the App installation's status, its account and repositories (Admin). */
@@ -373,7 +365,7 @@ export function GitHubIntegrationSettings() {
   const { data: me } = useQuery(meQueryOptions);
   const allowed = can(me?.role, "manage_github_integration");
   const integrations = useQuery({ ...integrationsQueryOptions(), enabled: allowed });
-  const { connect, link, dismiss, unconfirmed, malformed } = useSetupCallback(allowed);
+  const { connect, problem } = useSetupCallback(allowed);
 
   const heading = (
     <section className="flex flex-col gap-1">
@@ -402,13 +394,16 @@ export function GitHubIntegrationSettings() {
     <>
       {heading}
       {connect.isError ? <FormAlert>{failureMessage(connect.error, "connect")}</FormAlert> : null}
-      {malformed ? (
+      {problem === "malformed" ? (
         <FormAlert>
           GitHub sent back an installation link that isn&apos;t valid. Try again.
         </FormAlert>
       ) : null}
-      {unconfirmed !== null ? (
-        <ConfirmInstallation installationId={unconfirmed} onLink={link} onDismiss={dismiss} />
+      {problem === "unverifiable" ? (
+        <FormAlert>
+          This installation link didn&apos;t come from a Connect started here, so nothing was
+          linked. To link an installation, use Connect GitHub.
+        </FormAlert>
       ) : null}
       {connect.isPending ? <LoadingState label="Linking the installation…" rows={1} /> : null}
       <IntegrationCard integration={current} />

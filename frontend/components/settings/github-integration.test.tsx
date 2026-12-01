@@ -4,12 +4,7 @@ import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { GitHubIntegrationSettings } from "@/components/settings/github-integration";
-import {
-  claimInstallState,
-  installLinkWithState,
-  type Integration,
-  parseSetupParams,
-} from "@/services/integrations";
+import { type Integration, parseCallbackParams } from "@/services/integrations";
 import { errorReply, meReply, renderWithClient, requestsTo, stubApi } from "@/test-utils/api-stub";
 
 vi.mock("@/lib/env", () => ({ apiBaseUrl: "http://api.test/api/v1" }));
@@ -25,13 +20,15 @@ afterEach(() => {
   cleanup();
   replace.mockClear();
   search = new URLSearchParams();
-  sessionStorage.clear();
+  vi.unstubAllGlobals();
 });
 
-/** GitHub's redirect after an install this tab started (its state matches). */
+const STATE = "s".repeat(43);
+const CODE = "a1b2c3d4e5f6a7b8c9d0";
+
+/** GitHub's redirect after an install, with the OAuth code and the state. */
 function returnFromInstall(query: string) {
-  const state = new URL(installLinkWithState(INSTALL_URL)).searchParams.get("state");
-  search = new URLSearchParams(`${query}&state=${state}`);
+  search = new URLSearchParams(`${query}&code=${CODE}&state=${STATE}`);
 }
 
 const ACTIVE: Integration = {
@@ -84,41 +81,48 @@ function adminRoutes(integrations: Integration[], extra = {}) {
   };
 }
 
-describe("parseSetupParams", () => {
-  it("accepts GitHub's redirect", () => {
-    expect(parseSetupParams("4242", "install")).toEqual({
-      installation_id: 4242,
-      setup_action: "install",
+function parse(query: string) {
+  return parseCallbackParams(new URLSearchParams(query));
+}
+
+describe("parseCallbackParams", () => {
+  it("accepts GitHub's redirect with the OAuth code and state", () => {
+    expect(parse(`installation_id=4242&setup_action=install&code=${CODE}&state=${STATE}`)).toEqual({
+      kind: "ready",
+      body: { installation_id: 4242, setup_action: "install", code: CODE, state: STATE },
     });
-    expect(parseSetupParams("4242", null)?.setup_action).toBe("install");
+    const noAction = parse(`installation_id=4242&code=${CODE}&state=${STATE}`);
+    expect(noAction.kind === "ready" && noAction.body.setup_action).toBe("install");
+  });
+
+  it("ignores a page load without an installation", () => {
+    expect(parse("").kind).toBe("none");
+  });
+
+  it("recognizes GitHub's redirect after a change made there", () => {
+    expect(parse("installation_id=4242&setup_action=update")).toEqual({ kind: "update" });
   });
 
   it.each([
-    [null, "install"],
-    ["", "install"],
-    ["0", "install"],
-    ["12a", "install"],
-    ["1".repeat(16), "install"],
-    ["4242", "request"],
-  ])("refuses %j / %j", (id, action) => {
-    expect(parseSetupParams(id, action)).toBeNull();
-  });
-});
-
-describe("install state", () => {
-  it("puts a fresh state on the install link and accepts it back once", () => {
-    const link = new URL(installLinkWithState(INSTALL_URL));
-    const state = link.searchParams.get("state");
-    expect(link.origin + link.pathname).toBe(INSTALL_URL);
-    expect(state).toMatch(/^[0-9a-f-]{36}$/);
-    expect(claimInstallState(state)).toBe(true);
-    expect(claimInstallState(state)).toBe(false);
+    "installation_id=4242",
+    "installation_id=4242&setup_action=install",
+    `installation_id=4242&setup_action=update&code=${CODE}`,
+    `installation_id=4242&code=${CODE}`,
+    `installation_id=4242&state=${STATE}`,
+  ])("won't post a link without both the code and the state: %s", (query) => {
+    expect(parse(query)).toEqual({ kind: "unverifiable", installationId: 4242 });
   });
 
-  it("refuses a state this tab didn't make", () => {
-    installLinkWithState(INSTALL_URL);
-    expect(claimInstallState("forged")).toBe(false);
-    expect(claimInstallState(null)).toBe(false);
+  it.each([
+    "installation_id=",
+    "installation_id=0",
+    "installation_id=12a",
+    `installation_id=${"1".repeat(16)}`,
+    "installation_id=4242&setup_action=request",
+    `installation_id=4242&code=a%20b&state=${STATE}`,
+    `installation_id=4242&code=${CODE}&state=short`,
+  ])("refuses %s", (query) => {
+    expect(parse(query).kind).toBe("malformed");
   });
 });
 
@@ -126,7 +130,7 @@ describe("GitHubIntegrationSettings", () => {
   it.each(["developer", "reviewer", "viewer"] as const)(
     "shows permission denied to a %s and loads nothing",
     async (role) => {
-      search = new URLSearchParams("installation_id=4242&setup_action=install");
+      returnFromInstall("installation_id=4242&setup_action=install");
       const fetchMock = stubApi({ "GET /api/v1/auth/me": meReply(role) });
       renderWithClient(<GitHubIntegrationSettings />);
 
@@ -157,6 +161,43 @@ describe("GitHubIntegrationSettings", () => {
     expect(screen.getByText("Not connected")).toBeTruthy();
   });
 
+  it("Connect asks the backend for a session-bound install link, then opens it", async () => {
+    const assign = vi.fn();
+    vi.stubGlobal("location", { ...window.location, assign });
+    const link = `${INSTALL_URL}?state=${STATE}`;
+    const fetchMock = stubApi(
+      adminRoutes([], {
+        "POST /api/v1/integrations/github/install-state": {
+          status: 201,
+          body: { url: link, expires_at: "2026-12-01T10:10:00Z" },
+        },
+      }),
+    );
+    renderWithClient(<GitHubIntegrationSettings />);
+
+    await userEvent.setup().click(await screen.findByRole("button", { name: /connect github/i }));
+
+    await waitFor(() => expect(assign).toHaveBeenCalledWith(link));
+    expect(requestsTo(fetchMock, "POST /api/v1/integrations/github/install-state")).toHaveLength(1);
+  });
+
+  it("says when Connect can't start", async () => {
+    stubApi(
+      adminRoutes([], {
+        "POST /api/v1/integrations/github/install-state": errorReply(
+          409,
+          "github_app_not_configured",
+          "The GitHub App isn't configured (GITHUB_APP_SLUG).",
+        ),
+      }),
+    );
+    renderWithClient(<GitHubIntegrationSettings />);
+
+    await userEvent.setup().click(await screen.findByRole("button", { name: /connect github/i }));
+
+    expect((await screen.findByRole("alert")).textContent).toContain("isn't configured");
+  });
+
   it("says when the install link can't be loaded instead of blaming the slug", async () => {
     stubApi(
       adminRoutes([], {
@@ -171,7 +212,7 @@ describe("GitHubIntegrationSettings", () => {
     expect(screen.queryByText(/GITHUB_APP_SLUG/)).toBeNull();
   });
 
-  it("links an install this tab started, once, then drops it from the URL", async () => {
+  it("links an install with its code and state, once, then drops them from the URL", async () => {
     returnFromInstall("installation_id=4242&setup_action=install");
     const fetchMock = stubApi(
       adminRoutes([], {
@@ -186,41 +227,52 @@ describe("GitHubIntegrationSettings", () => {
     await waitFor(() => expect(replace).toHaveBeenCalledWith("/settings/github"));
     const posts = requestsTo(fetchMock, "POST /api/v1/integrations/github/callback");
     expect(posts).toHaveLength(1);
-    expect(await posts[0].json()).toEqual({ installation_id: 4242, setup_action: "install" });
+    expect(await posts[0].json()).toEqual({
+      installation_id: 4242,
+      setup_action: "install",
+      code: CODE,
+      state: STATE,
+    });
   });
 
   it.each([
-    ["without a state", "installation_id=4242"],
-    ["with a forged state", "installation_id=4242&state=forged"],
-  ])("asks before linking an installation from a link %s", async (_, query) => {
-    installLinkWithState(INSTALL_URL); // an install was started, but not this one
+    ["without a code or state", "installation_id=4242"],
+    ["without a state", `installation_id=4242&code=${CODE}`],
+    ["without a code", `installation_id=4242&state=${STATE}`],
+  ])("never posts an installation link %s", async (_, query) => {
     search = new URLSearchParams(query);
-    const fetchMock = stubApi(
+    const fetchMock = stubApi(adminRoutes([]));
+    renderWithClient(<GitHubIntegrationSettings />);
+
+    expect((await screen.findByRole("alert")).textContent).toContain(
+      "didn't come from a Connect started here",
+    );
+    expect(requestsTo(fetchMock, "POST /api/v1/integrations/github/callback")).toHaveLength(0);
+    expect(screen.queryByRole("button", { name: /link installation/i })).toBeNull();
+  });
+
+  it("quietly drops GitHub's redirect after an installation change made there", async () => {
+    search = new URLSearchParams("installation_id=4242&setup_action=update");
+    const fetchMock = stubApi(adminRoutes([ACTIVE]));
+    renderWithClient(<GitHubIntegrationSettings />);
+
+    await waitFor(() => expect(replace).toHaveBeenCalledWith("/settings/github"));
+    expect(screen.queryByRole("alert")).toBeNull();
+    expect(requestsTo(fetchMock, "POST /api/v1/integrations/github/callback")).toHaveLength(0);
+  });
+
+  it("explains a refused state", async () => {
+    returnFromInstall("installation_id=4242");
+    stubApi(
       adminRoutes([], {
-        "POST /api/v1/integrations/github/callback": { status: 202, body: ACTIVE },
+        "POST /api/v1/integrations/github/callback": errorReply(403, "invalid_install_state"),
       }),
     );
     renderWithClient(<GitHubIntegrationSettings />);
 
-    const confirm = await screen.findByRole("button", { name: "Link installation 4242" });
-    expect(requestsTo(fetchMock, "POST /api/v1/integrations/github/callback")).toHaveLength(0);
-
-    await userEvent.setup().click(confirm);
-    await waitFor(() =>
-      expect(requestsTo(fetchMock, "POST /api/v1/integrations/github/callback")).toHaveLength(1),
-    );
-    expect(replace).toHaveBeenCalledWith("/settings/github");
-  });
-
-  it("ignores an unconfirmed installation on request", async () => {
-    search = new URLSearchParams("installation_id=4242");
-    const fetchMock = stubApi(adminRoutes([]));
-    renderWithClient(<GitHubIntegrationSettings />);
-
-    await userEvent.setup().click(await screen.findByRole("button", { name: "Ignore" }));
-
-    expect(replace).toHaveBeenCalledWith("/settings/github");
-    expect(requestsTo(fetchMock, "POST /api/v1/integrations/github/callback")).toHaveLength(0);
+    const alert = await screen.findByRole("alert");
+    expect(alert.textContent).toContain("expired, was already used");
+    expect(alert.textContent).not.toContain("role");
   });
 
   it("shows a malformed setup link and sends nothing", async () => {
