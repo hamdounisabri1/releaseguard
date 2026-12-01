@@ -8,6 +8,7 @@ same digest and SHA again return the existing release; anything else is a 409.
 """
 
 import uuid
+from collections.abc import Sequence
 from typing import Any
 
 from sqlalchemy.exc import IntegrityError
@@ -197,3 +198,23 @@ def register_manual_release(db: Session, principal: Principal, body: ReleaseCrea
     db.commit()
     db.refresh(created)
     return created
+
+
+def list_releases(
+    db: Session, principal: Principal, application_id: uuid.UUID, *, page: int, page_size: int
+) -> tuple[Sequence[Release], int]:
+    """An application's releases, newest first; 404 for an application of another workspace."""
+    ensure_can(principal, Capability.VIEW)
+    found(application_repository.get(db, principal.workspace_id, application_id))
+    return release_repository.list_page(
+        db,
+        principal.workspace_id,
+        application_id,
+        offset=(page - 1) * page_size,
+        limit=page_size,
+    )
+
+
+def get_release(db: Session, principal: Principal, release_id: uuid.UUID) -> Release:
+    ensure_can(principal, Capability.VIEW)
+    return found(release_repository.get(db, principal.workspace_id, release_id))

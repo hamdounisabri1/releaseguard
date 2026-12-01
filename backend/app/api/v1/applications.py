@@ -11,7 +11,8 @@ from app.schemas.applications import ApplicationCreate, ApplicationOut, Applicat
 from app.schemas.common import Page
 from app.schemas.environments import EnvironmentOut
 from app.schemas.errors import UNAUTHORIZED_RESPONSE, ErrorResponse
-from app.services import application_service, environment_service
+from app.schemas.releases import ReleaseOut
+from app.services import application_service, environment_service, release_service
 from app.services.auth_service import Principal
 
 router = APIRouter(
@@ -102,3 +103,22 @@ def list_environments(
         EnvironmentOut.model_validate(env)
         for env in environment_service.list_environments(db, principal, application_id)
     ]
+
+
+@router.get("/{application_id}/releases", summary="An application's releases, newest first")
+def list_releases(
+    application_id: uuid.UUID,
+    principal: Viewer,
+    db: DbSession,
+    page: Annotated[int, Query(ge=1)] = 1,
+    page_size: Annotated[int, Query(ge=1, le=100)] = 20,
+) -> Page[ReleaseOut]:
+    items, total = release_service.list_releases(
+        db, principal, application_id, page=page, page_size=page_size
+    )
+    return Page[ReleaseOut](
+        items=[ReleaseOut.model_validate(item) for item in items],
+        total=total,
+        page=page,
+        page_size=page_size,
+    )

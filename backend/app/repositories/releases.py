@@ -1,8 +1,9 @@
 """Releases, always scoped to one workspace."""
 
 import uuid
+from collections.abc import Sequence
 
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from app.models import Release
@@ -32,3 +33,19 @@ def get_by_version(
             Release.version == version,
         )
     )
+
+
+def list_page(
+    db: Session, workspace_id: uuid.UUID, application_id: uuid.UUID, *, offset: int, limit: int
+) -> tuple[Sequence[Release], int]:
+    """One page of an application's releases, newest first, plus the total count."""
+    condition = (Release.workspace_id == workspace_id) & (Release.application_id == application_id)
+    total = db.scalar(select(func.count()).select_from(Release).where(condition)) or 0
+    items = db.scalars(
+        select(Release)
+        .where(condition)
+        .order_by(Release.created_at.desc(), Release.id)
+        .offset(offset)
+        .limit(limit)
+    ).all()
+    return items, total

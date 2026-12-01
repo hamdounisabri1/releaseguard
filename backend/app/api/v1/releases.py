@@ -1,5 +1,7 @@
-"""``/releases``: registration from CI (GitHub OIDC, no session) and manual registration."""
+"""``/releases``: registration from CI (GitHub OIDC, no session), manual registration, and one
+release's details (an application's list is ``GET /applications/{id}/releases``)."""
 
+import uuid
 from typing import Annotated
 
 from fastapi import APIRouter, Depends, Response, status
@@ -13,6 +15,7 @@ from app.services.auth_service import Principal
 
 router = APIRouter(prefix="/releases", tags=["releases"])
 
+Viewer = Annotated[Principal, Depends(require_capability(Capability.VIEW))]
 Registrar = Annotated[Principal, Depends(require_capability(Capability.REGISTER_RELEASES))]
 
 
@@ -58,3 +61,15 @@ def register_ci_release(
 )
 def register_release(body: ReleaseCreate, principal: Registrar, db: DbSession) -> ReleaseOut:
     return ReleaseOut.model_validate(release_service.register_manual_release(db, principal, body))
+
+
+@router.get(
+    "/{release_id}",
+    responses={
+        **UNAUTHORIZED_RESPONSE,
+        404: {"model": ErrorResponse, "description": "Not found (or in another workspace)."},
+    },
+    summary="One release",
+)
+def get_release(release_id: uuid.UUID, principal: Viewer, db: DbSession) -> ReleaseOut:
+    return ReleaseOut.model_validate(release_service.get_release(db, principal, release_id))
