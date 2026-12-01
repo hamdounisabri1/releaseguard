@@ -28,6 +28,11 @@ class Integration(Base):
         check_in("provider", IntegrationProvider),
         check_in("status", IntegrationStatus),
         CheckConstraint("installation_id > 0", name="installation_id"),
+        # The OAuth code from the install callback lives only until the worker has checked it.
+        CheckConstraint(
+            f"oauth_code IS NULL OR status = '{IntegrationStatus.PENDING.value}'",
+            name="oauth_code_pending",
+        ),
         Index(INSTALLATION_LINKED, "installation_id", unique=True, postgresql_where=_LINKED),
         Index(
             WORKSPACE_PROVIDER_LINKED,
@@ -50,6 +55,10 @@ class Integration(Base):
         JSONB, server_default=text("'{}'::jsonb")
     )
     status: Mapped[str] = mapped_column(String(20), server_default=IntegrationStatus.PENDING.value)
+    # The install callback's OAuth code (SCRUM-113): the worker exchanges it once for a user
+    # token to check that the Admin can access this installation, then clears it. Useless
+    # without the App's client secret, which only the worker has; never returned by the API.
+    oauth_code: Mapped[str | None] = mapped_column(String(255))
     created_at: Mapped[CreatedAt]
     connected_at: Mapped[Timestamp | None]
     disconnected_at: Mapped[Timestamp | None]
