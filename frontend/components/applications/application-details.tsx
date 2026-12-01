@@ -9,6 +9,7 @@ import { ApplicationStatusBadge } from "@/components/applications/application-st
 import { ArchiveApplicationButton } from "@/components/applications/archive-application-button";
 import { environmentLabel } from "@/components/environments/environment-labels";
 import { EnvironmentsTab } from "@/components/environments/environments-tab";
+import { ReleasesTab } from "@/components/releases/releases-tab";
 import { ApiErrorState } from "@/components/states/api-error-state";
 import { LoadingState } from "@/components/states/loading-state";
 import { Button } from "@/components/ui/button";
@@ -43,7 +44,8 @@ function RepositorySettings({ application: app }: { application: Application }) 
   );
 }
 
-/** One application: header, archive (by role) and tabs for its environments and repository. */
+/** One application: header, archive (by role) and tabs for its environments, releases and
+ * repository. */
 export function ApplicationDetails() {
   const { applicationId } = useParams<{ applicationId: string }>();
   const { data: me } = useQuery(meQueryOptions);
@@ -107,6 +109,7 @@ export function ApplicationDetails() {
       <Tabs defaultValue="environments">
         <TabsList>
           <TabsTrigger value="environments">Environments</TabsTrigger>
+          <TabsTrigger value="releases">Releases</TabsTrigger>
           <TabsTrigger value="repository">Repository</TabsTrigger>
         </TabsList>
         <TabsContent value="environments" className="pt-2">
@@ -128,6 +131,9 @@ export function ApplicationDetails() {
                 : undefined
             }
           />
+        </TabsContent>
+        <TabsContent value="releases" className="flex flex-col gap-2 pt-2">
+          <ReleasesTab applicationId={app.id} />
         </TabsContent>
         <TabsContent value="repository" className="pt-2">
           <RepositorySettings application={app} />
