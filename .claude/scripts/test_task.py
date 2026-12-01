@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import importlib.util
 import json
+import os
 import sys
 from pathlib import Path
 from typing import Any
@@ -30,6 +31,8 @@ class Fake:
         self.cmds: list[list[str]] = []
         self.jira: list[list[str]] = []
         self.status, self.merged, self.local, self.jira_rc = status, merged, local, jira_rc
+        self.git_dir = Path(".")
+        self.trailers = ""
 
     def run(self, args: list[str]) -> str:
         self.cmds.append(args)
@@ -41,6 +44,10 @@ class Fake:
             return f"  {BRANCH}\n" if self.local else ""
         if args[:3] == ["gh", "pr", "list"]:
             return json.dumps(self.merged or [])
+        if args[:3] == ["git", "rev-parse", "--git-path"]:
+            return str(self.git_dir / args[3]) + "\n"
+        if args[:2] == ["git", "log"]:
+            return self.trailers
         return ""
 
     def jira_main(self, argv: list[str]) -> int:
@@ -49,8 +56,9 @@ class Fake:
 
 
 @pytest.fixture
-def fake(monkeypatch: pytest.MonkeyPatch) -> Fake:
+def fake(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Fake:
     f = Fake()
+    f.git_dir = tmp_path / ".git"
     monkeypatch.setattr(task, "run", f.run)
     monkeypatch.setattr(task.jira, "main", f.jira_main)
     return f
@@ -115,3 +123,88 @@ def test_finish_dry_run_changes_nothing(fake: Fake) -> None:
 
 def test_finish_refuses_main(fake: Fake) -> None:
     assert task.main(["finish", "--branch", "main"]) == 1
+
+
+# --- saved bulk plan (start --plan, status, finish cleanup) ---
+
+def _plan_file(tmp_path: Path, text: str = "# Plan\n\n| Task | files |\n") -> str:
+    src = tmp_path / "approved.md"
+    src.write_text(text, encoding="utf-8")
+    return str(src)
+
+
+def _saved(fake: Fake) -> Path:
+    return fake.git_dir / "rg-bulk" / (BRANCH.replace("/", "_") + ".md")
+
+
+def _start(fake: Fake, plan: str, *extra: str) -> int:
+    return task.main(["start", "SCRUM-48", "SCRUM-49", "--branch", BRANCH, "--plan", plan, *extra])
+
+
+def test_start_saves_the_plan_read_only_with_header(fake: Fake, tmp_path: Path) -> None:
+    assert _start(fake, _plan_file(tmp_path)) == 0
+    saved = _saved(fake)
+    text = saved.read_text(encoding="utf-8")
+    assert f"branch: {BRANCH}" in text and "keys: SCRUM-48 SCRUM-49" in text
+    assert text.endswith("# Plan\n\n| Task | files |\n")
+    assert not os.access(saved, os.W_OK)
+    meta, intact = task.read_plan(saved)
+    assert intact and meta["keys"] == "SCRUM-48 SCRUM-49"
+
+
+def test_start_refuses_to_overwrite_a_saved_plan(fake: Fake, tmp_path: Path, capsys: Any) -> None:
+    assert _start(fake, _plan_file(tmp_path)) == 0
+    before = _saved(fake).read_text(encoding="utf-8")
+    fake.cmds.clear()
+    fake.jira.clear()
+    assert _start(fake, _plan_file(tmp_path, "# Other plan\n")) == 1
+    assert "already saved" in capsys.readouterr().err
+    assert _saved(fake).read_text(encoding="utf-8") == before
+    assert fake.jira == [] and not any(c[1] == "switch" for c in fake.cmds)
+
+
+def test_start_refuses_missing_or_empty_plan(fake: Fake, tmp_path: Path) -> None:
+    assert _start(fake, str(tmp_path / "missing.md")) == 1
+    assert _start(fake, _plan_file(tmp_path, "  \n")) == 1
+    assert fake.jira == [] and not _saved(fake).exists()
+
+
+def test_start_dry_run_saves_nothing(fake: Fake, tmp_path: Path) -> None:
+    assert _start(fake, _plan_file(tmp_path), "--dry-run") == 0
+    assert not _saved(fake).exists()
+
+
+def test_status_counts_only_bulk_task_trailers(fake: Fake, tmp_path: Path, capsys: Any) -> None:
+    assert _start(fake, _plan_file(tmp_path)) == 0
+    capsys.readouterr()
+    fake.trailers = "\n\nSCRUM-48\n\n"  # multi-key Today/tick commits carry no trailer
+    assert task.main(["status"]) == 0
+    out = capsys.readouterr().out
+    assert "done: SCRUM-48 | next: SCRUM-49 | remaining: SCRUM-49" in out
+    fake.trailers = "SCRUM-49\nSCRUM-48\n"
+    assert task.main(["status"]) == 0
+    assert "next: none" in capsys.readouterr().out
+
+
+def test_status_without_plan_exits_1(fake: Fake, capsys: Any) -> None:
+    assert task.main(["status"]) == 1
+    assert "no saved bulk plan" in capsys.readouterr().out
+
+
+def test_status_flags_an_edited_plan(fake: Fake, tmp_path: Path, capsys: Any) -> None:
+    assert _start(fake, _plan_file(tmp_path)) == 0
+    saved = _saved(fake)
+    os.chmod(saved, 0o600)
+    saved.write_text(saved.read_text(encoding="utf-8") + "sneaky scope\n", encoding="utf-8")
+    capsys.readouterr()
+    assert task.main(["status"]) == 2
+    assert "sha256 mismatch" in capsys.readouterr().err
+
+
+def test_finish_deletes_the_saved_plan(fake: Fake, tmp_path: Path) -> None:
+    assert _start(fake, _plan_file(tmp_path)) == 0
+    fake.merged = [PR]
+    assert task.main(["finish", "--dry-run"]) == 0
+    assert _saved(fake).exists()
+    assert task.main(["finish"]) == 0
+    assert not _saved(fake).exists()

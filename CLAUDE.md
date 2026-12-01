@@ -13,7 +13,7 @@ ReleaseGuard is a **deployment approval and rollback manager** for small teams. 
 - **Work tracking:**
   - Jira project **`SCRUM`** is the only tracker, through `py -3 .claude/scripts/jira.py` first.
   - Each Task follows the **Task lifecycle in [git-workflow.md](.claude/rules/git-workflow.md)**: plan mode → `task.py start` → build → review by tier → `jira.py tick` → PR, opened without asking → **the user merges by hand; Claude never merges** → `task.py finish`.
-  - Several Tasks at once → `/bulk`.
+  - Several Tasks at once → `/bulk` (one fresh `task-builder` agent per Task, from a read-only saved plan).
   - Daily planning, bugs and sprint close are in [jira-workflow.md](.claude/rules/jira-workflow.md), which you read at the day's first session.
   - `/sprint-status` shows the board, and `/project-progress` gives the full report.
 
@@ -56,9 +56,10 @@ graphify update . && graphify path "<A>" "<B>"                # (Sprint 4+ only,
 
 # Task lifecycle (git-workflow.md); Jira creds from JIRA_URL/JIRA_EMAIL/JIRA_API_TOKEN; writes take --dry-run
 py -3 .claude/scripts/jira.py brief <keys> | --open --short | --last N   # status, plan estimate, blockers, acceptance criteria
-py -3 .claude/scripts/task.py start <keys> --branch <b> --comment "<plan>" # pull main, branch, commit Today edit, In Progress
+py -3 .claude/scripts/task.py start <keys> --branch <b> --comment "<plan>" # pull main, branch, commit Today edit, In Progress (bulk: + --plan <file>)
+py -3 .claude/scripts/task.py status                                      # saved bulk plan: done | next | remaining (Bulk-Task trailers)
 py -3 .claude/scripts/jira.py tick <keys>                                 # tick plan checkbox + "Done today" (local, no Jira)
-py -3 .claude/scripts/task.py finish                                      # after the user merged: Done, pull main, branch -D, sprint-close
+py -3 .claude/scripts/task.py finish                                      # after the user merged: Done, pull main, branch -D, sprint-close, delete saved plan
 py -3 .claude/scripts/jira.py today <keys> | start | done | sprint-close  # the single steps
 ```
 
