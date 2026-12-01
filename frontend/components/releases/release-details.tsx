@@ -5,12 +5,15 @@ import { ArrowLeft, ExternalLink } from "lucide-react";
 import Link from "next/link";
 import { useParams } from "next/navigation";
 
+import { DeploymentsTable } from "@/components/deployments/deployments-table";
 import { ReleaseSourceBadge } from "@/components/releases/release-source-badge";
 import { ApiErrorState } from "@/components/states/api-error-state";
 import { LoadingState } from "@/components/states/loading-state";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { formatDateTime } from "@/lib/format";
+import { isUuid } from "@/lib/ids";
+import { ApiError } from "@/services/api";
 import { type Release, releaseQueryOptions } from "@/services/releases";
 
 function Field({ label, children }: { label: string; children: React.ReactNode }) {
@@ -82,10 +85,15 @@ function BuildCard({ release }: { release: Release }) {
   );
 }
 
-/** One release: version, commit, digest, source and the CI run that built it. */
+const NOT_FOUND = new ApiError(404, "not_found", "This release doesn't exist.");
+
+/** One release: version, commit, digest, source, the CI run that built it and its deployments. */
 export function ReleaseDetails() {
   const { releaseId } = useParams<{ releaseId: string }>();
-  const query = useQuery(releaseQueryOptions(releaseId));
+  const valid = isUuid(releaseId);
+  const query = useQuery({ ...releaseQueryOptions(releaseId), enabled: valid });
+
+  if (!valid) return <ApiErrorState error={NOT_FOUND} />;
 
   if (query.isPending) return <LoadingState label="Loading release…" />;
   // A failed background refetch keeps the loaded page on screen; another workspace's release is
@@ -127,6 +135,13 @@ export function ReleaseDetails() {
           </CardContent>
         </Card>
       ) : null}
+      <section className="flex flex-col gap-3">
+        <h2 className="text-lg font-semibold">Deployments</h2>
+        <DeploymentsTable
+          filters={{ releaseId: release.id }}
+          emptyDescription="This release hasn't been deployed to any environment yet."
+        />
+      </section>
     </>
   );
 }
