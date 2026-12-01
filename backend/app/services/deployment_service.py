@@ -43,6 +43,7 @@ from app.repositories import deployments as deployment_repository
 from app.repositories import environments as environment_repository
 from app.repositories import integrations as integration_repository
 from app.repositories import releases as release_repository
+from app.repositories.deployments import DeploymentRow as DeploymentRow  # re-exported for routes
 from app.schemas.deployments import DeploymentCreate
 from app.schemas.environments import EnvironmentPolicy
 from app.schemas.jobs import DeploymentJobPayload, JobKind
@@ -713,3 +714,56 @@ def fail_overdue(
     )
     logger.warning("deployment timed out in deploying", deployment_id=str(deployment_id))
     return True
+
+
+# --- Reading (SCRUM-49): history, details and the timeline. Nothing here writes. ---
+
+# Where each status sits along the state machine; every transition moves to a higher rank, so
+# this orders the events of one transaction (they share ``now()``).
+_STATUS_RANK: Mapping[str, int] = MappingProxyType(
+    {
+        S.AWAITING_APPROVAL.value: 0,
+        S.QUEUED.value: 1,
+        S.DEPLOYING.value: 2,
+        S.VERIFYING.value: 3,
+        **{status.value: 4 for status in TERMINAL_STATUSES},
+    }
+)
+
+
+def list_deployments(
+    db: Session,
+    principal: Principal,
+    *,
+    application_id: uuid.UUID | None = None,
+    environment_id: uuid.UUID | None = None,
+    release_id: uuid.UUID | None = None,
+    status: DeploymentStatus | None = None,
+    page: int,
+    page_size: int,
+) -> tuple[list[DeploymentRow], int]:
+    """The workspace's deployments, newest first, optionally narrowed by application,
+    environment, release or status. A filter on another workspace's resource gives an empty page.
+    """
+    ensure_can(principal, Capability.VIEW)
+    filters = deployment_repository.DeploymentFilter(
+        application_id, environment_id, release_id, status
+    )
+    return deployment_repository.list_page(
+        db, principal.workspace_id, filters, offset=(page - 1) * page_size, limit=page_size
+    )
+
+
+def get_deployment(db: Session, principal: Principal, deployment_id: uuid.UUID) -> DeploymentRow:
+    ensure_can(principal, Capability.VIEW)
+    return found(deployment_repository.get_with_context(db, principal.workspace_id, deployment_id))
+
+
+def list_events(
+    db: Session, principal: Principal, deployment_id: uuid.UUID
+) -> list[tuple[DeploymentEvent, str | None]]:
+    """The deployment's timeline, oldest first; 404 for another workspace's deployment."""
+    ensure_can(principal, Capability.VIEW)
+    found(deployment_repository.get(db, principal.workspace_id, deployment_id))
+    events = deployment_repository.list_events(db, principal.workspace_id, deployment_id)
+    return sorted(events, key=lambda row: (row[0].created_at, _STATUS_RANK[row[0].to_status]))

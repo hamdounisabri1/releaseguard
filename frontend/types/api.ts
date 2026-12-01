@@ -149,10 +149,45 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        get?: never;
+        /** Deployment history, newest first, with optional filters */
+        get: operations["list_deployments_api_v1_deployments_get"];
         put?: never;
         /** Request a deployment (Admin/Developer); queued, the worker dispatches deploy.yml */
         post: operations["request_deployment_api_v1_deployments_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/deployments/{deployment_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** One deployment */
+        get: operations["get_deployment_api_v1_deployments__deployment_id__get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/deployments/{deployment_id}/events": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** The deployment's state timeline, oldest first */
+        get: operations["list_deployment_events_api_v1_deployments__deployment_id__events_get"];
+        put?: never;
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -456,6 +491,97 @@ export interface components {
          * @enum {string}
          */
         DeploymentErrorCode: "dispatch_failed" | "run_failed" | "run_cancelled" | "run_not_found";
+        /**
+         * DeploymentEventOut
+         * @description One status change on the deployment's timeline.
+         */
+        DeploymentEventOut: {
+            /**
+             * Actor Id
+             * @description Null when the system moved it.
+             */
+            actor_id: string | null;
+            /**
+             * Actor Name
+             * @description The actor's display name, when a person.
+             */
+            actor_name: string | null;
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+            /** Details */
+            details: {
+                [key: string]: unknown;
+            };
+            /** @description Null for the creation event. */
+            from_status: components["schemas"]["DeploymentStatus"] | null;
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            source: components["schemas"]["EventSource"];
+            to_status: components["schemas"]["DeploymentStatus"];
+        };
+        /**
+         * DeploymentItem
+         * @description A deployment with what a list or details page shows next to its status: the
+         *     application, the environment and the release version (frontend.md).
+         */
+        DeploymentItem: {
+            /**
+             * Application Id
+             * Format: uuid
+             */
+            application_id: string;
+            /** Application Name */
+            application_name: string;
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+            /** Dispatched At */
+            dispatched_at: string | null;
+            /**
+             * Environment Id
+             * Format: uuid
+             */
+            environment_id: string;
+            environment_type: components["schemas"]["EnvironmentType"];
+            error_code: components["schemas"]["DeploymentErrorCode"] | null;
+            /** Error Summary */
+            error_summary: string | null;
+            /** Finished At */
+            finished_at: string | null;
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            operation_type: components["schemas"]["OperationType"];
+            /** Reason */
+            reason: string | null;
+            /**
+             * Release Id
+             * Format: uuid
+             */
+            release_id: string;
+            /** Release Version */
+            release_version: string;
+            /**
+             * Requested By
+             * @description Null when the policy started it.
+             */
+            requested_by: string | null;
+            status: components["schemas"]["DeploymentStatus"];
+            /** Workflow Run Id */
+            workflow_run_id: number | null;
+            /** Workflow Url */
+            workflow_url: string | null;
+        };
         /** DeploymentOut */
         DeploymentOut: {
             /**
@@ -661,6 +787,12 @@ export interface components {
             error: components["schemas"]["ErrorDetail"];
         };
         /**
+         * EventSource
+         * @description Who moved a deployment: a person, the environment policy, a webhook or the worker.
+         * @enum {string}
+         */
+        EventSource: "user" | "policy" | "webhook" | "worker";
+        /**
          * GitHubInstallCallback
          * @description What GitHub's Setup URL redirect carries (``?installation_id=…&setup_action=…``); the
          *     frontend posts it here with the Admin's session.
@@ -757,6 +889,20 @@ export interface components {
         Page_ApplicationOut_: {
             /** Items */
             items: components["schemas"]["ApplicationOut"][];
+            /** Page */
+            page: number;
+            /** Page Size */
+            page_size: number;
+            /**
+             * Total
+             * @description Matching items across all pages.
+             */
+            total: number;
+        };
+        /** Page[DeploymentItem] */
+        Page_DeploymentItem_: {
+            /** Items */
+            items: components["schemas"]["DeploymentItem"][];
             /** Page */
             page: number;
             /** Page Size */
@@ -1533,6 +1679,60 @@ export interface operations {
             };
         };
     };
+    list_deployments_api_v1_deployments_get: {
+        parameters: {
+            query?: {
+                application_id?: string | null;
+                environment_id?: string | null;
+                release_id?: string | null;
+                status?: components["schemas"]["DeploymentStatus"] | null;
+                page?: number;
+                page_size?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Page_DeploymentItem_"];
+                };
+            };
+            /** @description Missing, invalid or expired session. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Forbidden (role, or foreign `Origin`). */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Validation error. */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
     request_deployment_api_v1_deployments_post: {
         parameters: {
             query?: never;
@@ -1592,6 +1792,122 @@ export interface operations {
                 };
             };
             /** @description Environment of another application (`environment_mismatch`), no succeeded deployment where it promotes from (`promotion_required`), or the environment needs approval (`approval_required`, until Sprint 3). */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    get_deployment_api_v1_deployments__deployment_id__get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                deployment_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DeploymentItem"];
+                };
+            };
+            /** @description Missing, invalid or expired session. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Forbidden (role, or foreign `Origin`). */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Not found (or in another workspace). */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Validation error. */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    list_deployment_events_api_v1_deployments__deployment_id__events_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                deployment_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DeploymentEventOut"][];
+                };
+            };
+            /** @description Missing, invalid or expired session. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Forbidden (role, or foreign `Origin`). */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Not found (or in another workspace). */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Validation error. */
             422: {
                 headers: {
                     [name: string]: unknown;
