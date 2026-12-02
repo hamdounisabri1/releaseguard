@@ -74,6 +74,6 @@ This project uses [Claude Code](https://claude.com/claude-code) with project-sco
 - **Skills:** `ui-ux-pro-max`, `webapp-testing`, `postgresql-table-design`, `postgresql-optimization`, `fastapi-templates`, `typescript-advanced-types`, `github-actions-hardening`, `multi-stage-dockerfile`, `jira-integration`, `to-tickets`, `system-design`, `architecture`, `project-progress` (own: full project status report), `graphify` (code knowledge graph, deferred to Sprint 4)
 - **Hooks:** secret-file guard + gitleaks on commit, auto-format/lint after edits
 - **Agents and commands:** `release-safety-reviewer`, `task-builder`, `/sprint-status`, `/sprint-plan`, `/new-adr`, `/lesson`, `/dod-check`, `/bulk`
-- **Scripts:** `.claude/scripts/jira.py` (bulk Jira reads and transitions, many tickets per call; `tick` for plan checkboxes) and `.claude/scripts/task.py` (start and finish a Task in one call each; saves and tracks the read-only `/bulk` plan)
+- **Scripts:** `.claude/scripts/jira.py` (bulk Jira reads and transitions, many tickets per call; `tick` for plan checkboxes) `.claude/scripts/task.py` (start and finish a Task in one call each; refuses open blockers; saves and tracks the read-only `/bulk` plan) and `.claude/scripts/check.py` (the local gate, the review tier and the mechanical Definition of Done, one call each)
 
 See [docs/AI_TOOLING.md](docs/AI_TOOLING.md) for what each one does and how to set them up after cloning.

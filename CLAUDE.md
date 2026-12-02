@@ -13,7 +13,7 @@ ReleaseGuard is a **deployment approval and rollback manager** for small teams. 
 - **Work tracking:**
   - Jira project **`SCRUM`** is the only tracker, through `py -3 .claude/scripts/jira.py` first.
   - Each Task follows the **Task lifecycle in [git-workflow.md](.claude/rules/git-workflow.md)**: plan mode → `task.py start` → build → review by tier → `jira.py tick` → PR, opened without asking → **the user merges by hand; Claude never merges** → `task.py finish`.
-  - Several Tasks at once → `/bulk` (one fresh `task-builder` agent per Task, from a read-only saved plan).
+  - Every run, one Task or several → `/bulk` (one fresh `task-builder` agent per Task, from a read-only saved plan; approve the plan with "clear context"; one session per run).
   - Daily planning, bugs and sprint close are in [jira-workflow.md](.claude/rules/jira-workflow.md), which you read at the day's first session.
   - `/sprint-status` shows the board, and `/project-progress` gives the full report.
 
@@ -50,16 +50,19 @@ pnpm test                                                     # Vitest unit test
 pnpm api:types                                                # regenerate types/api.ts from the running backend (OPENAPI_URL, or a file path argument)
 cd backend && uv run python -m app.scripts.export_openapi ../openapi.json   # OpenAPI document without a server (CI drift check)
 pnpm dlx shadcn@latest add <component>                        # new shadcn/ui primitive into components/ui/
-uv run --no-project --with pytest pytest .claude/hooks .claude/scripts .claude/skills/project-progress/scripts   # tests for the hooks, jira.py, task.py and the progress collector
+uv run --no-project --with pytest pytest .claude/hooks .claude/scripts .claude/skills/project-progress/scripts   # tests for the hooks, jira.py, task.py, check.py and the progress collector
 py -3 .claude/skills/project-progress/scripts/collect.py      # facts for /project-progress as JSON (read-only; --no-network skips gh, --today YYYY-MM-DD)
 graphify update . && graphify path "<A>" "<B>"                # (Sprint 4+ only, maintenance.md §4) rebuild the code graph and trace how two things connect
 
 # Task lifecycle (git-workflow.md); Jira creds from JIRA_URL/JIRA_EMAIL/JIRA_API_TOKEN; writes take --dry-run
 py -3 .claude/scripts/jira.py brief <keys> | --open --short | --last N   # status, plan estimate, blockers, acceptance criteria
-py -3 .claude/scripts/task.py start <keys> --branch <b> --comment "<plan>" # pull main, branch, commit Today edit, In Progress (bulk: + --plan <file>)
+py -3 .claude/scripts/task.py start <keys> --branch <b> --comment "<plan>" # refuse open blockers, pull main, branch, commit Today edit, In Progress (bulk: + --plan <file>)
 py -3 .claude/scripts/task.py status                                      # saved bulk plan: done | next | remaining (Bulk-Task trailers)
+py -3 .claude/scripts/check.py gate [--only backend,frontend,…]           # the checks above for the changed areas, in one call (one line per check)
+py -3 .claude/scripts/check.py tier                                       # review tier, reviews to run, /security-review yes|no
+py -3 .claude/scripts/check.py dod                                        # mechanical Definition of Done as the PR checklist ([?] = judge)
 py -3 .claude/scripts/jira.py tick <keys>                                 # tick plan checkbox + "Done today" (local, no Jira)
-py -3 .claude/scripts/task.py finish                                      # after the user merged: Done, pull main, branch -D, sprint-close, delete saved plan
+py -3 .claude/scripts/task.py finish                                      # after the user merged: Done, pull main, remove its worktree, branch -D, sprint-close, delete saved plan
 py -3 .claude/scripts/jira.py today <keys> | start | done | sprint-close  # the single steps
 ```
 

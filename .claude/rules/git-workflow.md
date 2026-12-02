@@ -9,31 +9,37 @@
 - SemVer tag `v0.N.0` on `main` at each sprint close, `v1.0.0` for the MVP; tags are pushed only when the user asks.
 
 ## Task lifecycle
-The user starts each Task in plan mode. Jira steps are in `jira-workflow.md`.
+The user starts each run in plan mode, through `/bulk` (one or more Tasks; its file has the details). Jira steps are in `jira-workflow.md`. **One session per run**, and plans are approved with "clear context", so building and shipping never carry the planning reads.
 
-1. **Plan:** `py -3 .claude/scripts/jira.py brief <key>` (status, estimate, blockers, acceptance criteria in one call). Read only the files you will change and the rules for their area; `grep -n` a heading, then do a ranged Read of the big docs (`PROJECT_PLAN.md`, `DEVELOPMENT_LIFECYCLE.md`), never the whole file. Keep the plan short (files, tests including failure paths, docs, review tier), then ExitPlanMode.
-2. **Start:** `py -3 .claude/scripts/task.py start <keys> --branch <branch> --comment "<≤5-line plan>"`. It pulls `main`, creates the branch, commits the uncommitted "Today" edit as its first commit, and moves the Tasks to In Progress.
-3. **Build:** commit after each green step, running only the tests for the area you touched (the post-edit hook lints each edited file).
-4. **Gate, once:** the full local checks for the changed areas (Commands in `CLAUDE.md`).
-5. **Review before the first push**, by the tier table below. Fold fixes in with `--fixup` and autosquash, so no "address review findings" commits reach the PR.
+1. **Plan:** `py -3 .claude/scripts/jira.py brief <key>` (status, estimate, blockers, acceptance criteria in one call). Read only the files you will change and the rules for their area; `grep -n` a heading, then do a ranged Read of the big docs (`PROJECT_PLAN.md`, `DEVELOPMENT_LIFECYCLE.md`), never the whole file. Keep the plan short (files, tests including failure paths, docs, review tier, model and effort), end it with its start command, then ExitPlanMode.
+2. **Start:** `py -3 .claude/scripts/task.py start <keys> --branch <branch> --comment "<≤5-line plan>" --plan <plan file>`. It refuses while a blocker isn't Done, pulls `main`, creates the branch, commits the uncommitted "Today" edit as its first commit, and moves the Tasks to In Progress.
+3. **Build:** one `task-builder` agent per Task; commit after each green step, running only the tests you touched (the post-edit hook lints each edited file). A commit never skips the hooks (`pre_bash.py` blocks `--no-verify`).
+4. **Gate, once:** `py -3 .claude/scripts/check.py gate` runs the full local checks for the changed areas in one call.
+5. **Review before the first push**, by the tier table below (`check.py tier` applies it): start the gate, the safety reviewer and `/code-review` in one message, in parallel. Fold fixes in with `--fixup` and autosquash, so no "address review findings" commits reach the PR; after fixes, re-run the gate, not the full review.
 6. **Tick:** `py -3 .claude/scripts/jira.py tick <keys>`, then commit it (`docs(docs): SCRUM-n tick plan`) or fold it into the last commit. **Leave no edit behind on `main`:** every file change, including the plan tick, the Today block and sprint-close edits, goes in through a PR, before the merge.
-7. **Ship without asking** (user preference): `/dod-check`, then one push and a ready-for-review PR from `.github/pull_request_template.md`. Watch CI with `gh pr checks <n> --watch` in the background (don't poll it), then tell the user the PR is ready to merge.
+7. **Ship without asking** (user preference): `/dod-check` (from `check.py dod`), then one push and a ready-for-review PR from `.github/pull_request_template.md`. Watch CI with `gh pr checks <n> --watch` in the background (don't poll it), then tell the user the PR is ready to merge.
 8. **The user merges every PR by hand. Claude never merges.** `settings.json` denies `gh pr merge` and the MCP merge tool, and `pre_bash.py` blocks merges through `gh api`.
-9. **Finish:** once the user has merged, run `py -3 .claude/scripts/task.py finish`. It checks the PR is `MERGED`, marks every key Done, pulls `main`, deletes the local branch with `-D` and checks whether the sprint can close.
+9. **Finish:** once the user has merged, run `py -3 .claude/scripts/task.py finish`. It checks the PR is `MERGED`, marks every key Done, pulls `main`, removes a linked worktree holding the branch, deletes the local branch with `-D` and checks whether the sprint can close.
 
 **Unfinished at session end:** remind the user and push only once they say so; the first push opens a **draft** PR.
 
 **A merged branch is finished:** delete it as soon as its PR shows `MERGED` (`task.py finish` does this), and never push it or open a PR from it again. Its old SHAs would restore the branch and show merged work as new, with conflicts. Follow-up work goes on a new branch from `main`. `pre_bash.py` blocks `git push` and `gh pr create` for a branch that has a merged PR.
 
 ## Pull requests and review tiers
-Pick the reviews from the changed paths (`git diff --name-only main...HEAD`). The highest tier any file reaches wins.
+Pick the reviews from the changed paths (`git diff --name-only main...HEAD`). The highest tier any file reaches wins. `py -3 .claude/scripts/check.py tier` applies this table (a test keeps the two in sync); paths it doesn't know count as tier 1.
 
 | Tier | Changed paths | Reviews |
 |---|---|---|
 | 0 | Only `docs/**`, `*.md` or `.claude/**` process files | none, and a short `/dod-check` |
 | 1 | `frontend/**`, `infra/**`, tests only | `/code-review low` + `/dod-check` |
 | 2 | Any other backend or worker code | `/code-review medium` + `/dod-check` |
-| 3 | `services/{deployment,approval,auth,github,release}*`, `core/{webhooks,oidc,permissions,security}*`, `api/deps.py`, `api/v1/github*`, `repositories/**`, `backend/migrations/versions/**`, `worker/handlers/**`, `.github/workflows/**`, the health-check SSRF guard, AI sanitizer | tier 2 + the `release-safety-reviewer` agent, plus `/security-review` when auth, sessions, OIDC, webhook HMAC, tokens, SSRF or the AI sanitizer changed |
+| 3 | `services/{deployment,approval,auth,github,release}*`, `core/{webhooks,oidc,permissions,security}*`, `api/deps.py`, `api/v1/github*`, `repositories/**`, `backend/migrations/versions/**`, `worker/handlers/**`, `.github/workflows/**`, the health-check SSRF guard, AI sanitizer | tier 2 + the `release-safety-reviewer` agent, plus `/security-review` when a security primitive changed (below) |
+
+**`/security-review` triggers** (`check.py tier` names the file):
+- any change to `services/auth_service.py`, `core/{security,passwords,oidc,webhooks}.py`, `api/deps.py`, `repositories/identity.py`, the SSRF guard or the AI sanitizer
+- a changed line that touches token, JWT, secret, OAuth or signature code in `services/github_client.py` or `worker/handlers/github_installation.py`, or middleware, Origin, proxy or CORS code in `main.py`
+
+A feature that only calls these doesn't trigger it; the safety reviewer still checks the token and secret invariants on every tier-3 diff.
 
 Always pass `/code-review` its level: with no level it reuses the last one typed. Review the combined diff once per PR (bulk included), not once per commit.
 
