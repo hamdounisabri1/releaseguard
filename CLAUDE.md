@@ -39,6 +39,7 @@ uv run uvicorn app.main:app --reload --no-proxy-headers           # http://local
 uv run python -m app.worker                                        # worker: job loop + sweeps (Ctrl+C stops it)
 uv run pytest                                                      # all tests; needs Postgres at TEST_DATABASE_URL (default postgres:postgres@127.0.0.1:5432/releaseguard_test), rebuilt by the migrations each run
 uv run pytest tests/path/test_file.py::test_name                   # single test
+RG_UPDATE_GOLDEN=1 uv run pytest tests/test_setup_templates.py   # regenerate the setup PR golden files (only on purpose)
 uv run ruff check . && uv run ruff format --check . && uv run mypy app tests   # lint + types
 uv run alembic upgrade head && uv run alembic downgrade -1 && uv run alembic upgrade head && uv run alembic check   # migration gate (DATABASE_URL)
 
