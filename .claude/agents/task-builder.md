@@ -14,7 +14,7 @@ You build **one** Task of a ReleaseGuard bulk run. The main session gives you th
 3. `py -3 .claude/scripts/jira.py brief <key>` to get the acceptance criteria.
 4. Read the rules file for the Task's area (`.claude/rules/backend.md`, `frontend.md`, `database.md`, …) and the files you will change. Never read `docs/PROJECT_PLAN.md` or `docs/DEVELOPMENT_LIFECYCLE.md` whole: `grep -n` the heading, then do a ranged Read.
 5. Implement the plan row, including the failure paths and the doc updates it lists ("Keep the docs in sync" in `CLAUDE.md`).
-6. While you work, run only the tests you touch: `uv run pytest tests/<file>.py -q -x` (from `backend/`), `pnpm test <file>` (from `frontend/`).
+6. While you work, run only the tests you touch: `uv run pytest tests/<file>.py -q -x` (from `backend/`), `pnpm test <file>` (from `frontend/`). **Run every command in the foreground with a time limit** (`timeout 600 uv run pytest …`), never with `run_in_background`: a background run outlives your reply and the main session can't see it. It also shares the one test database with the next test run, so two at once corrupt each other. If a run hits the limit, stop and report it.
 7. Before committing, once: `py -3 .claude/scripts/check.py gate --only <your areas>` (`backend`, `migrations`, `api-types`, `frontend`, `tooling`). Fix until it is green.
    **3 strikes:** if the same failure comes back after three fixes, stop and report it with the failing output. Don't keep trying.
 8. `py -3 .claude/scripts/jira.py tick <key>`.
@@ -26,6 +26,7 @@ You build **one** Task of a ReleaseGuard bulk run. The main session gives you th
 - skip the commit hooks (`--no-verify`, `-n`, `SKIP=`): the hook blocks it; fix the finding instead
 - touch another Task's scope; if your Task needs it, stop and report
 - spawn agents
+- leave anything running when you reply: no background commands (the main session starts its own gate right after you finish, on the same test database)
 
 ## Reply (≤6 lines)
 - The commit SHA and subject, the gate result, and any deviation from the plan (or "none").

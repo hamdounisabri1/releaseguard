@@ -38,9 +38,9 @@ If `py -3 .claude/scripts/task.py status` finds a saved plan for the current bra
 ## Build loop (after approval, fully automatic)
 1. Run the start command from the plan's last line. It refuses when a blocker isn't Done: report that and stop. It saves the plan read-only in the git dir (never committed), with the key order and a sha256. **Never edit the saved plan.** A scope change needs the user's OK and goes in the PR body. If the context was not cleared on approval, say in one line that `/clear` then `/bulk` continues in a fresh context (optional).
 2. For each key, in order, **one at a time** (they share one branch):
-   1. Spawn `Agent(subagent_type="task-builder", description="Build <key>", prompt="Build <key> of the bulk run on <branch>.", effort=<the row's effort>)`, adding `model` only when the row names one other than `sonnet`.
+   1. Spawn `Agent(subagent_type="task-builder", description="Build <key>", prompt="Build <key> of the bulk run on <branch>. Run every command in the foreground with a time limit; no background commands.", effort=<the row's effort>)`, adding `model` only when the row names one other than `sonnet`.
    2. Wait for its completion notification. Don't poll it, and don't read its files or the diff. Keep its reply: its DoD line is evidence for `/dod-check`.
-   3. Check: `task.py status` shows the key as done **and** `git status --porcelain` is empty.
+   3. Check: `task.py status` shows the key as done **and** `git status --porcelain` is empty. If the reply says the agent is still "waiting on" background work, or the check fails because of it, don't go on: wait for it or stop it first (`TaskStop`). **Never run two test runs at once** (builders, the gate and reviewers share one test database), and start no gate while a builder's run is open.
    4. If the check fails: send **one** `SendMessage` to the same agent with the failure. If it still fails, stop and report to the user (what's done, what failed, the agent's reply).
 
    **No push between Tasks.** If the session must end mid-set, ask before pushing a backup.
