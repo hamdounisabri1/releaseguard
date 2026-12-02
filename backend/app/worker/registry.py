@@ -13,6 +13,7 @@ from app.schemas.jobs import JobKind
 from app.services.github_client import GitHubAppClient
 from app.worker.handlers.deployments import dispatch_spec, reconcile_spec, verify_spec
 from app.worker.handlers.github_installation import verify_installation_spec
+from app.worker.handlers.github_repositories import sync_repositories_spec
 from app.worker.runner import JobSpec
 
 logger = get_logger(__name__)
@@ -26,6 +27,7 @@ def build_registry(settings: Settings, github: GitHubAppClient | None) -> dict[s
             "GitHub App not configured: GitHub jobs wait in pending",
             kinds=[
                 JobKind.VERIFY_GITHUB_INSTALLATION,
+                JobKind.SYNC_GITHUB_REPOSITORIES,
                 JobKind.DISPATCH_DEPLOYMENT,
                 JobKind.RECONCILE_RUN,
             ],
@@ -38,6 +40,7 @@ def build_registry(settings: Settings, github: GitHubAppClient | None) -> dict[s
             "GitHub App OAuth client not configured: installation checks wait in pending",
             kinds=[JobKind.VERIFY_GITHUB_INSTALLATION],
         )
+    jobs[JobKind.SYNC_GITHUB_REPOSITORIES] = sync_repositories_spec(github)
     jobs[JobKind.DISPATCH_DEPLOYMENT] = dispatch_spec(github)
     jobs[JobKind.RECONCILE_RUN] = reconcile_spec(
         github, dispatch_timeout=timedelta(seconds=settings.dispatch_timeout_seconds)

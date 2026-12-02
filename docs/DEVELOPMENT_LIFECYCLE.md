@@ -486,6 +486,7 @@ erDiagram
     users ||--o{ sessions : has
     workspaces ||--o{ applications : owns
     workspaces ||--o{ integrations : connects
+    integrations ||--o{ installation_repositories : lists
     workspaces ||--o{ audit_logs : records
     applications ||--o{ environments : has
     applications ||--o{ releases : produces
@@ -551,6 +552,18 @@ erDiagram
         timestamptz created_at
         timestamptz connected_at
         timestamptz disconnected_at
+    }
+    installation_repositories {
+        uuid id PK
+        uuid workspace_id FK
+        uuid integration_id FK "composite with workspace_id, ON DELETE CASCADE"
+        bigint github_repository_id "UK with integration_id"
+        string owner
+        string name
+        string default_branch
+        bool private
+        bool archived
+        timestamptz synced_at
     }
     applications {
         uuid id PK
@@ -709,7 +722,7 @@ Two infrastructure tables sit outside the diagram:
 ### 7.3 Integrity, indexing and conventions
 - Foreign keys on every relationship; never cascade-delete deployment, decision, event or audit history.
 - **CHECK constraints** on every status, decision, role, kind and `operation_type` value (mirrored in Python enums), and on `image_digest ~ '^sha256:[0-9a-f]{64}$'`.
-- **Unique constraints:** `workspaces.slug`, `(workspace_id, repository_id)` on active applications (partial index; archiving frees the repository), `(application_id, environment_type)` on environments, `(application_id, version)` on releases (plus `(application_id, workflow_run_id)` where `source = 'ci'`: one release per CI run), `(deployment_id, reviewer_id)` on decisions, `webhook_deliveries.delivery_id`, `jobs.dedupe_key`, `(workspace_id, idempotency_key)` on deployments (where not null), and on integrations `installation_id` and `(workspace_id, provider)` while `pending` or `active` (partial indexes: an installation is linked to one workspace at a time, and a disconnected one can be linked again).
+- **Unique constraints:** `workspaces.slug`, `(workspace_id, repository_id)` on active applications (partial index; archiving frees the repository), `(application_id, environment_type)` on environments, `(application_id, version)` on releases (plus `(application_id, workflow_run_id)` where `source = 'ci'`: one release per CI run), `(deployment_id, reviewer_id)` on decisions, `webhook_deliveries.delivery_id`, `jobs.dedupe_key`, `(workspace_id, idempotency_key)` on deployments (where not null), and on integrations `installation_id` and `(workspace_id, provider)` while `pending` or `active` (partial indexes: an installation is linked to one workspace at a time, and a disconnected one can be linked again), and `(integration_id, github_repository_id)` on `installation_repositories` (the picker's list, SCRUM-114: replaced by the worker's `github.sync_repositories` job, which runs once an installation turns `active` and only for an `active` one, and emptied by the disconnect).
 - **Single active deployment per environment:** `CREATE UNIQUE INDEX deployments_one_active_per_env ON deployments (environment_id) WHERE status IN ('queued','deploying','verifying')`. A unique violation maps to **409**.
 - **Indexes:** `deployment_events (deployment_id, created_at)`, `jobs (locked_until) WHERE status = 'running'` (lease recovery), `deployments (environment_id, created_at DESC)`, `deployments (workspace_id, status, created_at DESC)` (also serves the approvals inbox), `deployments (release_id)`, `health_checks (environment_id, checked_at DESC)`, `jobs (run_after) WHERE status = 'pending'`, `environments (next_check_at)`, `audit_logs (workspace_id, target_type, target_id, created_at DESC)`.
 - **Append-only history:** a trigger rejects `UPDATE` and `DELETE` on `audit_logs` and `deployment_events`.

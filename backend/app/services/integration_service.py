@@ -13,13 +13,14 @@ the API makes no outbound calls (SCRUM-113):
    installation is in that user's ``GET /user/installations``; otherwise ``invalid``. The code is
    cleared either way, and the user token is never stored.
 
-Only ``active`` installations are used for dispatches.
+Only ``active`` installations are used for dispatches and repository syncs. Once active, the
+worker lists the installation's repositories (``github.sync_repositories``) for the picker.
 """
 
 import hashlib
 import secrets
 import uuid
-from collections.abc import Mapping, Sequence
+from collections.abc import Collection, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from enum import StrEnum
@@ -35,9 +36,11 @@ from app.models import Integration
 from app.models.enums import LINKED_INTEGRATION_STATUSES, IntegrationProvider, IntegrationStatus
 from app.models.integrations import INSTALLATION_LINKED, WORKSPACE_PROVIDER_LINKED
 from app.repositories import identity as identity_repository
+from app.repositories import installation_repositories as repository_store
 from app.repositories import integrations as integration_repository
+from app.repositories.installation_repositories import RepositoryRecord, SyncCounts
 from app.schemas.integrations import GitHubInstallCallback
-from app.schemas.jobs import JobKind, VerifyInstallationPayload
+from app.schemas.jobs import JobKind, SyncRepositoriesPayload, VerifyInstallationPayload
 from app.services.audit import Actor, AuditTarget, record_audit
 from app.services.auth_service import Principal
 from app.services.authz import ensure_can, found
@@ -189,6 +192,8 @@ def disconnect(db: Session, principal: Principal, integration_id: uuid.UUID) -> 
     integration.status = IntegrationStatus.DISCONNECTED.value
     integration.oauth_code = None
     integration.disconnected_at = datetime.now(UTC)
+    # The row stays (history), so the cascade alone wouldn't clear the picker's list.
+    repository_store.delete_for_integration(db, principal.workspace_id, integration.id)
     record_audit(
         db,
         principal.actor,
@@ -250,6 +255,53 @@ def complete_verification(
             _target(integration),
             details | {"account_login": info.account_login, "permissions": dict(info.permissions)},
         )
+        # The repository picker's list. The key is used up for good; a refresh brings its own.
+        enqueue(
+            db,
+            workspace_id,
+            JobKind.SYNC_GITHUB_REPOSITORIES,
+            SyncRepositoriesPayload(integration_id=integration.id),
+            dedupe_key=f"{JobKind.SYNC_GITHUB_REPOSITORIES}:{integration.id}:activated",
+        )
+
+
+def active_installation_id(
+    db: Session, workspace_id: uuid.UUID, integration_id: uuid.UUID
+) -> int | None:
+    """The installation to list repositories for, or ``None`` unless the integration is
+    ``active`` (pending, invalid and disconnected ones are never synced).
+    """
+    integration = integration_repository.get(db, workspace_id, integration_id)
+    if integration is None or integration.status != IntegrationStatus.ACTIVE.value:
+        return None
+    return integration.installation_id
+
+
+def store_repositories(
+    db: Session,
+    workspace_id: uuid.UUID,
+    integration_id: uuid.UUID,
+    repositories: Collection[RepositoryRecord],
+) -> SyncCounts | None:
+    """Worker side: make the stored list equal what GitHub reported. The integration is locked
+    and re-checked first, so a disconnect that happened during the GitHub call wins and nothing
+    is stored (``None``). Audited only when something changed. The caller commits.
+    """
+    integration = integration_repository.get_for_update(db, workspace_id, integration_id)
+    if integration is None or integration.status != IntegrationStatus.ACTIVE.value:
+        return None
+    counts = repository_store.replace(
+        db, workspace_id, integration_id, repositories, datetime.now(UTC)
+    )
+    if counts.changed:
+        record_audit(
+            db,
+            Actor.system(workspace_id),
+            "integration.repositories_synced",
+            _target(integration),
+            {"added": counts.added, "updated": counts.updated, "removed": counts.removed},
+        )
+    return counts
 
 
 def _install_page(app_slug: str) -> str:

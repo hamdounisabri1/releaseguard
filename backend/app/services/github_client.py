@@ -48,12 +48,19 @@ DEFAULT_API_URL = "https://api.github.com"
 DEFAULT_WEB_URL = "https://github.com"
 # /user/installations pages read while looking for the installation (100 per page).
 _MAX_INSTALLATION_PAGES = 10
+# /installation/repositories pages read by a sync (100 per page: 5000 repositories).
+_MAX_REPOSITORY_PAGES = 50
 # GitHub accepts App JWTs for at most 10 minutes; backdate ``iat`` for clock drift.
 _JWT_LIFETIME_SECONDS = 9 * 60
 _JWT_BACKDATE_SECONDS = 60
 # Refresh an installation token this long before GitHub's ``expires_at`` (tokens last 1 hour).
 TOKEN_REFRESH_MARGIN_SECONDS = 5 * 60
 _ATTEMPTS = 3
+# The least each call needs, requested as the installation token's ``permissions``: nothing in
+# this client asks for ``contents``, ``workflows`` or ``pull_requests`` write (ADR-0008: the setup
+# pull request job mints its own scoped token).
+RUN_PERMISSIONS: Mapping[str, str] = {"actions": "write", "metadata": "read"}
+READ_REPOSITORIES_PERMISSIONS: Mapping[str, str] = {"metadata": "read"}
 
 
 class GitHubError(Exception):
@@ -102,6 +109,47 @@ class WorkflowRun:
             path=str(data.get("path", "")),
             html_url=str(data.get("html_url", "")),
         )
+
+
+@dataclass(frozen=True, slots=True)
+class InstallationRepositoryInfo:
+    """One repository of ``GET /installation/repositories``."""
+
+    github_repository_id: int
+    owner: str
+    name: str
+    default_branch: str
+    private: bool
+    archived: bool
+
+    @classmethod
+    def of(cls, data: Mapping[str, Any]) -> "InstallationRepositoryInfo":
+        """A listing item. Every field is required: a missing or mistyped one raises (the
+        caller turns that into ``GitHubPermanentError``), never a guessed default.
+        """
+        owner, name, branch = data["owner"]["login"], data["name"], data["default_branch"]
+        private, archived = data["private"], data["archived"]
+        if not (
+            all(isinstance(value, str) and value for value in (owner, name, branch))
+            and isinstance(private, bool)
+            and isinstance(archived, bool)
+        ):
+            raise ValueError("malformed repository")
+        return cls(
+            github_repository_id=int(data["id"]),
+            owner=owner,
+            name=name,
+            default_branch=branch,
+            private=private,
+            archived=archived,
+        )
+
+
+type _TokenKey = tuple[int, frozenset[tuple[str, str]]]
+
+
+def _token_key(installation_id: int, permissions: Mapping[str, str]) -> _TokenKey:
+    return (installation_id, frozenset(permissions.items()))
 
 
 def _segment(value: str) -> str:
@@ -157,7 +205,8 @@ class GitHubAppClient:
                 "User-Agent": "releaseguard",
             },
         )
-        self._tokens: dict[int, tuple[str, float]] = {}
+        # One token per (installation, permission set): each call asks for the least it needs.
+        self._tokens: dict[_TokenKey, tuple[str, float]] = {}
         self._token_lock = asyncio.Lock()
 
     @classmethod
@@ -202,21 +251,34 @@ class GitHubAppClient:
         }
         return jwt.encode(claims, self._private_key, algorithm="RS256")
 
-    async def installation_token(self, installation_id: int) -> str:
+    async def installation_token(self, installation_id: int, permissions: Mapping[str, str]) -> str:
+        """An installation token limited to ``permissions`` (``POST
+        /app/installations/{id}/access_tokens`` with a ``permissions`` object), cached per
+        installation and permission set until shortly before it expires. ``permissions`` is
+        required and must not be empty, so no call can mint a token with everything the
+        installation was granted.
+        """
+        if not permissions:
+            raise ValueError("an installation token needs an explicit permission set")
+        key = _token_key(installation_id, permissions)
         async with self._token_lock:
-            cached = self._tokens.get(installation_id)
+            cached = self._tokens.get(key)
             if cached is not None and cached[1] > self._clock():
                 return cached[0]
             response = await self._request(
                 "POST",
                 f"/app/installations/{installation_id}/access_tokens",
                 bearer=self.app_jwt(),
+                json={"permissions": dict(permissions)},
             )
             data = response.json()
             expires_at = datetime.fromisoformat(data["expires_at"]).timestamp()
             token = str(data["token"])
-            self._tokens[installation_id] = (token, expires_at - TOKEN_REFRESH_MARGIN_SECONDS)
+            self._tokens[key] = (token, expires_at - TOKEN_REFRESH_MARGIN_SECONDS)
             return token
+
+    def _evict_token(self, installation_id: int, permissions: Mapping[str, str]) -> None:
+        self._tokens.pop(_token_key(installation_id, permissions), None)
 
     # --- transport ----------------------------------------------------------------------------
 
@@ -276,11 +338,12 @@ class GitHubAppClient:
     async def _as_installation(
         self,
         installation_id: int,
+        permissions: Mapping[str, str],
         method: str,
         url: str,
         **kwargs: Any,
     ) -> httpx.Response:
-        token = await self.installation_token(installation_id)
+        token = await self.installation_token(installation_id, permissions)
         return await self._request(method, url, bearer=token, **kwargs)
 
     # --- endpoints ----------------------------------------------------------------------------
@@ -324,7 +387,7 @@ class GitHubAppClient:
             await self._revoke_user_token(token)
         if isinstance(result, VerificationRefused):
             # An installation token read the repository count: don't keep it for one we refused.
-            self._tokens.pop(installation_id, None)
+            self._evict_token(installation_id, READ_REPOSITORIES_PERMISSIONS)
         return result
 
     async def _exchange_code(self, code: str) -> str | None:
@@ -402,7 +465,11 @@ class GitHubAppClient:
         else:
             return False  # more than we check: refuse rather than guess
         covered = await self._as_installation(
-            installation_id, "GET", "/installation/repositories", params={"per_page": 1}
+            installation_id,
+            READ_REPOSITORIES_PERMISSIONS,
+            "GET",
+            "/installation/repositories",
+            params={"per_page": 1},
         )
         return seen > 0 and seen == int(covered.json()["total_count"])
 
@@ -444,6 +511,55 @@ class GitHubAppClient:
         except GitHubError as exc:
             logger.warning("Couldn't revoke the GitHub user token", error=type(exc).__name__)
 
+    async def list_installation_repositories(
+        self, installation_id: int
+    ) -> list[InstallationRepositoryInfo]:
+        """Every repository the installation can access (``GET /installation/repositories``,
+        100 per page, all pages), with a ``metadata: read`` token only.
+
+        Never a partial set, because the caller replaces its stored list with the result:
+
+        - past ``_MAX_REPOSITORY_PAGES`` pages, or on a malformed item or page:
+          ``GitHubPermanentError``;
+        - when the listing shifted while we paged (a short page before ``total_count`` was
+          reached, more repositories than ``total_count``, or one id twice):
+          ``GitHubTransientError``, so the job retries against a settled listing.
+
+        A 401 (the cached token was revoked) drops that cached token.
+        """
+        found: dict[int, InstallationRepositoryInfo] = {}
+        for page in range(1, _MAX_REPOSITORY_PAGES + 1):
+            try:
+                response = await self._as_installation(
+                    installation_id,
+                    READ_REPOSITORIES_PERMISSIONS,
+                    "GET",
+                    "/installation/repositories",
+                    params={"per_page": 100, "page": page},
+                )
+            except GitHubPermanentError as exc:
+                if exc.status == 401:
+                    self._evict_token(installation_id, READ_REPOSITORIES_PERMISSIONS)
+                raise
+            try:
+                data = response.json()
+                repositories = data["repositories"]
+                total = int(data["total_count"])
+                infos = [InstallationRepositoryInfo.of(item) for item in repositories]
+            except (ValueError, KeyError, TypeError, AttributeError):
+                raise GitHubPermanentError(response.status_code) from None
+            for info in infos:
+                if info.github_repository_id in found:
+                    raise GitHubTransientError()  # the listing shifted under us
+                found[info.github_repository_id] = info
+            if len(found) > total:
+                raise GitHubTransientError()
+            if len(repositories) < 100 or len(found) == total:
+                if len(found) != total:
+                    raise GitHubTransientError()  # a short page before the end: it shifted
+                return list(found.values())
+        raise GitHubPermanentError()  # more than we sync: refuse rather than return part of it
+
     async def dispatch_workflow(
         self,
         installation_id: int,
@@ -461,6 +577,7 @@ class GitHubAppClient:
         """
         response = await self._as_installation(
             installation_id,
+            RUN_PERMISSIONS,
             "POST",
             f"/repos/{_segment(owner)}/{_segment(repo)}/actions/workflows/"
             f"{_segment(workflow_file)}/dispatches",
@@ -479,7 +596,7 @@ class GitHubAppClient:
         """The run, or ``None`` when GitHub doesn't know it (404). A refused installation
         token (uninstalled or suspended App) raises instead: that's not a missing run.
         """
-        token = await self.installation_token(installation_id)
+        token = await self.installation_token(installation_id, RUN_PERMISSIONS)
         try:
             response = await self._request(
                 "GET",
@@ -511,6 +628,7 @@ class GitHubAppClient:
         """
         response = await self._as_installation(
             installation_id,
+            RUN_PERMISSIONS,
             "GET",
             f"/repos/{_segment(owner)}/{_segment(repo)}/actions/workflows/"
             f"{_segment(workflow_file)}/runs",

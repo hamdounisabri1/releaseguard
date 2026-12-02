@@ -73,3 +73,15 @@ def run_json(
         "path": path,
         "html_url": f"https://github.com/octo/repo/actions/runs/{run_id}",
     }
+
+
+def repo_json(number: int, **overrides: Any) -> dict[str, Any]:
+    """One repository of ``GET /installation/repositories``."""
+    return {
+        "id": number,
+        "name": f"repo-{number}",
+        "owner": {"login": "octo"},
+        "default_branch": "main",
+        "private": False,
+        "archived": False,
+    } | overrides

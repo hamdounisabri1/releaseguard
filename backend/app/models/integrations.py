@@ -3,7 +3,17 @@
 import uuid
 from typing import Any
 
-from sqlalchemy import BigInteger, CheckConstraint, ForeignKey, Index, String, text
+from sqlalchemy import (
+    BigInteger,
+    Boolean,
+    CheckConstraint,
+    ForeignKey,
+    ForeignKeyConstraint,
+    Index,
+    String,
+    UniqueConstraint,
+    text,
+)
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import Mapped, mapped_column
 
@@ -25,6 +35,8 @@ _LINKED = text(f"status IN ({sql_values(LINKED_INTEGRATION_STATUSES)})")
 class Integration(Base):
     __tablename__ = "integrations"
     __table_args__ = (
+        # Target of the composite FK from installation_repositories.
+        UniqueConstraint("id", "workspace_id"),
         check_in("provider", IntegrationProvider),
         check_in("status", IntegrationStatus),
         CheckConstraint("installation_id > 0", name="installation_id"),
@@ -62,6 +74,36 @@ class Integration(Base):
     created_at: Mapped[CreatedAt]
     connected_at: Mapped[Timestamp | None]
     disconnected_at: Mapped[Timestamp | None]
+
+
+class InstallationRepository(Base):
+    """A repository the installation can access, as the worker last listed it (SCRUM-114): the
+    picker for "Connect repository". Replaced as a whole on every sync, and removed when the
+    integration is disconnected. Not a source of truth for an application's repository.
+    """
+
+    __tablename__ = "installation_repositories"
+    __table_args__ = (
+        ForeignKeyConstraint(
+            ["integration_id", "workspace_id"],
+            ["integrations.id", "integrations.workspace_id"],
+            ondelete="CASCADE",
+        ),
+        UniqueConstraint("integration_id", "github_repository_id"),
+        CheckConstraint("github_repository_id > 0", name="github_repository_id"),
+        Index("ix_installation_repositories_workspace_owner_name", "workspace_id", "owner", "name"),
+    )
+
+    id: Mapped[UuidPk]
+    workspace_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("workspaces.id"))
+    integration_id: Mapped[uuid.UUID]
+    github_repository_id: Mapped[int] = mapped_column(BigInteger)
+    owner: Mapped[str] = mapped_column(String(100))
+    name: Mapped[str] = mapped_column(String(100))
+    default_branch: Mapped[str] = mapped_column(String(255))
+    private: Mapped[bool] = mapped_column(Boolean)
+    archived: Mapped[bool] = mapped_column(Boolean)
+    synced_at: Mapped[Timestamp]
 
 
 class WebhookDelivery(Base):
