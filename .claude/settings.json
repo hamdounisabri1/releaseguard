@@ -8,6 +8,7 @@
     "claude-md-management@claude-plugins-official": true
   },
   "enabledMcpjsonServers": ["jira"],
+  "showClearContextOnPlanAccept": true,
   "permissions": {
     "deny": [
       "Read(./.env)",
@@ -42,6 +43,11 @@
       "Bash(git pull --ff-only:*)",
       "Bash(py -3 .claude/scripts/jira.py brief:*)",
       "Bash(py -3 .claude/scripts/jira.py tick:*)",
+      "Bash(py -3 .claude/scripts/task.py status)",
+      "Bash(py -3 .claude/scripts/check.py gate:*)",
+      "Bash(py -3 .claude/scripts/check.py tier:*)",
+      "Bash(py -3 .claude/scripts/check.py dod:*)",
+      "Bash(git worktree list:*)",
       "Bash(gh pr view:*)",
       "Bash(gh pr checks:*)",
       "Bash(uv run pytest:*)",
@@ -49,13 +55,15 @@
       "Bash(uv run mypy:*)",
       "Bash(pnpm lint:*)",
       "Bash(pnpm typecheck:*)",
-      "Bash(pnpm build:*)"
+      "Bash(pnpm build:*)",
+      "Bash(pnpm test:*)",
+      "Bash(pnpm format:check)"
     ]
   },
   "hooks": {
     "SessionStart": [
       {
-        "matcher": "startup|resume|compact",
+        "matcher": "startup|resume|clear|compact",
         "hooks": [
           { "type": "command", "command": "python \"$CLAUDE_PROJECT_DIR/.claude/hooks/session_start.py\"", "timeout": 30 }
         ]

@@ -1,4 +1,4 @@
-"""SessionStart hook (startup, resume, compact): put a half-done /bulk run back in context.
+"""SessionStart hook (startup, resume, clear, compact): put a half-done /bulk run back in context.
 
 When the current branch has a plan saved by `task.py start --plan`, prints `task.py status`
 (plan path, done | next | remaining) plus how to continue, so a new session, a resumed one or
