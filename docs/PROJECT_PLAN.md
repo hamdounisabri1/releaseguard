@@ -3,11 +3,10 @@
 | Item | Value |
 |---|---|
 | Team | 1 full-stack developer (owns frontend, backend, DevOps and AI) |
-| Duration | 7 working days, Thu 26 Nov – Wed 2 Dec 2026 (weekend included), 6 sprints: Sprint 1 is 2 days, Sprints 2–6 are 1 day each (re-planned in hours on 25 Nov 2026; was 12 weeks) |
-| Working hours | 09:00–20:00 every day, break 13:00–14:00 = **10 focused hours a day, 70 h in total** |
-| Planned work | **63.25 h** of Tasks (each ≤ 2 h, estimated next to its checkbox) + 1.5 h of sprint closes = 64.75 h, leaving **≈ 5 h buffer** ([timetable](#daily-timetable)) |
-| Planned start | Sun 22 Nov 2026, Sprint 0 (closed Tue 24 Nov) |
-| Target finish | **Wed 2 Dec 2026, 20:00**, MVP `v1.0.0` + live demo (was Fri 19 Feb 2027; see the note under §3) |
+| Schedule | **No deadline** (since 2 Dec 2026). Sprints run in order, each until its last Task is Done; the next one starts at once. The real start and close date of every sprint is recorded in [§3](#3-sprint-dates) |
+| Sizing | Every Task is sized in hours next to its checkbox, *(1 h)*, and split when it's over 2 h. Sizes show how big a Task is; they are not a timetable |
+| Started | Mon 23 Nov 2026, Sprint 0 |
+| Finish | MVP `v1.0.0` + live demo when Sprint 6 closes |
 | Spec | [ReleaseGuard_Project_Specification.pdf](../ReleaseGuard_Project_Specification.pdf) |
 | Team reference | [DEVELOPMENT_LIFECYCLE.md](DEVELOPMENT_LIFECYCLE.md) (architecture, stack, data model, process) |
 
@@ -39,10 +38,8 @@ Everything must be **real**: real GitHub Actions runs, real GHCR images, real HT
 - Manual rollback to an earlier successful artifact
 - AI failure summaries and basic release notes
 - Docker Compose deployment of ReleaseGuard to one VPS
-
-### After the MVP (planned, not yet scheduled; Sprints 7 and 8)
-- **Self-hosting setup:** anyone can clone ReleaseGuard and run their own instance (API, worker, database, UI) with one command, then finish setup in the browser: first Admin, GitHub App created from the UI, system status page
-- **Connect repository:** any user connects their **own** repository from the UI. ReleaseGuard opens a setup pull request with the release-registration step and a `deploy.yml` that follows the dispatch contract, then shows a live checklist until the first deployment succeeds. TaskFlow stays our test app only; nothing here depends on it
+- **Connect repository** (Sprint 2, health URL test in Sprint 4): any user connects their **own** repository from the UI. ReleaseGuard opens a setup pull request with the release-registration step and a `deploy.yml` that follows the dispatch contract, then shows a live checklist until the first deployment succeeds. TaskFlow stays our test app only; nothing here depends on it
+- **Self-hosting setup** (Sprint 6): anyone can clone ReleaseGuard and run their own instance (API, worker, database, UI) with one command, then finish setup in the browser: first Admin, GitHub App created from the UI, system status page
 
 ### Not in v1
 Kubernetes · multiple CI/CD or cloud providers · canary and blue-green · automatic rollback · enterprise multi-tenancy and a policy language · distributed tracing and centralized logging.
@@ -52,90 +49,41 @@ Kubernetes target · canary and blue-green · email and chat notifications · re
 
 ---
 
-## 3. Timeline
+## 3. Sprint dates
 
-```mermaid
-gantt
-    title ReleaseGuard - 7-day solo plan in hours (re-planned 25 Nov 2026)
-    dateFormat  YYYY-MM-DD HH:mm
-    axisFormat  %a %d %b
+Only **real** dates are recorded: when a sprint starts and when it closes, from the Jira board. There are no planned dates or deadlines (dropped on 2 Dec 2026). `jira.py sprint-close` prints both timestamps; the close PR writes them here, in the sprint heading and in the retro (`jira-workflow.md` §4).
 
-    section Setup
-    Sprint 0 - repos, GitHub App, tooling, ADRs :done, s0, 2026-11-22 09:00, 2026-11-24 20:00
-
-    section S1 Foundation
-    Models, migration, auth, audit (4 h)       :s1a, 2026-11-26 09:00, 4h
-    RBAC, app/env CRUD, healthz, seed (3.5 h)  :s1b, 2026-11-26 14:00, 3.5h
-    Next.js shell (1 h)                        :s1c, 2026-11-26 17:30, 1h
-    API client, login, apps UI (3.5 h)         :s1d, 2026-11-27 09:00, 3.5h
-    Env form, shared UI states (1.5 h)         :s1e, 2026-11-27 14:00, 1.5h
-    Compose, CI, tests (3 h)                   :s1f, 2026-11-27 15:30, 3h
-    M1 Sign in + configure app                 :milestone, m1, 2026-11-27 18:45, 0h
-
-    section S2 Releases
-    TaskFlow repo, migration, worker (4 h)     :s2a, 2026-11-28 09:00, 4h
-    GitHub App, webhooks, OIDC, states (3.25 h):s2b, 2026-11-28 14:00, 3.25h
-    Reconcile, UI, tests (2.5 h)               :s2c, 2026-11-28 17:15, 2.5h
-    M2 Real CI run creates and deploys release :milestone, m2, 2026-11-28 20:00, 0h
-
-    section S3 Approvals
-    Policy, approval service, expiry (4 h)     :s3a, 2026-11-29 09:00, 4h
-    Audit, prod protection, tests (2.5 h)      :s3b, 2026-11-29 14:00, 2.5h
-    Request dialog, inbox, policy UI (3 h)     :s3c, 2026-11-29 16:30, 3h
-    M3 Production gated by approval            :milestone, m3, 2026-11-29 19:45, 0h
-
-    section S4 Health & rollback
-    SSRF, checks, verification (4 h)           :s4a, 2026-11-30 09:00, 4h
-    Rollback service + tests (2.75 h)          :s4b, 2026-11-30 14:00, 2.75h
-    Env health UI, rollback dialog (2 h)       :s4c, 2026-11-30 16:45, 2h
-    M4 Unhealthy release rolled back           :milestone, m4, 2026-11-30 19:00, 0h
-
-    section S5 AI
-    AIService, sanitizer, schema (4 h)         :s5a, 2026-12-01 09:00, 4h
-    Analysis jobs + tests (2.75 h)             :s5b, 2026-12-01 14:00, 2.75h
-    AI panel, notes, states (2.25 h)           :s5c, 2026-12-01 16:45, 2.25h
-    M5 Useful AI explanation                   :milestone, m5, 2026-12-01 19:15, 0h
-
-    section S6 Delivery
-    Prod images, VPS, CI/CD, backups (4 h)     :s6a, 2026-12-02 09:00, 4h
-    Dashboard, filters, polish, E2E (3 h)      :s6b, 2026-12-02 14:00, 3h
-    Failure sweep, docs, video, demo (2.75 h)  :s6c, 2026-12-02 17:00, 2.75h
-    M6 v1.0.0 live + repeatable demo           :milestone, m6, 2026-12-02 20:00, 0h
-```
-
-> **Schedule change (24 Nov 2026, superseded by the 25 Nov re-plan below):** Sprint 0 ran over and was extended to Wed 25 Nov. Sprints 1–6 were planned in Jira up front the same day (Epics SCRUM-12…17, Tasks SCRUM-18…109, board sprints with these dates). Structural changes from the checklist: the `health_checks` migration is part of SCRUM-68, "never change the original failed deployment" is part of SCRUM-71, "status vs. health visually distinct" is part of SCRUM-74, and `compare_deployment_failures` is its own `p2` Task (SCRUM-85).
-
-> **Re-plan in hours (25 Nov 2026):** the whole project must finish within 7 days, so the MVP moved from Fri 19 Feb 2027 to **Wed 2 Dec 2026**. All scope is kept (Epics SCRUM-12…17, Tasks SCRUM-18…109). The day-based sizing (≤ 2 days per Task, about 60 working days) was replaced by **hour estimates (≤ 2 h per Task, 63.25 h in total)** against **10 focused hours a day, 7 days a week** (70 h). The estimates assume Claude Code writes the code and tests and the developer reviews, tests by hand and merges, with related Tasks completed **in bulk** (one PR per time block, about 3 PRs a day, per `git-workflow.md`). Sprint dates in Jira already match (board sprints 5–10). There are no holidays in the window. The [cut list](#6-buffer-risks-and-cut-list) is back to its normal role: it applies when a day overruns its buffer.
-
-### Daily timetable
-
-Every day runs 09:00–13:00 and 14:00–20:00. Each sprint ends with a 15-minute close (self-demo, `v0.N.0` tag, retro draft). **Buffer rolls forward:** when a sprint's last Task is Done early, the next sprint starts at once (`jira-workflow.md` §4), so unused time on Thu–Fri covers the zero-buffer Saturday.
-
-| Day | Sprint | Time blocks → Tasks | Planned | Buffer |
+| Sprint | Epic | Started | Closed | Tag |
 |---|---|---|---|---|
-| Wed 25 Nov | S1 (head start) | SCRUM-26 Next.js shell, if time allows (frees 1 h on Thu) | 1 h | — |
-| Thu 26 Nov | S1 Foundation | 09:00–13:00 SCRUM-19, 20, 22 · 14:00–17:30 SCRUM-21, 23, 24, 25 · 17:30–18:30 SCRUM-26 | 8.5 h | 1.5 h |
-| Fri 27 Nov | S1 Foundation | 09:00–12:30 SCRUM-27, 28, 30 · 14:00–15:30 SCRUM-31, 29 · 15:30–18:30 SCRUM-32, 33, 34 · 18:30 close → `v0.1.0` | 8 h + 15 min | 1.75 h |
-| Sat 28 Nov | S2 Releases | 09:00–13:00 SCRUM-35, 40, 38, 39, 36, 41, 52, 43 · 14:00–17:15 SCRUM-44, 45, 37, 42, 46 · 17:15–19:45 SCRUM-47, 48, 49, 50, 51, 53 · 19:45 close → `v0.2.0` | 9.75 h + 15 min | 0 |
-| Sun 29 Nov | S3 Approvals | 09:00–13:00 SCRUM-54, 55, 56, 57 · 14:00–16:30 SCRUM-58, 59, 64, 65, 66 · 16:30–19:30 SCRUM-60, 61, 62, 63 · 19:30 close → `v0.3.0` | 9.5 h + 15 min | 15 min |
-| Mon 30 Nov | S4 Health & rollback | 09:00–13:00 SCRUM-67, 68, 69, 70, 72, 73 · 14:00–16:45 SCRUM-71, 77 · 16:45–18:45 SCRUM-74, 75, 76 · 18:45–19:15 SCRUM-112 · 19:15 close → `v0.4.0` | 9.25 h + 15 min | 30 min |
-| Tue 1 Dec | S5 AI | 09:00–13:00 SCRUM-78, 79, 80, 81, 82, 83, 87 · 14:00–16:45 SCRUM-84, 86, 91, 92 · 16:45–19:00 SCRUM-88, 89, 90, 85 (stretch, last) · 19:00 close → `v0.5.0` | 9 h + 15 min | 45 min |
-| Wed 2 Dec | S6 Delivery | 09:00–13:00 SCRUM-93, 94, 96, 95, 97, 105 · 14:00–17:00 SCRUM-99, 100, 101, 102, 103 · 17:00–19:45 SCRUM-104, 106, 107, 109, 108 · 19:45 close → **`v1.0.0`** | 9.75 h + 15 min | 0 |
-| **Total** | | SCRUM-98 (Prometheus/Grafana, 30 min) is done only if buffer is left (cut list #2) | **65.25 h of 70 h** | **≈ 4.75 h** |
+| 0 Setup | SCRUM-5 | Mon 23 Nov 2026 | Tue 24 Nov 2026 | none |
+| 1 Foundation | SCRUM-12 | Thu 26 Nov 2026 | Sat 28 Nov 2026 | `v0.1.0` |
+| 2 Releases and tracking | SCRUM-13 | Sat 28 Nov 2026 | open | `v0.2.0` |
+| 3 Approval engine | SCRUM-14 | not started | | `v0.3.0` |
+| 4 Health and rollback | SCRUM-15 | not started | | `v0.4.0` |
+| 5 AI assistant | SCRUM-16 | not started | | `v0.5.0` |
+| 6 DevOps delivery and polish | SCRUM-17 | not started | | `v1.0.0` |
+
+### Plan history
+
+> **Design revision (23 Nov 2026):** the checklists below follow the reviewed architecture ([ARCHITECTURE_REVIEW.md](ARCHITECTURE_REVIEW.md), ADRs 0001–0007). The main changes: the worker and jobs table move to **S2** (staging dispatch needs them), TaskFlow has **one `deploy.yml`** (S4 needs no rollback workflow), approvals live on the deployment (no `approval_requests` or `rollback_events` tables), and releases register through **GitHub OIDC**.
+
+> **Schedule changes (24 and 25 Nov 2026, superseded on 2 Dec):** Sprint 0 ran over and Sprints 1–6 were planned in Jira up front (Epics SCRUM-12…17, Tasks SCRUM-18…109). On 25 Nov the plan was compressed to 7 days with hour estimates against a daily timetable and an MVP date of Wed 2 Dec 2026. Structural changes from that pass: the `health_checks` migration is part of SCRUM-68, "never change the original failed deployment" is part of SCRUM-71, "status vs. health visually distinct" is part of SCRUM-74, and `compare_deployment_failures` is its own `p2` Task (SCRUM-85).
 
 > **Scope change (1 Dec 2026):** the **GitHub repository picker** joins the MVP at the developer's request (Tasks SCRUM-114…116, 3.5 h), placed in **Sprint 2** right after SCRUM-113 because it extends the GitHub integration built there (SCRUM-43, 50) and depends only on SCRUM-113. After Connect, the worker syncs the repositories the App installation can access; Admins and Developers pick one in New application instead of typing owner/name, and `repository_id` (needed for CI OIDC registration) is filled automatically. Typed entry stays as the fallback. SCRUM-114 is blocked by SCRUM-113 (installation ownership), so a workspace can never list a foreign installation's repositories.
 
-> **Scope change (2 Dec 2026):** two Epics join the plan at the developer's request, **after** the MVP and **without dates** (the developer put quality ahead of the schedule): [Sprint 7, Self-hosting setup](#sprint-7-self-hosting-setup-not-scheduled--v110) and [Sprint 8, Connect repository](#sprint-8-connect-repository-not-scheduled--v120). Today a self-hoster edits `.env` and registers the GitHub App by hand ([GITHUB_APP_SETUP.md](GITHUB_APP_SETUP.md)), and a user wires their repository by hand from the TaskFlow example. Afterwards both happen in the UI. What stays manual by design: a server with Docker (and a domain for TLS and webhooks), `git clone` + `./setup.sh`, the confirm click on GitHub when the App is created or installed, merging the setup pull request, and the user's own deploy target and its credentials. The Tasks keep their estimates (Definition of Ready); the timetable and the MVP date are unchanged.
-
-> **Design revision (23 Nov 2026):** the checklists below follow the reviewed architecture ([ARCHITECTURE_REVIEW.md](ARCHITECTURE_REVIEW.md), ADRs 0001–0007). The main changes: the worker and jobs table move to **S2** (staging dispatch needs them), TaskFlow has **one `deploy.yml`** (S4 needs no rollback workflow), approvals live on the deployment (no `approval_requests` or `rollback_events` tables), and releases register through **GitHub OIDC**.
+> **Re-plan without a deadline (2 Dec 2026):** at the developer's request the project has **no deadline**: sprints run until their Tasks are Done, and only their real start and close dates are tracked ([table above](#3-sprint-dates)). The daily timetable, the 10-hour day, the buffer and the cut list are gone; hour sizes stay. Two new features join the plan, each placed where it belongs instead of at the end. Today a self-hoster edits `.env` and registers the GitHub App by hand ([GITHUB_APP_SETUP.md](GITHUB_APP_SETUP.md)), and a user wires their repository by hand from the TaskFlow example; afterwards both happen in the UI.
+> - **Connect repository** → Sprint 2 after the repository picker (SCRUM-117…125), because it extends the GitHub integration and the dispatch contract built there; the health URL Test (SCRUM-126) → Sprint 4, after the SSRF guard and health checks it needs.
+> - **Self-hosting setup** → Sprint 6 (SCRUM-127…136, Playwright SCRUM-137), next to the production Compose stack; SCRUM-95 now registers the production App through the new manifest flow.
+>
+> What stays manual by design: a server with Docker (and a domain for TLS and webhooks), `git clone` + `./setup.sh`, the confirm click on GitHub when the App is created or installed, merging the setup pull request, and the user's own deploy target and its credentials.
 
 ---
 
 ## 4. Sprint breakdown
 
-Each Task carries its estimate in hours next to its key, *(1 h)*; each sprint heading shows its working hours and planned load against capacity (10 h a day; see the [timetable](#daily-timetable)). Every sprint ends with a tagged release (`v0.N.0`), a 10-minute self-demo recording or notes, and a short retro note in `docs/retros/`.
+Each Task carries its size in hours next to its key, *(1 h)*. Each sprint heading shows its real start and close dates ([§3](#3-sprint-dates)); a sprint runs until its last Task is Done. Every sprint ends with a tagged release (`v0.N.0`), a 10-minute self-demo recording or notes, and a short retro note in `docs/retros/`.
 
-### Sprint 0: Setup (Sun 22 – Tue 24 Nov 2026, extended; closed Tue 24 Nov) · Epic SCRUM-5 ✓
+### Sprint 0: Setup (Mon 23 – Tue 24 Nov 2026) · Epic SCRUM-5 ✓
 - [x] SCRUM-6 Create the `releaseguard` repo (monorepo layout per [section 5.6 of the guide](DEVELOPMENT_LIFECYCLE.md#56-repository-layout)) and a separate `taskflow` repo
 - [x] SCRUM-7 Protect `main` (ruleset `protect-main`, [infra/README.md](../infra/README.md#github-repository-settings)), add PR template, labels, and the Jira `SCRUM` board with the Sprint 0 Epic (the Epics, Tasks and board sprints for Sprints 1–6 are then created up front in one pass; see [§5](#5-work-tracking))
 - [x] SCRUM-8 Register a **development GitHub App** (Actions: read/write, Contents: read, Metadata: read; webhook event `workflow_run` only). Steps: [GITHUB_APP_SETUP.md](GITHUB_APP_SETUP.md)
@@ -145,7 +93,7 @@ Each Task carries its estimate in hours next to its key, *(1 h)*; each sprint he
 
 ---
 
-### Sprint 1: Foundation (Thu 26 – Fri 27 Nov 2026, 09:00–20:00 · 18 h planned of 20 h) → `v0.1.0` · Epic SCRUM-12
+### Sprint 1: Foundation (Thu 26 – Sat 28 Nov 2026) → `v0.1.0` · Epic SCRUM-12 ✓
 **Goal:** a user can sign in, create an application and configure its three environments.
 
 **Backend**
@@ -178,8 +126,8 @@ Each Task carries its estimate in hours next to its key, *(1 h)*; each sprint he
 
 ---
 
-### Sprint 2: Releases and tracking (Sat 28 Nov 2026, 09:00–20:00 · 9.75 h planned of 10 h, + 3.5 h repository picker added 1 Dec) → `v0.2.0` · Epic SCRUM-13
-**Goal:** a real CI run in the TaskFlow repo registers a release, ReleaseGuard deploys it to dev automatically and to staging on request, and both deployments are tracked live.
+### Sprint 2: Releases and tracking (started Sat 28 Nov 2026) → `v0.2.0` · Epic SCRUM-13
+**Goal:** a real CI run in the TaskFlow repo registers a release, ReleaseGuard deploys it to dev automatically and to staging on request, and both deployments are tracked live. Any user can connect their own repository from the UI; ReleaseGuard writes to it only through a setup pull request that a person merges.
 
 **TaskFlow (sample app repo)**
 - [x] SCRUM-35 *(30 min)* Minimal web app with `/health` (an env flag can force it to return HTTP 503, for the failure demo) and a Dockerfile
@@ -208,16 +156,27 @@ Each Task carries its estimate in hours next to its key, *(1 h)*; each sprint he
 - [ ] SCRUM-115 *(1 h)* API: list and refresh the synced repositories (Admin/Developer); a callback for an active installation re-syncs; `POST /applications` fills `repository_id` from the synced list
 - [ ] SCRUM-116 *(1 h)* Repository picker in New application (typed entry kept as fallback) and the synced list on Settings → GitHub
 
+**Connect repository** (added 2 Dec 2026, after the picker; the health URL Test is SCRUM-126 in Sprint 4)
+- [ ] SCRUM-117 *(30 min)* ADR-0008: GitHub App permissions for setup pull requests (Contents, Pull requests and Workflows write), **pull request only** (never a push to the default branch, enforced in the client and tested), no Administration; whether deploy keys are stored for the user (adds Secrets and Environments write) or stay a manual step. Until the manifest flow (SCRUM-130) includes them, the dev App's permissions change by hand in [GITHUB_APP_SETUP.md](GITHUB_APP_SETUP.md). Updates `security.md`
+- [ ] SCRUM-118 *(1.5 h)* Workflow templates and renderer: the release-registration step for the user's CI workflow and a `deploy.yml` that follows the dispatch contract (the four inputs, `run-name: deploy-${{ inputs.deployment_id }}`, digest only, refuses any actor but the App's bot), for the deploy methods "SSH + Docker Compose" and "Custom" (a marked placeholder). Only validated values are rendered (repository, environment names, `SITE_ORIGIN`, audience, bot login). Failure paths: an environment name with `${{`, quotes or newlines is refused
+- [ ] SCRUM-119 *(2 h)* Setup pull request job `github.open_setup_pr` + `POST /applications/{id}/setup-pr` (202, audit `application.setup_pr_requested`): branch `releaseguard/setup`, the rendered files, one open pull request per application (a retry updates it), PR number and URL stored. Failure paths: missing permission → `needs_permission` with the link to accept it, the branch equals the default branch → refused, GitHub error → retried then shown
+- [ ] SCRUM-120 *(1.5 h)* Connection checklist `GET /applications/{id}/connection`, built only from data ReleaseGuard has: App installed and the repository in the synced list (SCRUM-114), `repository_id` filled, setup pull request open or merged (refreshed by a worker job, so no new webhook events), first release registered, first deployment succeeded. A failed deployment's known `deploy.yml` error points to the guide step that fixes it. Health URL items arrive with SCRUM-126
+- [ ] SCRUM-121 *(2 h)* Connect repository wizard on the application: connect GitHub → pick the repository → environments → deploy method → open the setup pull request. Manual steps (the deploy target's secrets) as numbered steps with copy buttons and bash and PowerShell tabs; empty, loading, error and permission-denied states
+- [ ] SCRUM-122 *(1 h)* The live checklist on the application page, green as each item happens, with the fix for each red item
+- [ ] SCRUM-123 *(1 h)* Integration: renderer refuses unsafe names, the setup job never pushes to the default branch, retry reuses the open pull request, missing permission, checklist states (GitHub mocked; the Playwright path is SCRUM-137)
+- [ ] SCRUM-124 *(1 h)* `docs/CONNECT_YOUR_REPOSITORY.md`: the contract (App installed, CI registration, `deploy.yml` inputs and `run-name`, digest only, actor check, environments, health URLs), rendered from the same templates as the UI, with TaskFlow linked as one working example
+- [ ] SCRUM-125 *(2 h)* Optional (`p2`), if ADR-0008 says so: deploy key generated in the browser (ed25519), the private key stored as the environment's secret by the worker, only the public key shown to paste on the server
+
 **Tests**
 - [x] SCRUM-51 *(15 min)* Unit: every allowed transition plus every forbidden pair
 - [x] SCRUM-53 *(30 min)* Integration: webhook with a valid signature, an invalid signature, a duplicate delivery and an out-of-order event; OIDC token valid, expired, wrong audience and wrong repository; dispatch timeout → retried → exhausted → Failed; reconcile → `run_not_found`; a second active deployment refused by the index (409)
 - [x] SCRUM-52 *(15 min)* GitHub API mocked with `respx`, OIDC with a local JWKS; no real GitHub calls in CI
 
-**Definition of done:** a push to TaskFlow registers a release with SHA and digest, dev deploys automatically, requesting staging dispatches `deploy.yml`, and both statuses show up live.
+**Definition of done:** a push to TaskFlow registers a release with SHA and digest, dev deploys automatically, requesting staging dispatches `deploy.yml`, and both statuses show up live. A user with a fresh repository of their own connects it from the UI, merges the setup pull request, pushes once and sees a release registered and a first deployment succeed, without reading the TaskFlow docs.
 
 ---
 
-### Sprint 3: Approval engine (Sun 29 Nov 2026, 09:00–20:00 · 9.5 h planned of 10 h) → `v0.3.0` · Epic SCRUM-14
+### Sprint 3: Approval engine (not started) → `v0.3.0` · Epic SCRUM-14
 **Goal:** a production deployment **cannot** proceed without the required approval.
 
 **Backend**
@@ -250,7 +209,7 @@ Each Task carries its estimate in hours next to its key, *(1 h)*; each sprint he
 
 ---
 
-### Sprint 4: Health and rollback (Mon 30 Nov 2026, 09:00–20:00 · 9.25 h planned of 10 h) → `v0.4.0` · Epic SCRUM-15
+### Sprint 4: Health and rollback (not started) → `v0.4.0` · Epic SCRUM-15
 **Goal:** a failed or unhealthy release can be replaced by an earlier known-good artifact.
 
 **Worker**
@@ -262,6 +221,7 @@ Each Task carries its estimate in hours next to its key, *(1 h)*; each sprint he
 **Backend**
 - [ ] SCRUM-71 *(1.5 h)* `rollback_service`: candidates (releases that **succeeded in this environment**, with a digest, not current), permission, eligibility, `rollback_requires_approval`, new deployment `operation_type=rollback` with `rollback_of_deployment_id` and `reason`, dispatched through the same `deploy.yml`; **never changes the original failed deployment**
 - [ ] SCRUM-72 *(15 min)* `POST /environments/{id}/health/check-now` (enqueue)
+- [ ] SCRUM-126 *(1.5 h)* Health URL **Test** (added 2 Dec 2026): `POST /environments/{id}/health/test` enqueues one check through the SSRF guard; the result (status code, time, error) is stored and shown by a Test button in the environment form and the connect wizard (SCRUM-121); the connection checklist (SCRUM-120) gains each environment's health URL and last test. Failure paths: a private address → refused with the reason, timeout, redirect refused
 
 **TaskFlow**
 - [ ] SCRUM-73 *(15 min)* A "bad" release that is ready to go: `/health` returns 503
@@ -281,7 +241,7 @@ Each Task carries its estimate in hours next to its key, *(1 h)*; each sprint he
 
 ---
 
-### Sprint 5: AI assistant (Tue 1 Dec 2026, 09:00–20:00 · 9 h planned of 10 h) → `v0.5.0` · Epic SCRUM-16
+### Sprint 5: AI assistant (not started) → `v0.5.0` · Epic SCRUM-16
 **Goal:** a failed deployment shows a useful AI explanation without controlling any operations.
 
 **Backend and worker**
@@ -292,7 +252,7 @@ Each Task carries its estimate in hours next to its key, *(1 h)*; each sprint he
 - [ ] SCRUM-82 *(30 min)* Pydantic schema for the structured response; reject and store "unavailable" on invalid output
 - [ ] SCRUM-83 *(30 min)* Migration: `ai_failure_reports` (`status`, `model_provider`, `model_id`, `analysis_version`, evidence)
 - [ ] SCRUM-84 *(1 h)* `analyze_deployment_failure`, `summarize_pipeline_logs`, `generate_release_notes`
-- [ ] SCRUM-85 *(30 min)* `compare_deployment_failures` (**stretch**, cut list #1)
+- [ ] SCRUM-85 *(30 min)* `compare_deployment_failures` (`p2`)
 - [ ] SCRUM-86 *(30 min)* Runs as `ai_analysis` / `ai_release_notes` jobs, auto-enqueued on Failed or Unhealthy; a deployment never waits on AI
 - [ ] SCRUM-87 *(15 min)* Authorization: users see analysis only for deployments in their workspace
 
@@ -309,16 +269,28 @@ Each Task carries its estimate in hours next to its key, *(1 h)*; each sprint he
 
 ---
 
-### Sprint 6: DevOps delivery and polish (Wed 2 Dec 2026, 09:00–20:00 · 9.75 h planned of 10 h; SCRUM-98 only from buffer) → `v1.0.0` · Epic SCRUM-17
-**Goal:** the platform is deployed and the end-to-end demo can be repeated.
+### Sprint 6: DevOps delivery and polish (not started) → `v1.0.0` · Epic SCRUM-17
+**Goal:** the platform is deployed, anyone can run their own instance from a clone with one command and a browser wizard, and the end-to-end demo can be repeated.
 
 **DevOps**
 - [ ] SCRUM-93 *(45 min)* Multi-stage production Dockerfiles (backend, worker, frontend `output: standalone`), non-root users
 - [ ] SCRUM-94 *(45 min)* Production `docker-compose.yml`: proxy (Caddy, automatic TLS, `/` → frontend and `/api` → backend on **one origin**), frontend, backend, worker, db (named volume, not exposed publicly)
 - [ ] SCRUM-96 *(1 h)* `release.yml`: build → **Trivy (fail on HIGH/CRITICAL)** → push to GHCR → SSH deploy (`compose pull`, `alembic upgrade head`, `up -d`) → smoke test `/healthz`
-- [ ] SCRUM-95 *(30 min)* Production GitHub App registration and secrets on the VPS (`chmod 600` env file)
 - [ ] SCRUM-97 *(45 min)* `infra/scripts/backup.sh` (nightly `pg_dump`, retention, off-host copy) and `restore.sh`. **Run one restore test.**
-- [ ] SCRUM-98 *(30 min)* Optional: Prometheus `/metrics` and a Grafana dashboard
+- [ ] SCRUM-98 *(30 min)* Prometheus `/metrics` and a Grafana dashboard (`p2`)
+
+**Self-hosting** (added 2 Dec 2026; nobody edits `.env` or registers the GitHub App by hand, and the worker starts with the stack)
+- [ ] SCRUM-127 *(30 min)* ADR-0009: instance settings (GitHub App credentials, AI key) stored **encrypted in Postgres** with one `SECRETS_ENCRYPTION_KEY` from the env; env values win when set; key rotation; the one-time setup token. Updates `security.md` (App credentials no longer only in the env file)
+- [ ] SCRUM-128 *(1.5 h)* Encrypted instance settings store: `instance_settings` (not a tenant table), AES-GCM with `SECRETS_ENCRYPTION_KEY`, read by the API and the worker, never returned by the API. Failure paths: a wrong or missing key with encrypted values stored stops startup with a clear error that prints no values
+- [ ] SCRUM-129 *(1.5 h)* First-run setup API: while no workspace exists, a **setup token** is generated, stored as SHA-256 and printed once to the backend log; `GET /setup/status`; `POST /setup` (token required, throttled like login) creates the workspace and the first Admin and uses the token up in the same transaction; afterwards every setup route answers 404. Failure paths: a wrong, reused or missing token → 403, a second setup → 404, nothing written
+- [ ] SCRUM-130 *(2 h)* GitHub App **manifest flow**: Admin gets a manifest built from `SITE_ORIGIN` (webhook URL, setup URL, callback, permissions and events exactly as `security.md` allows, including ADR-0008's, OAuth during installation on) plus a single-use, session-bound state; GitHub's callback `code` is converted by a **worker job** (`POST /app-manifests/{code}/conversions`; the API never calls GitHub) and the App id, slug, client id and secret, webhook secret and private key are stored encrypted. Failure paths: replayed or foreign state → 403, expired code or failed conversion → shown on the page, an env-configured App → the flow is hidden
+- [ ] SCRUM-131 *(1 h)* Worker heartbeat + `GET /system/status` (Admin): worker last seen, migrations at head, GitHub App configured (from env or the store) and reachable, last valid webhook delivery, AI on or off. Failure paths: no heartbeat for 60 s → worker shown as down, with the command to start it
+- [ ] SCRUM-132 *(1 h)* `setup.sh`: checks Docker and the Compose plugin, asks only for the domain (or `localhost`), writes `.env` from `.env.example` with random secrets (database password, `SECRETS_ENCRYPTION_KEY`), `chmod 600`, starts the stack and prints the setup URL and where the token is. Refuses to overwrite an existing `.env`. Blocked by SCRUM-94
+- [ ] SCRUM-133 *(1 h)* `/setup` page: setup token, workspace name, first Admin; then a "Create GitHub App" step (form post to GitHub with the manifest, for a personal account or an organization) with its status; empty, loading and error states
+- [ ] SCRUM-134 *(1 h)* Settings → System status page (Admin): the items from `GET /system/status`, each with what to do when it's red; on `localhost`, explains that GitHub can't reach the webhook and that the reconcile sweep keeps status moving
+- [ ] SCRUM-135 *(1 h)* Integration: setup token (valid, wrong, reused, after setup), manifest state (replay, other session), conversion failure, settings decrypt with a wrong key, heartbeat stale → down; GitHub mocked with `respx`
+- [ ] SCRUM-136 *(45 min)* `docs/SELF_HOSTING.md` (clone → `./setup.sh` → browser), README link, guide §14.6 (`SECRETS_ENCRYPTION_KEY`), `.env.example`
+- [ ] SCRUM-95 *(30 min)* Production GitHub App created on the VPS instance through the manifest flow (SCRUM-130, 133); the `chmod 600` env file keeps only what `setup.sh` writes
 
 **Product polish**
 - [ ] SCRUM-99 *(1 h)* Dashboard: summary cards, env × app matrix, recent activity, pending approvals, failed deployments, dead jobs, success rate over a date range
@@ -328,6 +300,7 @@ Each Task carries its estimate in hours next to its key, *(1 h)*; each sprint he
 
 **Quality**
 - [ ] SCRUM-103 *(45 min)* Playwright E2E: login → request → approve → status updates → rollback UI
+- [ ] SCRUM-137 *(30 min)* Playwright E2E: connect repository wizard → setup pull request opened (GitHub mocked)
 - [ ] SCRUM-104 *(45 min)* Failure-path test sweep (GitHub timeout, lost webhook, duplicate webhook, rejected approval, unhealthy endpoint, rollback failure)
 - [ ] SCRUM-105 *(15 min)* Coverage report; Trivy report (secrets removed)
 
@@ -337,59 +310,7 @@ Each Task carries its estimate in hours next to its key, *(1 h)*; each sprint he
 - [ ] SCRUM-108 *(45 min)* Screenshots and a 3–5 minute walkthrough video (approvals, failure, AI, rollback)
 - [ ] SCRUM-109 *(30 min)* Rehearse the [demo script](DEVELOPMENT_LIFECYCLE.md#172-demo-script--10-minutes) twice on the live instance
 
-**Definition of done:** all [MVP acceptance criteria](#7-mvp-acceptance-checklist) are checked, and the live instance runs the full demo.
-
----
-
-### Sprint 7: Self-hosting setup (not scheduled) → `v1.1.0`
-**Goal:** anyone can clone ReleaseGuard and run their own instance without editing `.env` or registering the GitHub App by hand. The worker starts with the stack; nobody sets it up separately.
-
-**Decision**
-- [ ] *(30 min)* ADR-0008: instance settings (GitHub App credentials, AI key) stored **encrypted in Postgres** with one `SECRETS_ENCRYPTION_KEY` from the env; env values win when set; key rotation; the one-time setup token. Updates `security.md` (App credentials no longer only in the env file)
-
-**Backend and worker**
-- [ ] *(1.5 h)* Encrypted instance settings store: `instance_settings` (not a tenant table), AES-GCM with `SECRETS_ENCRYPTION_KEY`, read by the API and the worker, never returned by the API. Failure paths: a wrong or missing key with encrypted values stored stops startup with a clear error that prints no values
-- [ ] *(1.5 h)* First-run setup API: while no workspace exists, a **setup token** is generated, stored as SHA-256 and printed once to the backend log; `GET /setup/status`; `POST /setup` (token required, throttled like login) creates the workspace and the first Admin and uses the token up in the same transaction; afterwards every setup route answers 404. Failure paths: a wrong, reused or missing token → 403, a second setup → 404, nothing written
-- [ ] *(2 h)* GitHub App **manifest flow**: Admin gets a manifest built from `SITE_ORIGIN` (webhook URL, setup URL, callback, permissions and events exactly as `security.md` allows, OAuth during installation on) plus a single-use, session-bound state; GitHub's callback `code` is converted by a **worker job** (`POST /app-manifests/{code}/conversions`; the API never calls GitHub) and the App id, slug, client id and secret, webhook secret and private key are stored encrypted. Failure paths: replayed or foreign state → 403, expired code or failed conversion → shown on the page, an env-configured App → the flow is hidden
-- [ ] *(1 h)* Worker heartbeat + `GET /system/status` (Admin): worker last seen, migrations at head, GitHub App configured (from env or the store) and reachable, last valid webhook delivery, AI on or off. Failure paths: no heartbeat for 60 s → worker shown as down, with the command to start it
-
-**Infra**
-- [ ] *(1 h)* `setup.sh`: checks Docker and the Compose plugin, asks only for the domain (or `localhost`), writes `.env` from `.env.example` with random secrets (database password, `SECRETS_ENCRYPTION_KEY`), `chmod 600`, starts the stack and prints the setup URL and where the token is. Refuses to overwrite an existing `.env`. Blocked by SCRUM-94 (production Compose)
-
-**Frontend**
-- [ ] *(1 h)* `/setup` page: setup token, workspace name, first Admin; then a "Create GitHub App" step (form post to GitHub with the manifest, for a personal account or an organization) with its status; empty, loading and error states
-- [ ] *(1 h)* Settings → System status page (Admin): the items from `GET /system/status`, each with what to do when it's red; on `localhost`, explains that GitHub can't reach the webhook and that the reconcile sweep keeps status moving
-
-**Tests and docs**
-- [ ] *(1 h)* Integration: setup token (valid, wrong, reused, after setup), manifest state (replay, other session), conversion failure, settings decrypt with a wrong key, heartbeat stale → down; GitHub mocked with `respx`
-- [ ] *(45 min)* `docs/SELF_HOSTING.md` (clone → `./setup.sh` → browser), README link, guide §14.6 (`SECRETS_ENCRYPTION_KEY`), `.env.example`
-
-**Definition of done:** on a fresh server, `git clone` + `./setup.sh` + the browser wizard give a running instance with an Admin, a GitHub App and a green status page, with no hand-edited `.env` values beyond the domain.
-
----
-
-### Sprint 8: Connect repository (not scheduled) → `v1.2.0`
-**Goal:** any user connects their own repository from the UI and reaches a first successful deployment. ReleaseGuard only writes to the user's repository through a pull request that a person merges.
-
-**Decision**
-- [ ] *(30 min)* ADR-0009: GitHub App permissions for setup pull requests (Contents, Pull requests and Workflows write), **pull request only** (never a push to the default branch, enforced in the client and tested), no Administration; whether deploy keys are stored for the user (adds Secrets and Environments write) or stay a manual step. Updates `security.md` and the manifest from Sprint 7
-
-**Backend and worker**
-- [ ] *(1.5 h)* Workflow templates and renderer: the release-registration step for the user's CI workflow and a `deploy.yml` that follows the dispatch contract (the four inputs, `run-name: deploy-${{ inputs.deployment_id }}`, digest only, refuses any actor but the App's bot), for the deploy methods "SSH + Docker Compose" and "Custom" (a marked placeholder). Only validated values are rendered (repository, environment names, `SITE_ORIGIN`, audience, bot login). Failure paths: an environment name with `${{`, quotes or newlines is refused
-- [ ] *(2 h)* Setup pull request job `github.open_setup_pr` + `POST /applications/{id}/setup-pr` (202, audit `application.setup_pr_requested`): branch `releaseguard/setup`, the rendered files, one open pull request per application (a retry updates it), PR number and URL stored. Failure paths: missing permission → `needs_permission` with the link to accept it, the branch equals the default branch → refused, GitHub error → retried then shown
-- [ ] *(1 h)* Health URL **Test** button: `POST /environments/{id}/health/test` enqueues one check through the SSRF guard; the result (status code, time, error) is stored and shown. Failure paths: a private address → refused with the reason, timeout, redirect refused. Blocked by SCRUM-67, SCRUM-68
-- [ ] *(1.5 h)* Connection checklist `GET /applications/{id}/connection`, built only from data ReleaseGuard has: App installed and the repository in the synced list (SCRUM-114), `repository_id` filled, setup pull request open or merged (refreshed by a worker job, so no new webhook events), first release registered, each environment's health URL and last test, first deployment succeeded. A failed deployment's known `deploy.yml` error points to the guide step that fixes it
-
-**Frontend**
-- [ ] *(2 h)* Connect repository wizard on the application: connect GitHub → pick the repository → environments and health URLs (with Test) → deploy method → open the setup pull request. Manual steps (the deploy target's secrets) as numbered steps with copy buttons and bash and PowerShell tabs; empty, loading, error and permission-denied states
-- [ ] *(1 h)* The live checklist on the application page, green as each item happens, with the fix for each red item
-- [ ] *(2 h)* Optional, if ADR-0009 says so: deploy key generated in the browser (ed25519), the private key stored as the environment's secret by the worker, only the public key shown to paste on the server
-
-**Tests and docs**
-- [ ] *(1.5 h)* Integration and E2E: renderer refuses unsafe names, the setup job never pushes to the default branch, retry reuses the open pull request, missing permission, checklist states; Playwright: wizard → pull request opened (GitHub mocked)
-- [ ] *(1 h)* `docs/CONNECT_YOUR_REPOSITORY.md`: the contract (App installed, CI registration, `deploy.yml` inputs and `run-name`, digest only, actor check, environments, health URLs), rendered from the same templates as the UI, with TaskFlow linked as one working example
-
-**Definition of done:** a user with a fresh repository of their own connects it from the UI, merges the setup pull request, pushes once and sees a release registered and a first deployment succeed, without reading the TaskFlow docs.
+**Definition of done:** all [MVP acceptance criteria](#7-mvp-acceptance-checklist) are checked, and the live instance runs the full demo. On a fresh server, `git clone` + `./setup.sh` + the browser wizard give a running instance with an Admin, a GitHub App and a green status page, with no hand-edited `.env` values beyond the domain.
 
 ---
 
@@ -401,22 +322,21 @@ Jira project **`SCRUM`** is the only work tracker (one board sprint plus one Epi
 ### How the work flows
 1. **All sprints are planned once, up front.** Every sprint's Epic, its Tasks (one per checkbox below) and its board sprint are created in Jira in a single approved pass. Each key is written next to its checkbox.
 2. **Sprints run one at a time.** Only the current board sprint is active; the rest wait in the *future* state.
-3. **Every day, Claude plans the day.** In the first session of each new date, Claude picks about a day's worth of unblocked Tasks from the active sprint, labels them `today` in Jira (JQL `project = SCRUM AND labels = today`) and rewrites the "Today" block below.
+3. **Every day, Claude plans the day.** In the first session of each new date, Claude picks the next unblocked Tasks of the active sprint in dependency order (no hour target), labels them `today` in Jira (JQL `project = SCRUM AND labels = today`) and rewrites the "Today" block below.
 4. **Each Task starts in plan mode.** The developer opens a Task in plan mode; Claude writes the plan, and the Task moves to *In Progress* once the plan is approved.
 5. **Git per Task:** one branch and one PR per Task, branched from `main` (never stacked on another Task branch). When the developer asks to complete several Tasks in bulk, they share one branch and one PR that lists every key. Claude commits after each working step, reviews before the first push, and opens the PR once the Task is done; the developer rebase-merges by hand (Claude never merges). Full steps in [`git-workflow.md`](../.claude/rules/git-workflow.md#task-lifecycle).
-6. **Done is automatic.** Claude ticks the Task's checkbox inside its own PR (`main` is protected), then moves the Task to *Done* as soon as it passes `/dod-check` and the PR is merged. When the sprint's last Task is Done, Claude closes the Epic and the board sprint, starts the next sprint, and drafts the retro.
+6. **Done is automatic.** Claude ticks the Task's checkbox inside its own PR (`main` is protected), then moves the Task to *Done* as soon as it passes `/dod-check` and the PR is merged. When the sprint's last Task is Done, Claude closes the Epic and the board sprint, starts the next sprint, records both real dates in [§3](#3-sprint-dates), and drafts the retro.
 
 ### Today
 <!-- Claude rewrites this block in the first session of each day (jira-workflow.md §1), keys only, no prose. -->
-- **Date:** Tue 1 Dec 2026 (timetable: Sprint 5; actual: **Sprint 2 still open, about 2 days behind**)
+- **Date:** Wed 2 Dec 2026 (Sprint 2, started Sat 28 Nov)
 - **Now:** bulk SCRUM-39 → 40 → 38 in the TaskFlow repo (branch `feat/SCRUM-38-40-ci-deploy`; ReleaseGuard side `chore/SCRUM-38-40-taskflow-deploy`). SCRUM-48 → 50 merged ([#32](https://github.com/hamdounisabri1/releaseguard/pull/32)), SCRUM-35 merged (taskflow#1)
 - **Done since the last plan:** SCRUM-36, 41, 43, 37 (bulk [#26](https://github.com/hamdounisabri1/releaseguard/pull/26), merged 30 Nov; Jira Done pending, the API token returns 401) · Sprint 1 close [#25](https://github.com/hamdounisabri1/releaseguard/pull/25) and graphify [#24](https://github.com/hamdounisabri1/releaseguard/pull/24) merged 28 Nov
 - **Today's Tasks (bulk, TaskFlow repo):** SCRUM-39 deploy target (Compose per environment over SSH on the VPS) → SCRUM-40 `deploy.yml` → SCRUM-38 `ci.yml` (Trivy, GHCR, OIDC registration)
 - **Done today (bulk PR, open):** SCRUM-42 state machine (`deployment_service`: transitions, events, audit, follow-up jobs) · SCRUM-44 GitHub App client (App JWT, cached installation tokens, bounded retries) and the dispatch job (no double dispatch) · SCRUM-45 `POST /github/webhooks` (HMAC before parsing, delivery idempotency, exact run matching, no backwards moves) · SCRUM-47 reconcile sweep (lost webhooks recovered from the API, `run_not_found` after the dispatch timeout) · SCRUM-46 auto-deploy on release and `POST /deployments` (promotion evidence; Verifying → Succeeded placeholder) · SCRUM-52 · SCRUM-51 · SCRUM-53 · SCRUM-35 · SCRUM-48 · SCRUM-49 · SCRUM-50 · SCRUM-39 · SCRUM-40 · SCRUM-38
 - **Carried over:** all of Sprint 2 except SCRUM-36, 37, 41, 43
-- **Blocked:** Jira writes (`jira.py` and the MCP server return 401: refresh `JIRA_API_TOKEN`). The GitHub App dev channel and webhook secret ([GITHUB_APP_SETUP.md](GITHUB_APP_SETUP.md)) are needed for the manual dispatch → webhook smoke test, not for the automated tests (GitHub is mocked)
-- **Next:** this bulk PR → SCRUM-113 → repository picker SCRUM-114 → 115 → 116 (bulk) → TaskFlow repo Tasks (35 merge, 38, 39, 40) → close → `v0.2.0`
-- **Schedule:** **behind**: MVP is Wed 2 Dec 20:00 and Sprints 3–6 (about 38 h) remain after Sprint 2. Apply the [cut list](#6-buffer-risks-and-cut-list) at the 13:00 scope check, in order, and never cut the "never cut" items
+- **Blocked:** the GitHub App dev channel and webhook secret ([GITHUB_APP_SETUP.md](GITHUB_APP_SETUP.md)) are needed for the manual dispatch → webhook smoke test, not for the automated tests (GitHub is mocked)
+- **Next:** SCRUM-113 → repository picker SCRUM-114 → 115 → 116 (bulk) → connect repository SCRUM-117 → 125 → close → `v0.2.0`
 
 ### Labels
 | Group | Labels |
@@ -424,44 +344,33 @@ Jira project **`SCRUM`** is the only work tracker (one board sprint plus one Epi
 | Area | `area:api` `area:web` `area:worker` `area:db` `area:github` `area:ai` `area:infra` `area:docs` |
 | Type | `type:feature` `type:bug` `type:chore` `type:test` `type:spike` |
 | Sprint | `sprint:0` … `sprint:6` |
-| Priority | `p0` (MVP-critical) · `p1` (MVP) · `p2` (stretch / cut first) |
+| Priority | `p0` (MVP-critical) · `p1` (MVP) · `p2` (nice to have, done last in its sprint) |
 
 ### Solo cadence
 | When | What | Time |
 |---|---|---|
 | Once, before Sprint 1 | Up-front planning: review and approve every sprint's Tasks, then Claude creates them in Jira | 1–2 h |
-| Daily, 09:00 (first session) | Claude picks today's Tasks (`today` label, about 10 h of estimates, following the [timetable](#daily-timetable)) and updates the "Today" block; you confirm or swap | 5 min |
-| Per Task or time block | Start it in plan mode, approve the plan, build; one bulk PR per time block; Claude marks it Done when `/dod-check` passes | its estimate |
-| 13:00 and 17:00 each day | Scope check against the timetable: a block more than 30 min over? Use the day's buffer; if none is left, apply the cut list now | 5 min |
-| Sprint end (last 15 min of the sprint day) | Claude closes the sprint when its last Task is Done and starts the next at once; you demo to yourself (record it), tag `v0.N.0`, review the retro draft | 15 min |
+| First session of each day | Claude picks the next unblocked Tasks (`today` label, dependency order) and updates the "Today" block; you confirm or swap | 5 min |
+| Per Task or bulk run | Start it in plan mode, approve the plan, build; Claude marks it Done when `/dod-check` passes and the PR is merged | its size |
+| Sprint end (when its last Task is Done) | Claude closes the sprint, starts the next at once and records both real dates; you demo to yourself (record it), tag `v0.N.0`, review the retro draft | 15 min |
 
 ---
 
-## 6. Buffer, risks and cut list
-
-### Buffer
-About **5.25 h** (7.5%) in total: Thu 1.5 h, Fri 1.75 h, Sun 15 min, Mon 1 h, Tue 45 min; Sat and Wed have none (see the [timetable](#daily-timetable)). Buffer rolls forward because the next sprint starts as soon as the current one closes. Leftover time goes to SCRUM-98 (only if everything else is done), tests and docs, **not** to new features.
+## 6. Risks and non-negotiables
 
 ### Top delivery risks
 | Risk | Early signal | Response |
 |---|---|---|
-| GitHub App and webhook setup takes longer than planned | S2 (Sat 28 Nov) 17:15 with no release registered | Release registration (OIDC) doesn't depend on webhooks; until webhooks work, the reconcile sweep reads run status from the API |
-| S2 is the heaviest sprint (worker, GitHub App, OIDC, webhooks, state machine) and has no buffer | S2 (Sat 28 Nov) 17:15 with no run dispatched | Move manual `POST /releases` and the GitHub integration settings page to S3; keep the dispatch → webhook → timeline path |
-| Deploy target for TaskFlow is unclear | S2 (Sat 28 Nov) 11:00 | Use the same VPS with separate compose projects per environment (`taskflow-dev/staging/prod`) |
-| Hour estimates are too optimistic | A time block runs more than 30 min over, or a sprint is still open at 20:00 | Spend the day's buffer first; then apply the cut list in order; don't compress approval-engine work |
-| AI output quality is poor | S5 (Tue 1 Dec) 16:45 | Narrow the input to the failed step's excerpt; add few-shot examples; keep the schema strict |
-| VPS and TLS problems | S6 (Wed 2 Dec) 13:00 | Fall back to the provider's default domain; Caddy handles certificates |
+| GitHub App and webhook setup is harder than expected | No release registered after the GitHub Tasks of S2 merge | Release registration (OIDC) doesn't depend on webhooks; until webhooks work, the reconcile sweep reads run status from the API |
+| S2 is the heaviest sprint (worker, GitHub App, OIDC, webhooks, state machine, repository picker, connect repository) | No run dispatched once the dispatch Tasks merge | Keep the dispatch → webhook → timeline path working first; the connect-repository Tasks build on it |
+| Deploy target for TaskFlow is unclear | SCRUM-39 open questions | Use the same VPS with separate compose projects per environment (`taskflow-dev/staging/prod`) |
+| A Task turns out much bigger than its size | It needs more than one PR | Split it into new Tasks in the same sprint (`jira-workflow.md` §3) instead of growing the PR; never thin out approval-engine work |
+| Setup pull requests need broader GitHub App permissions | ADR-0008 review | Pull request only, never a push to the default branch, no Administration; deploy keys stay manual unless the ADR accepts Secrets write |
+| AI output quality is poor | First real analyses in S5 | Narrow the input to the failed step's excerpt; add few-shot examples; keep the schema strict |
+| VPS and TLS problems | First deploy in S6 | Fall back to the provider's default domain; Caddy handles certificates |
 
-### Cut list (apply in this order if the schedule slips)
-1. `compare_deployment_failures()`: historical AI comparison
-2. Prometheus and Grafana monitoring
-3. Dashboard success-rate chart (keep the cards and tables)
-4. Minimum-reviewer-count policy (keep single approval and the self-approval rule)
-5. AI release notes (keep failure analysis)
-6. Rollback approval policy (keep manual rollback with confirmation and reason)
-7. Manual release registration (keep OIDC registration from CI)
-
-**Never cut:** real GitHub Actions integration, digest-based deployment, backend RBAC and workspace isolation, the approval gate, the single-active-deployment constraint, health verification, manual rollback, the audit trail, webhook signature validation, OIDC release verification, the reconcile and expiry sweeps, the SSRF guard, backups.
+### Non-negotiables
+There is no cut list: every Task is finished. These are never weakened to make a Task smaller: real GitHub Actions integration, digest-based deployment, backend RBAC and workspace isolation, the approval gate, the single-active-deployment constraint, health verification, manual rollback, the audit trail, webhook signature validation, OIDC release verification, the reconcile and expiry sweeps, the SSRF guard, backups, pull-request-only writes to a user's repository, and encrypted instance secrets.
 
 ---
 
@@ -477,6 +386,8 @@ About **5.25 h** (7.5%) in total: Thu 1.5 h, Fri 1.75 h, Sun 15 min, Mon 1 h, Tu
 - [ ] **AI:** a failure detail page shows a structured explanation based on sanitized failure evidence.
 - [ ] **Security:** workspace data is isolated, role checks run in the backend, and webhook signatures are validated.
 - [ ] **Delivery:** ReleaseGuard runs through Docker Compose on a reachable environment, with a documented setup and backup procedure.
+- [ ] **Connect repository:** a user connects their own repository from the UI, merges the setup pull request and reaches a first successful deployment, with each health URL tested from the UI.
+- [ ] **Self-hosting:** on a fresh server, `git clone` + `./setup.sh` + the browser wizard give a running instance with an Admin, a GitHub App and a green status page.
 
 | Criterion | Delivered in |
 |---|---|
@@ -487,3 +398,5 @@ About **5.25 h** (7.5%) in total: Thu 1.5 h, Fri 1.75 h, Sun 15 min, Mon 1 h, Tu
 | AI | S5 |
 | Security | S1–S3 (verified in S6) |
 | Delivery | S6 |
+| Connect repository | S2 (+ health URL Test in S4) |
+| Self-hosting | S6 |
