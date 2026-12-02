@@ -5,7 +5,7 @@ Next.js · FastAPI · PostgreSQL · Docker · GitHub Actions · AI-assisted fail
 
 ReleaseGuard is not a CI/CD engine. GitHub Actions builds and deploys. ReleaseGuard decides whether a release may proceed, records every approval, triggers the approved workflows, verifies health and coordinates rollback to a known-good image digest.
 
-> 🚧 **Status: Sprint 2 in progress.** Sprint 1 is done: sign-in with login throttling, roles and workspace isolation, applications and their three environments, and CI. Sprint 2 (releases and tracking) is under way. Target MVP `v1.0.0`: 2 Dec 2026 (compressed from 19 Feb 2027 on 25 Nov).
+> 🚧 **Status: Sprint 2 in progress.** Sprint 1 is done: sign-in with login throttling, roles and workspace isolation, applications and their three environments, and CI. Sprint 2 (releases and tracking) is under way. There is no deadline: each sprint runs until its Tasks are done, and the MVP `v1.0.0` ships when Sprint 6 closes.
 
 ## How it works
 
@@ -17,17 +17,17 @@ ReleaseGuard is not a CI/CD engine. GitHub Actions builds and deploys. ReleaseGu
 
 ## Roadmap
 
-| Sprint | Dates | Goal | Release |
-|---|---|---|---|
-| 0 Setup | 22–24 Nov 2026 | Repos, GitHub App, tooling, ADRs | none |
-| 1 Foundation ✅ | 26 – 27 Nov | Auth, RBAC, applications and environments, CI | `v0.1.0` |
-| 2 Releases and tracking (in progress) | 28 Nov | GitHub integration, OIDC releases, worker, webhooks, dev and staging deployments | `v0.2.0` |
-| 3 Approval engine | 29 Nov | Approval gate, production dispatch, concurrency | `v0.3.0` |
-| 4 Health and rollback | 30 Nov | Verification, health checks, rollback | `v0.4.0` |
-| 5 AI assistant | 1 Dec | Sanitized failure analysis | `v0.5.0` |
-| 6 Delivery and polish | 2 Dec 2026 | Production Docker setup, E2E tests, demo | `v1.0.0` |
-| 7 Self-hosting setup | not scheduled | Clone, one command, finish setup in the browser (first Admin, GitHub App from the UI, status page) | `v1.1.0` |
-| 8 Connect repository | not scheduled | Connect your own repository from the UI: setup pull request, health URL test, live checklist | `v1.2.0` |
+| Sprint | Started | Closed | Goal | Release |
+|---|---|---|---|---|
+| 0 Setup ✅ | 23 Nov 2026 | 24 Nov 2026 | Repos, GitHub App, tooling, ADRs | none |
+| 1 Foundation ✅ | 26 Nov 2026 | 28 Nov 2026 | Auth, RBAC, applications and environments, CI | `v0.1.0` |
+| 2 Releases and tracking (in progress) | 28 Nov 2026 | | GitHub integration, OIDC releases, worker, webhooks, dev and staging deployments, repository picker, connect your own repository from the UI (setup pull request, live checklist) | `v0.2.0` |
+| 3 Approval engine | | | Approval gate, production dispatch, concurrency | `v0.3.0` |
+| 4 Health and rollback | | | Verification, health checks, health URL test, rollback | `v0.4.0` |
+| 5 AI assistant | | | Sanitized failure analysis | `v0.5.0` |
+| 6 Delivery and polish | | | Production Docker setup, self-hosting (clone, one command, finish setup in the browser), E2E tests, demo | `v1.0.0` |
+
+Only real dates are recorded: a sprint starts when the previous one closes.
 
 The full checklist is in the [project plan](docs/PROJECT_PLAN.md). Work is tracked in the Jira project `SCRUM`.
 
@@ -36,7 +36,7 @@ The full checklist is in the [project plan](docs/PROJECT_PLAN.md). Work is track
 | Doc | Contents |
 |---|---|
 | [Development lifecycle guide](docs/DEVELOPMENT_LIFECYCLE.md) | Architecture, stack, data model, state machine, API, security, process |
-| [Project plan](docs/PROJECT_PLAN.md) | 6 sprints, milestones, cut list, MVP acceptance checklist |
+| [Project plan](docs/PROJECT_PLAN.md) | Sprints and their real dates, Task checklists, risks, MVP acceptance checklist |
 | [Architecture review](docs/ARCHITECTURE_REVIEW.md) + [ADRs](docs/adr/) | Design review of 23 Nov 2026 and the decisions it produced |
 | [Project specification (PDF)](docs/ReleaseGuard_Project_Specification.pdf) | The original spec |
 | [GitHub App setup](docs/GITHUB_APP_SETUP.md) | Registering the development and production GitHub Apps, verifying them, rotating keys |

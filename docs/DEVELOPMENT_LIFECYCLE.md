@@ -1048,7 +1048,7 @@ The team works in **vertical slices**. Each sprint ends with something working t
 
 ### 14.2 Branching, commits and versioning
 - **Trunk-based development.** `main` is always deployable and protected (PR plus green CI required). Both repos use the ruleset `protect-main` (PR required, rebase-merge only, no force-push or deletion, no bypass), applied by [`infra/github/setup-repo.sh`](../infra/README.md#github-repository-settings). Required status checks are added in Sprint 1, once CI exists.
-- Short-lived branches: `feat/<scope>-<short-desc>`, `fix/…`, `chore/…`, `docs/…`, `test/…`. Merge the same day.
+- Short-lived branches: `feat/<scope>-<short-desc>`, `fix/…`, `chore/…`, `docs/…`, `test/…`. Merge each one before the next Task starts.
 - **Conventional Commits:** `feat(api): block self-approval when policy enabled`. Scopes: `api`, `web`, `worker`, `db`, `github`, `ai`, `infra`, `docs`.
 - **Rebase-merge** PRs so `main` keeps every commit (linear history, no merge commits). Each commit is a Conventional Commit with the Jira key that builds and passes on its own; fixups are folded in with `--autosquash` before review.
 - **SemVer tags** for ReleaseGuard releases (`v0.1.0` at the end of Sprint 1, … `v1.0.0` at MVP). Generate the changelog from the commits.
@@ -1060,7 +1060,7 @@ An issue is **Ready** when it has:
 - acceptance criteria, including **failure paths**,
 - the affected areas (`api`, `web`, `db`, …) and any migration needs,
 - no unresolved dependencies,
-- a size small enough to finish in **≤ 2 h** (re-planned 25 Nov 2026; estimates are in `PROJECT_PLAN.md`).
+- a size of **≤ 2 h** (split anything bigger; sizes are in `PROJECT_PLAN.md`). Sizes describe the work; there is no deadline (since 2 Dec 2026).
 
 ### 14.4 Definition of Done (DoD)
 A change is **Done** when:
@@ -1252,16 +1252,16 @@ curl -fsS https://<host>/api/v1/healthz
 
 ## 16. Roadmap summary
 
-Six vertical slices. Each one ends in a working demo. Full detail: [PROJECT_PLAN.md](PROJECT_PLAN.md).
+Six vertical slices. Each one ends in a working demo. There are no planned dates: each sprint runs until its Tasks are done, and its real start and close are recorded in [PROJECT_PLAN.md §3](PROJECT_PLAN.md#3-sprint-dates), which has the full detail.
 
-| Phase | Days (compressed 25 Nov 2026) | Scope | Definition of done |
-|---|---|---|---|
-| 1. Foundation | 26–27 Nov | Next.js, FastAPI, Postgres, migrations, auth, workspace roles, app and env CRUD | A user can sign in, create an app and configure its environments |
-| 2. Releases and tracking | 28 Nov | OIDC release registration, `deploy.yml`, worker + jobs table, dispatch, webhooks, reconcile, state machine, history pages | A real CI run creates a release, and its dev and staging deployments are tracked live |
-| 3. Approval engine | 29 Nov | Environment policy, decisions, expiry and stale rules, production gate, audit UI | A production deployment cannot proceed without the required approval |
-| 4. Health and rollback | 30 Nov | Verification and scheduled HTTP checks, SSRF guard, env health, manual rollback | A failed or unhealthy release can be replaced by an earlier known-good artifact |
-| 5. AI assistant | 1 Dec | Sanitized log analysis, structured summaries, release notes, saved reports | A failed deployment shows a useful AI explanation without controlling operations |
-| 6. DevOps delivery | 2 Dec | Dockerization, CI for ReleaseGuard, test automation, Trivy, VPS deploy, backups, monitoring | The platform is deployed and the end-to-end demo is repeatable |
+| Phase | Scope | Definition of done |
+|---|---|---|
+| 1. Foundation | Next.js, FastAPI, Postgres, migrations, auth, workspace roles, app and env CRUD | A user can sign in, create an app and configure its environments |
+| 2. Releases and tracking | OIDC release registration, `deploy.yml`, worker + jobs table, dispatch, webhooks, reconcile, state machine, history pages, repository picker, connect repository (setup pull request, live checklist) | A real CI run creates a release, its dev and staging deployments are tracked live, and a user connects their own repository from the UI |
+| 3. Approval engine | Environment policy, decisions, expiry and stale rules, production gate, audit UI | A production deployment cannot proceed without the required approval |
+| 4. Health and rollback | Verification and scheduled HTTP checks, SSRF guard, health URL test, env health, manual rollback | A failed or unhealthy release can be replaced by an earlier known-good artifact |
+| 5. AI assistant | Sanitized log analysis, structured summaries, release notes, saved reports | A failed deployment shows a useful AI explanation without controlling operations |
+| 6. DevOps delivery | Dockerization, CI for ReleaseGuard, test automation, Trivy, VPS deploy, backups, monitoring, self-hosting setup (`setup.sh`, first-run wizard, GitHub App manifest flow, system status) | The platform is deployed, anyone can run their own instance from a clone, and the end-to-end demo is repeatable |
 
 ---
 
@@ -1332,8 +1332,8 @@ Use this **only after** the matching features are actually implemented. Remove a
 | Mutable image tag | A tag could later point to a different artifact | Store and deploy the **digest** |
 | False health signal | One request can fail because of a transient network issue | Timeout, threshold and consecutive-failure policy; keep deployment status separate from env health |
 | AI hallucination or sensitive log exposure | Wrong causes; logs may contain secrets | Sanitize and minimize logs; validate structured output; label hypotheses; AI is read-only |
-| Scope expansion | Kubernetes, multi-cloud and advanced strategies delay the core | Finish the end-to-end Docker + GitHub Actions MVP first; follow the cut list in the plan |
-| Solo bandwidth *(added)* | One person covers frontend, backend, DevOps and AI | Vertical slices, ~15% buffer per sprint, ordered cut list, demo at the end of each sprint |
+| Scope expansion | Kubernetes, multi-cloud and advanced strategies delay the core | Finish the end-to-end Docker + GitHub Actions MVP first; later extensions stay in the backlog |
+| Solo bandwidth *(added)* | One person covers frontend, backend, DevOps and AI | Vertical slices, Tasks of ≤ 2 h, no deadline (sprints close when done), demo at the end of each sprint |
 
 ---
 
