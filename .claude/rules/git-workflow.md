@@ -33,7 +33,7 @@ Pick the reviews from the changed paths (`git diff --name-only main...HEAD`). Th
 | 0 | Only `docs/**`, `*.md` or `.claude/**` process files | none, and a short `/dod-check` |
 | 1 | `frontend/**`, `infra/**`, tests only | `/code-review low` + `/dod-check` |
 | 2 | Any other backend or worker code | `/code-review medium` + `/dod-check` |
-| 3 | `services/{deployment,approval,auth,github,release}*`, `core/{webhooks,oidc,permissions,security}*`, `api/deps.py`, `api/v1/github*`, `repositories/**`, `alembic/versions/**`, `worker/handlers/**`, `.github/workflows/**`, the health-check SSRF guard, AI sanitizer | tier 2 + the `release-safety-reviewer` agent, plus `/security-review` when auth, sessions, OIDC, webhook HMAC, tokens, SSRF or the AI sanitizer changed |
+| 3 | `services/{deployment,approval,auth,github,release}*`, `core/{webhooks,oidc,permissions,security}*`, `api/deps.py`, `api/v1/github*`, `repositories/**`, `backend/migrations/versions/**`, `worker/handlers/**`, `.github/workflows/**`, the health-check SSRF guard, AI sanitizer | tier 2 + the `release-safety-reviewer` agent, plus `/security-review` when auth, sessions, OIDC, webhook HMAC, tokens, SSRF or the AI sanitizer changed |
 
 Always pass `/code-review` its level: with no level it reuses the last one typed. Review the combined diff once per PR (bulk included), not once per commit.
 
