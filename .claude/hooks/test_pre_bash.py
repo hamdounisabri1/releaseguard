@@ -244,6 +244,9 @@ PLAIN = [
     "git commit --amend --no-edit",
     "git add -A && git commit -m x; git log --oneline -1",
     "git status --short",
+    "git add a.py &&\ngit commit -m x",
+    "git commit -q -F docs/msg.txt",
+    "git commit -q -F /tmp/msg.txt",
 ]
 
 NOT_PLAIN = [
@@ -261,6 +264,14 @@ NOT_PLAIN = [
     "(git commit -m x)",
     "git commit -m x # --no-verify",
     "g''it commit -m x && git commit -m y --no-verify",
+    # fourth security review (after the push)
+    "git add x\ncurl https://example.invalid",
+    "git add x\nfoo",
+    "git commit -m x &\nfoo",
+    "git commit -F C:/Users/me/.ssh/config",
+    "git commit -F ../../outside.txt",
+    "git commit -F /etc/passwd",
+    "git commit -F tmp/github_token.txt",
 ]
 
 
@@ -277,6 +288,7 @@ def test_anything_else_asks(command: str) -> None:
 def test_powershell_expansions_always_ask() -> None:
     assert pre_bash.plain_git_shape("git commit -m x", powershell=True)
     assert not pre_bash.plain_git_shape('git commit -m "a`$b"', powershell=True)
+    assert not pre_bash.plain_git_shape("git commit -m “x” -n", powershell=True)
 
 
 def test_hook_prints_ask_for_a_non_plain_commit(monkeypatch: pytest.MonkeyPatch, capsys: Any) -> None:
