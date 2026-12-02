@@ -247,6 +247,7 @@ PLAIN = [
     "git add a.py &&\ngit commit -m x",
     "git commit -q -F docs/msg.txt",
     "git commit -q -F /tmp/msg.txt",
+    'cd "d:/PROJECTS/ReleaseGuard" && git commit -q -F C:/Users/me/AppData/Local/Temp/m.txt',
 ]
 
 NOT_PLAIN = [
@@ -272,6 +273,10 @@ NOT_PLAIN = [
     "git commit -F ../../outside.txt",
     "git commit -F /etc/passwd",
     "git commit -F tmp/github_token.txt",
+    "git commit -F /tmp/../etc/passwd",
+    "git commit -F C:msg.txt",
+    "cd /etc && git commit -F hostname",
+    "git commit -m x\rfoo",
 ]
 
 
