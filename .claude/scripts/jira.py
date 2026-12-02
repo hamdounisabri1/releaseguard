@@ -28,7 +28,7 @@ import sys
 import urllib.error
 import urllib.parse
 import urllib.request
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
@@ -38,6 +38,8 @@ PLAN = Path(__file__).resolve().parents[2] / "docs" / "PROJECT_PLAN.md"
 PLAN_LINE = re.compile(r"^- \[( |x)\] (SCRUM-\d+) \*\(([^)]*)\)\*", re.MULTILINE)
 SPRINT_FIELD = "customfield_10020"
 DESC_LIMIT = 900
+# Jira needs an end date on an active sprint; the project has no deadline, so it is nominal.
+NOMINAL_SPRINT_DAYS = 365
 
 
 class JiraError(Exception):
@@ -333,9 +335,12 @@ def cmd_today(jira: Jira, args: argparse.Namespace) -> int:
 
 
 def board_sprints(jira: Jira) -> tuple[dict[str, Any] | None, dict[str, Any] | None]:
-    """(active sprint, next future sprint) on the board."""
+    """(active sprint, next future sprint) on the board.
+
+    Future sprints have no planned dates, so the board's own order decides which is next.
+    """
     sprints = jira.call("GET", f"/rest/agile/1.0/board/{BOARD_ID}/sprint?state=active,future")
-    values = sorted(sprints.get("values", []), key=lambda s: s.get("startDate") or "")
+    values = sprints.get("values", [])
     active = next((s for s in values if s["state"] == "active"), None)
     nxt = next((s for s in values if s["state"] == "future"), None)
     return active, nxt
@@ -367,17 +372,20 @@ def cmd_sprint_close(jira: Jira, args: argparse.Namespace) -> int:
             "Epic Done",
         )[1],
     )
+    now = datetime.now(UTC)
     jira.call("POST", f"/rest/agile/1.0/sprint/{active['id']}", {"state": "closed"})
-    print(f"sprint '{active['name']}' closed")
+    # Real dates, for plan §3, the sprint headings and the retro (jira-workflow.md §4).
+    print(f"sprint '{active['name']}' closed {now:%a %d %b %Y %H:%M} UTC")
     if nxt:
-        now = datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%S.000Z")
-        start = max(nxt.get("startDate") or now, now)
+        fmt = "%Y-%m-%dT%H:%M:%S.000Z"
+        end = now + timedelta(days=NOMINAL_SPRINT_DAYS)
         jira.call(
             "POST",
             f"/rest/agile/1.0/sprint/{nxt['id']}",
-            {"state": "active", "startDate": start, "endDate": nxt.get("endDate")},
+            {"state": "active", "startDate": now.strftime(fmt), "endDate": end.strftime(fmt)},
         )
-        print(f"sprint '{nxt['name']}' started")
+        when = f"{now:%a %d %b %Y %H:%M} UTC"
+        print(f"sprint '{nxt['name']}' started {when} (end date nominal, not a deadline)")
     return rc
 
 

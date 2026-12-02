@@ -48,6 +48,8 @@ class FakeJira:
         self.calls: list[tuple[str, str, Any]] = []
         self.fail = fail or set()
         self.today = today or []
+        self.sprints: list[dict[str, Any]] = []
+        self.sprint_issues: list[dict[str, Any]] | None = None
 
     def __call__(self, req: Any, timeout: int = 0) -> FakeResp:
         method, path = req.get_method(), req.full_url.removeprefix(ENV["JIRA_URL"])
@@ -57,6 +59,10 @@ class FakeJira:
             raise urllib.error.HTTPError(req.full_url, 400, "bad", {}, None)  # type: ignore[arg-type]
         if path.endswith("/transitions") and method == "GET":
             out: Any = TRANSITIONS
+        elif "/board/" in path and path.split("?")[0].endswith("/sprint"):
+            out = {"values": self.sprints}
+        elif path.startswith("/rest/api/3/search/jql") and self.sprint_issues is not None:
+            out = {"issues": self.sprint_issues}
         elif path.startswith("/rest/api/3/search/jql"):
             out = {"issues": [{"key": k, "fields": {"labels": ["today"]}} for k in self.today]}
         else:
@@ -211,3 +217,49 @@ def test_unauthenticated_error_hints_at_the_token(fake: FakeJira, capsys: Any) -
     jira.urllib.request.urlopen = not_found  # fixture's monkeypatch restores it
     jira.main(["done", "SCRUM-27"])
     assert "HTTP 404 (check JIRA_API_TOKEN)" in capsys.readouterr().out
+
+
+def _issue(key: str, category: str) -> dict[str, Any]:
+    status = {"statusCategory": {"key": category}}
+    return {"key": key, "fields": {"status": status, "parent": {"key": "SCRUM-13"}}}
+
+
+UNDATED = [
+    {"id": 6, "state": "active", "name": "Sprint 2", "startDate": "2026-11-28T10:52:00.000Z"},
+    {"id": 7, "state": "future", "name": "Sprint 3"},
+    {"id": 8, "state": "future", "name": "Sprint 4"},
+]
+
+
+def test_board_sprints_keeps_board_order_for_undated_sprints(fake: FakeJira) -> None:
+    # A dated sprint later on the board must not jump ahead of the undated next one.
+    dated = {"id": 9, "state": "future", "name": "Sprint 5", "startDate": "2020-01-01T00:00:00.000Z"}
+    fake.sprints = [*UNDATED, dated]
+    active, nxt = jira.board_sprints(jira.Jira())
+    assert active and active["id"] == 6
+    assert nxt and nxt["id"] == 7
+
+
+def test_sprint_close_starts_next_now_with_nominal_end_and_prints_dates(
+    fake: FakeJira, capsys: Any
+) -> None:
+    fake.sprints = UNDATED
+    fake.sprint_issues = [_issue("SCRUM-35", "done")]
+    assert jira.main(["sprint-close"]) == 0
+    out = capsys.readouterr().out
+    assert "sprint 'Sprint 2' closed " in out and " UTC" in out
+    assert "sprint 'Sprint 3' started " in out and "not a deadline" in out
+    start = next(c[2] for c in fake.calls if c[1] == "/rest/agile/1.0/sprint/7")
+    assert start["state"] == "active"
+    begin = jira.datetime.strptime(start["startDate"], "%Y-%m-%dT%H:%M:%S.000Z")
+    end = jira.datetime.strptime(start["endDate"], "%Y-%m-%dT%H:%M:%S.000Z")
+    assert (end - begin).days == jira.NOMINAL_SPRINT_DAYS
+
+
+def test_sprint_close_changes_nothing_while_a_task_is_open(fake: FakeJira, capsys: Any) -> None:
+    fake.sprints = UNDATED
+    fake.sprint_issues = [_issue("SCRUM-35", "done"), _issue("SCRUM-117", "new")]
+    assert jira.main(["sprint-close"]) == 0
+    assert "still open: SCRUM-117" in capsys.readouterr().out
+    writes = [c for c in fake.calls if c[0] != "GET" and "/search/" not in c[1]]
+    assert writes == []
