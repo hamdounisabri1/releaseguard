@@ -2,7 +2,7 @@
 
 ## Branches and commits
 - Trunk-based. `main` is protected on both repos (ruleset `protect-main`: PR required, rebase-merge only, no bypass; see `infra/README.md`), so a direct push fails with GH013. Never commit to `main`.
-- One Task = one branch = one PR, from an up-to-date `main`, merged the same day: `feat/SCRUM-12-approval-gate` (also `fix/`, `chore/`, `docs/`, `test/`). **Bulk** (the user names several Tasks to finish together): one branch `<type>/SCRUM-<first>-<last>-<desc>`, one PR whose title lists every key, one commit per Task, no push until the whole set is done. Run it with `/bulk`: `task.py start --plan` saves the approved plan read-only (never edit it), and each Task is built by its own fresh `task-builder` agent, whose commit carries a `Bulk-Task: <key>` trailer that `task.py status` counts.
+- One Task = one branch = one PR, from an up-to-date `main`, short-lived (merged before the next Task starts): `feat/SCRUM-12-approval-gate` (also `fix/`, `chore/`, `docs/`, `test/`). **Bulk** (the user names several Tasks to finish together): one branch `<type>/SCRUM-<first>-<last>-<desc>`, one PR whose title lists every key, one commit per Task, no push until the whole set is done. Run it with `/bulk`: `task.py start --plan` saves the approved plan read-only (never edit it), and each Task is built by its own fresh `task-builder` agent, whose commit carries a `Bulk-Task: <key>` trailer that `task.py status` counts.
 - **Never stack Task PRs.** Rebase-merge re-creates the lower PR's commits with new SHAs, so a stacked branch conflicts. If a stack exists: `git rebase --onto origin/main <old-tip> <next-branch>`, then `git push --force-with-lease`.
 - **Rebase-merge keeps every commit on `main`**, so each one is a real step that builds and passes on its own: a Conventional Commit with a scope (`api`, `web`, `worker`, `db`, `github`, `ai`, `infra`, `docs`) and the Jira key, for example `feat(api): SCRUM-12 block self-approval when policy enabled`. No `wip` or `fix typo` commits: fold follow-ups in with `git commit --fixup <sha>` and `GIT_SEQUENCE_EDITOR=: git rebase -i --autosquash origin/main`. Rebase onto `origin/main` when the branch falls behind.
 - **Commit on demand:** when the user asks for a commit or push, do it right away (check `git diff --staged` for secrets first; if on `main`, create the Task branch first).
@@ -52,7 +52,7 @@ Always pass `/code-review` its level: with no level it reuses the last one typed
 
 ## Decisions and scope
 - Record significant technical decisions as ADRs (`/new-adr` → `docs/adr/NNNN-title.md`).
-- Don't add out-of-scope v1 features (Kubernetes, other CI providers, canary or blue-green, automatic rollback, a policy language). If the schedule slips, apply the **cut list** in `docs/PROJECT_PLAN.md` §6 in order, and never cut the items on its "never cut" list.
+- Don't add out-of-scope v1 features (Kubernetes, other CI providers, canary or blue-green, automatic rollback, a policy language). There is no deadline and no cut list: never weaken the **non-negotiables** in `docs/PROJECT_PLAN.md` §6 to make a Task smaller.
 
 ## Lessons learned
 - **Delete a Task's local branch the moment its PR shows `MERGED`.** Why: a stale `feat/SCRUM-28-login-page` was pushed after its rebase-merge, which restored it on GitHub and opened duplicate PR #21 with conflicts. (2026-11-27, PR #21) Enforced by `task.py finish` and the `pre_bash.py` push block.
