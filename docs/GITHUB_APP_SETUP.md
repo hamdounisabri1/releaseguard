@@ -13,7 +13,7 @@ Design background: [guide §10.4](DEVELOPMENT_LIFECYCLE.md#104-github-app), [`se
 
 | Setting | Value | Why |
 |---|---|---|
-| Repository permissions | **Actions: Read and write** · **Contents: Read-only** · **Metadata: Read-only** | Dispatch `deploy.yml`, read runs and job logs, read the workflow file. Metadata is mandatory |
+| Repository permissions | **Actions: Read and write** · **Contents: Read and write** · **Pull requests: Read and write** · **Workflows: Read and write** · **Metadata: Read-only** | Dispatch `deploy.yml`, read runs and job logs, read the workflow file. Contents, Pull requests and Workflows write will be used only by the setup pull request job's repository-scoped token (SCRUM-119), enforced in code ([ADR-0008](adr/0008-github-app-permissions-for-setup-pull-requests.md)). No Administration, Secrets or Environments. Metadata is mandatory |
 | Organization and account permissions | **None** | |
 | Subscribed events | **Workflow run** only | Status sync. No `push`, `deployment` or `check_run` |
 | Where it can be installed | **Only on this account** | |
@@ -59,7 +59,7 @@ Go to **Settings → Developer settings → GitHub Apps → New GitHub App** (<h
 | Webhook URL | the smee channel URL from step 1 |
 | Webhook secret | the value from step 2 |
 | SSL verification | **Enabled** |
-| Repository permissions | Actions **Read and write**, Contents **Read-only**, Metadata **Read-only** (preselected). Everything else **No access** |
+| Repository permissions | Actions **Read and write**, Contents **Read and write**, Pull requests **Read and write**, Workflows **Read and write**, Metadata **Read-only** (preselected). Everything else **No access** |
 | Organization permissions | all **No access** |
 | Account permissions | all **No access** |
 | Subscribe to events | **Workflow run** only (the checkbox appears once Actions is selected) |
@@ -117,7 +117,7 @@ Use forward slashes in the path. Close the terminal from step 2.
    Expected output, exactly:
 
    ```json
-   {"events":["workflow_run"],"permissions":{"actions":"write","contents":"read","metadata":"read"}}
+   {"events":["workflow_run"],"permissions":{"actions":"write","contents":"write","metadata":"read","pull_requests":"write","workflows":"write"}}
    ```
 
    Any extra key in `permissions` or `events` fails the check: edit the App (**Permissions & events**) and remove it.
@@ -125,6 +125,17 @@ Use forward slashes in the path. Close the terminal from step 2.
 3. **Nothing leaked into the repo:** `git status` is clean apart from intended changes, `git ls-files '*.pem'` prints nothing, and the pre-commit gitleaks hook passes on every commit. For a full-history scan on demand, use a gitleaks binary: `gitleaks git --redact .`.
 4. **Connect proves ownership:** Settings → GitHub → **Connect GitHub** → install on `taskflow` → **Authorize**. The page shows "Checking with GitHub", then **Connected** with your account. Installing on an organization needs you to be an admin of every repository you select; otherwise it ends "Couldn't be verified". Opening `http://localhost:3000/settings/github?installation_id=1` by hand links nothing (the page says the link didn't come from a Connect started here). If GitHub returns without `state` or `code`, check that OAuth during installation is checked and that the Callback URL is the Settings page.
 5. **Webhook reaches your machine:** follow [Run the webhook tunnel → Verify](#verify-a-real-delivery). Note that **Recent deliveries** shows a green tick (smee.io answered 200) whether or not anything on your machine received the event; only the receiver's log proves it arrived.
+
+## Grant the setup pull request permissions (by hand until SCRUM-130)
+
+An App created before ADR-0008 has the old permissions. Until the manifest flow requests them, change them by hand:
+
+**Do not accept the new permissions on the installation before SCRUM-119 is merged:** nothing needs them yet, and they widen what a leaked key can do.
+
+1. GitHub → Settings → Developer settings → GitHub Apps → your development App → **Permissions & events**.
+2. Set Contents, Pull requests and Workflows to **Read and write**. Leave Administration, Secrets and Environments at **No access**. Save.
+3. GitHub emails the installation's owner and shows a banner. Open <https://github.com/settings/installations> → **Configure** next to the App → **Review request** → **Accept new permissions**. Until you do, the installation token keeps the old permissions: dispatch and webhooks still work, and the setup pull request job reports `needs_permission` and writes nothing.
+4. Check with [Verify](#verify) step 1.
 
 ## Run the webhook tunnel
 

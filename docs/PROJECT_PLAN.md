@@ -86,7 +86,7 @@ Each Task carries its size in hours next to its key, *(1 h)*. Each sprint headin
 ### Sprint 0: Setup (Mon 23 – Tue 24 Nov 2026) · Epic SCRUM-5 ✓
 - [x] SCRUM-6 Create the `releaseguard` repo (monorepo layout per [section 5.6 of the guide](DEVELOPMENT_LIFECYCLE.md#56-repository-layout)) and a separate `taskflow` repo
 - [x] SCRUM-7 Protect `main` (ruleset `protect-main`, [infra/README.md](../infra/README.md#github-repository-settings)), add PR template, labels, and the Jira `SCRUM` board with the Sprint 0 Epic (the Epics, Tasks and board sprints for Sprints 1–6 are then created up front in one pass; see [§5](#5-work-tracking))
-- [x] SCRUM-8 Register a **development GitHub App** (Actions: read/write, Contents: read, Metadata: read; webhook event `workflow_run` only). Steps: [GITHUB_APP_SETUP.md](GITHUB_APP_SETUP.md)
+- [x] SCRUM-8 Register a **development GitHub App** (Actions: read/write, Contents: read, Metadata: read at the time; ADR-0008 later added Contents, Pull requests and Workflows write; webhook event `workflow_run` only). Steps: [GITHUB_APP_SETUP.md](GITHUB_APP_SETUP.md)
 - [x] SCRUM-9 Set up a webhook tunnel (smee.io or cloudflared). *smee.io chosen; runbook in [GITHUB_APP_SETUP.md](GITHUB_APP_SETUP.md#run-the-webhook-tunnel).*
 - [x] SCRUM-10 `pre-commit` with Ruff, ESLint, Prettier and gitleaks; `.editorconfig`; `.env.example`
 - [x] SCRUM-11 Write ADR-0001 (modular monolith) and ADR-0002 (deploy by digest). *Drafted 23 Nov in [docs/adr/](adr/) together with ADRs 0003–0007 from the architecture review; final review 24 Nov.*
@@ -165,7 +165,7 @@ Each Task carries its size in hours next to its key, *(1 h)*. Each sprint headin
 - [ ] SCRUM-122 *(1 h)* The live checklist on the application page, green as each item happens, with the fix for each red item
 - [ ] SCRUM-123 *(1 h)* Integration: renderer refuses unsafe names, the setup job never pushes to the default branch, retry reuses the open pull request, missing permission, checklist states (GitHub mocked; the Playwright path is SCRUM-137)
 - [ ] SCRUM-124 *(1 h)* `docs/CONNECT_YOUR_REPOSITORY.md`: the contract (App installed, CI registration, `deploy.yml` inputs and `run-name`, digest only, actor check, environments, health URLs), rendered from the same templates as the UI, with TaskFlow linked as one working example
-- [ ] SCRUM-125 *(2 h)* Optional (`p2`), if ADR-0008 says so: deploy key generated in the browser (ed25519), the private key stored as the environment's secret by the worker, only the public key shown to paste on the server
+- [ ] SCRUM-125 *(2 h)* *dropped (ADR-0008: deploy keys stay manual)*. Was optional (`p2`), if ADR-0008 says so: deploy key generated in the browser (ed25519), the private key stored as the environment's secret by the worker, only the public key shown to paste on the server
 
 **Tests**
 - [x] SCRUM-51 *(15 min)* Unit: every allowed transition plus every forbidden pair
@@ -365,7 +365,7 @@ Jira project **`SCRUM`** is the only work tracker (one board sprint plus one Epi
 | S2 is the heaviest sprint (worker, GitHub App, OIDC, webhooks, state machine, repository picker, connect repository) | No run dispatched once the dispatch Tasks merge | Keep the dispatch → webhook → timeline path working first; the connect-repository Tasks build on it |
 | Deploy target for TaskFlow is unclear | SCRUM-39 open questions | Use the same VPS with separate compose projects per environment (`taskflow-dev/staging/prod`) |
 | A Task turns out much bigger than its size | It needs more than one PR | Split it into new Tasks in the same sprint (`jira-workflow.md` §3) instead of growing the PR; never thin out approval-engine work |
-| Setup pull requests need broader GitHub App permissions | ADR-0008 review | Pull request only, never a push to the default branch, no Administration; deploy keys stay manual unless the ADR accepts Secrets write |
+| Setup pull requests need broader GitHub App permissions | ADR-0008 (accepted) | Pull request only, never a push to the default branch, no Administration; deploy keys stay manual (no Secrets write) |
 | AI output quality is poor | First real analyses in S5 | Narrow the input to the failed step's excerpt; add few-shot examples; keep the schema strict |
 | VPS and TLS problems | First deploy in S6 | Fall back to the provider's default domain; Caddy handles certificates |
 
