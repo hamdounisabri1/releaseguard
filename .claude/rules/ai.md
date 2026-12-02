@@ -16,7 +16,7 @@ paths:
 
 ## AIService
 - Everything goes through `AIService` (provider adapter chosen by `AI_PROVIDER` and `AI_MODEL`). No direct provider SDK calls elsewhere.
-- Methods: `analyze_deployment_failure`, `summarize_pipeline_logs`, `generate_release_notes`, and (stretch, first on the cut list) `compare_deployment_failures`.
+- Methods: `analyze_deployment_failure`, `summarize_pipeline_logs`, `generate_release_notes`, and (`p2`, SCRUM-85) `compare_deployment_failures`.
 - If the provider is Claude, load the **`claude-api`** skill before writing provider code (model IDs, SDK usage, structured output).
 
 ## Input safety

@@ -5,7 +5,7 @@ Read this before you create Jira issues, links or sprints, assign issues, or pla
 ## Hierarchy
 | Jira type | Maps to | Example |
 |---|---|---|
-| **Sprint** (board sprint on `SCRUM board`, id 1) | The sprint's timebox; holds all its Tasks | `Sprint 1: Foundation` |
+| **Sprint** (board sprint on `SCRUM board`, id 1) | One sprint; holds all its Tasks. No planned dates: it runs until its Tasks are Done | `Sprint 1: Foundation` |
 | **Epic** | One sprint (groups its Tasks) | `Sprint 1: Foundation` |
 | **Task** | One item from the sprint checklist in `docs/PROJECT_PLAN.md` (≤ 2 h) | `Auth: argon2, sessions, login/logout/me` |
 | **Sub-task** | An optional step inside a Task | `Write cross-workspace isolation test` |
@@ -35,6 +35,7 @@ A ticket is Ready when it has all of these:
 - an estimate of **2 h or less**
 
 ## Up-front planning: every sprint at once
+- **Placement:** a Task added later goes into the sprint whose area and blockers it fits, in dependency order, and is ranked in place on the board (`PUT /rest/agile/1.0/issue/rank` with `rankAfterIssue`), not appended at the end.
 - **Jira first, for the whole project.** Before Sprint 1's work begins, create all of this in one pass:
   - one Epic per sprint (Sprints 1–6; Sprint 0 is Epic SCRUM-5)
   - one Task per checkbox in each sprint's checklist in `PROJECT_PLAN.md`
@@ -47,7 +48,7 @@ A ticket is Ready when it has all of these:
 - After approval:
   1. Create the Epics and Tasks in dependency order, with parent = the sprint's Epic. Then add a **Blocks** link for each dependency. No Sub-tasks yet.
   2. Assign every issue to the owner.
-  3. Create one board sprint per Epic: `jira_create_sprint` on board 1 with the same name, the goal and the dates from the plan. Then run `jira_add_issues_to_sprint`. Only the current sprint is active; the rest stay *future*.
+  3. Create one board sprint per Epic: `jira_create_sprint` on board 1 with the same name and the goal, **without dates** (`jira.py sprint-close` sets the start when the sprint begins; the real dates are recorded in plan §3). Then run `jira_add_issues_to_sprint`. Only the current sprint is active; the rest stay *future*.
   4. Put each key next to its checkbox in `PROJECT_PLAN.md` and each Epic key next to its sprint heading. These are the only file changes during planning.
 - **No code during planning:** no scaffolding, dependencies, branches or commits.
 - If the plan changes later, update Jira and `PROJECT_PLAN.md` together.
