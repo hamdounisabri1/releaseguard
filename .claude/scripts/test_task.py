@@ -33,9 +33,24 @@ class Fake:
         self.status, self.merged, self.local, self.jira_rc = status, merged, local, jira_rc
         self.git_dir = Path(".")
         self.trailers = ""
+        self.worktrees = "worktree D:/rg\nHEAD abc\nbranch refs/heads/main\n"
+        self.toplevel = "D:/rg"
+        self.tree_status = ""
+        self.remove_error: str | None = None
 
     def run(self, args: list[str]) -> str:
         self.cmds.append(args)
+        if args[:3] == ["git", "worktree", "list"]:
+            return self.worktrees
+        if args[:3] == ["git", "worktree", "remove"] and self.remove_error:
+            if "busy" in self.remove_error:  # still registered: a real failure
+                raise task.TaskError(self.remove_error)
+            self.worktrees = "worktree D:/rg\nHEAD abc\nbranch refs/heads/main\n"
+            raise task.TaskError(self.remove_error)
+        if args[:3] == ["git", "rev-parse", "--show-toplevel"]:
+            return self.toplevel + "\n"
+        if args[:2] == ["git", "-C"]:
+            return self.tree_status
         if args[:2] == ["git", "status"]:
             return self.status
         if args[:3] == ["git", "branch", "--show-current"]:
@@ -61,7 +76,89 @@ def fake(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Fake:
     f.git_dir = tmp_path / ".git"
     monkeypatch.setattr(task, "run", f.run)
     monkeypatch.setattr(task.jira, "main", f.jira_main)
+    monkeypatch.setattr(task, "fetch_blockers", lambda keys: [])
     return f
+
+
+# --- blocker guard ---
+
+def test_start_refuses_an_open_blocker(fake: Fake, monkeypatch: pytest.MonkeyPatch,
+                                       capsys: Any) -> None:
+    monkeypatch.setattr(task, "fetch_blockers", lambda keys: ["SCRUM-49 ← SCRUM-47 (In Progress)"])
+    assert task.main(["start", "SCRUM-48", "SCRUM-49", "--branch", BRANCH]) == 1
+    assert "SCRUM-47 (In Progress)" in capsys.readouterr().err
+    assert fake.jira == [] and not any(c[1] == "switch" for c in fake.cmds)
+    assert task.main(["start", "SCRUM-48", "SCRUM-49", "--branch", BRANCH,
+                      "--ignore-blockers"]) == 0
+
+
+def test_blockers_inside_the_set_or_done_are_fine(monkeypatch: pytest.MonkeyPatch) -> None:
+    def link(key: str, status: str, cat: str) -> dict[str, Any]:
+        return {"type": {"name": "Blocks"}, "inwardIssue": {
+            "key": key, "fields": {"status": {"name": status, "statusCategory": {"key": cat}}}}}
+
+    issues = [{"key": "SCRUM-49", "fields": {"issuelinks": [
+        link("SCRUM-48", "To Do", "new"), link("SCRUM-40", "Done", "done"),
+        link("SCRUM-47", "In Progress", "indeterminate")]}}]
+
+    class Client:
+        def search(self, jql: str, fields: list[str]) -> list[dict[str, Any]]:
+            return issues
+
+    monkeypatch.setattr(task.jira, "Jira", Client)
+    assert task.fetch_blockers(["SCRUM-48", "SCRUM-49"]) == ["SCRUM-49 ← SCRUM-47 (In Progress)"]
+
+
+def test_start_warns_and_continues_when_jira_is_down(fake: Fake, monkeypatch: pytest.MonkeyPatch,
+                                                      capsys: Any) -> None:
+    def down(keys: list[str]) -> list[str]:
+        raise task.jira.JiraError("POST /rest/api/3/search/jql -> HTTP 401")
+
+    monkeypatch.setattr(task, "fetch_blockers", down)
+    assert task.main(["start", "SCRUM-48", "--branch", "feat/SCRUM-48-releases"]) == 0
+    assert "blockers not checked" in capsys.readouterr().err
+
+
+# --- finish with a linked worktree ---
+
+LINKED = "worktree D:/rg\nHEAD abc\nbranch refs/heads/main\n\n" \
+         f"worktree D:/rg-48\nHEAD def\nbranch refs/heads/{BRANCH}\n"
+
+
+def test_finish_removes_a_clean_worktree_before_deleting_the_branch(fake: Fake) -> None:
+    fake.merged, fake.worktrees = [PR], LINKED
+    assert task.main(["finish"]) == 0
+    remove = fake.cmds.index(["git", "worktree", "remove", "D:/rg-48"])
+    assert remove < fake.cmds.index(["git", "branch", "-D", BRANCH])
+
+
+def test_finish_refuses_a_dirty_worktree_before_any_change(fake: Fake, capsys: Any) -> None:
+    fake.merged, fake.worktrees, fake.tree_status = [PR], LINKED, " M backend/app/x.py\n"
+    assert task.main(["finish"]) == 1
+    assert "uncommitted changes" in capsys.readouterr().err
+    assert fake.jira == [] and not any(c[:2] == ["git", "switch"] for c in fake.cmds)
+
+
+def test_finish_refuses_to_run_inside_the_worktree(fake: Fake, capsys: Any) -> None:
+    fake.merged, fake.worktrees, fake.toplevel = [PR], LINKED, "D:/rg-48"
+    assert task.main(["finish"]) == 1
+    assert "main checkout (D:/rg)" in capsys.readouterr().err
+    assert fake.jira == []
+
+
+def test_finish_tolerates_leftover_ignored_files(fake: Fake, capsys: Any) -> None:
+    fake.merged, fake.worktrees = [PR], LINKED
+    fake.remove_error = "failed to delete 'D:/rg-48': Directory not empty"
+    assert task.main(["finish"]) == 0
+    assert "leftover ignored files" in capsys.readouterr().out
+    assert ["git", "branch", "-D", BRANCH] in fake.cmds
+
+
+def test_finish_stops_when_the_worktree_stays_registered(fake: Fake) -> None:
+    fake.merged, fake.worktrees = [PR], LINKED
+    fake.remove_error = "busy: file in use"
+    assert task.main(["finish"]) == 1
+    assert ["git", "branch", "-D", BRANCH] not in fake.cmds
 
 
 def test_start_branches_from_main_and_commits_today_edit(fake: Fake) -> None:

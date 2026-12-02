@@ -167,6 +167,19 @@ def transition_id(jira: Jira, key: str, name: str, cache: dict[str, str]) -> str
     return cache[name]
 
 
+def blockers(fields: dict[str, Any]) -> list[tuple[str, str, bool]]:
+    """(key, status name, done) for each issue that blocks this one."""
+    out = []
+    for ln in fields.get("issuelinks", []):
+        if ln["type"]["name"] == "Blocks" and "inwardIssue" in ln:
+            status = ln["inwardIssue"]["fields"]["status"]
+            done = (status.get("statusCategory") or {}).get("key") == "done" or (
+                status.get("name", "").lower() == "done"
+            )
+            out.append((ln["inwardIssue"]["key"], status.get("name", "?"), done))
+    return out
+
+
 def run_per_key(keys: list[str], action: Any) -> int:
     failed = 0
     for key in keys:
@@ -252,14 +265,10 @@ def cmd_brief(jira: Jira, args: argparse.Namespace) -> int:
         return 0
     for issue in issues:
         f = issue["fields"]
-        blockers = [
-            f"{ln['inwardIssue']['key']}({ln['inwardIssue']['fields']['status']['name']})"
-            for ln in f.get("issuelinks", [])
-            if ln["type"]["name"] == "Blocks" and "inwardIssue" in ln
-        ]
+        blocked_by = [f"{k}({name})" for k, name, _ in blockers(f)]
         labels = ",".join(f.get("labels", []))
         print(f"== {issue['key']} [{f['status']['name']}] ({est.get(issue['key'], '?')}) {f['summary']}")
-        print(f"   labels: {labels} | blocked by: {', '.join(blockers) or 'none'}")
+        print(f"   labels: {labels} | blocked by: {', '.join(blocked_by) or 'none'}")
         if not args.short:
             desc = adf_text(f.get("description"))
             if len(desc) > DESC_LIMIT:
