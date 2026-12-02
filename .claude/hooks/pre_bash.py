@@ -274,6 +274,7 @@ def adds_risky(command: str) -> bool:
 
 # ---------- the plain shape the commit allow rule is meant for (anything else asks) ----------
 
+CREDENTIAL_NAME = re.compile(r"(?i)credential|secret|token|password|id_rsa|id_ed25519|\.netrc|\.npmrc")
 SAFE_PATH = re.compile(r"^(?:[A-Za-z]:)?[\w./\\@+-]+$")  # no globs, expansions or `:(` magic
 COMMIT_FLAGS = {"-q", "--quiet", "-a", "--all", "--amend", "--no-edit", "-v", "--verbose"}
 COMMIT_VALUE = {"-m", "--message", "-F", "--file", "--fixup", "--squash", "-C", "--reuse-message"}
@@ -288,8 +289,14 @@ def _safe_value(flag: str, value: str) -> bool:
             return True  # `$VAR` in a message only changes the message
         m = STD_MESSAGE.fullmatch(value)
         return bool(m) and not re.search(rf"(?m)^{re.escape(m[1])}$", m[2])
-    if flag in ("-F", "--file"):
-        return bool(SAFE_PATH.match(value)) and not value.startswith("-") and not SECRET_PATH.search(value)
+    if flag in ("-F", "--file"):  # a message file in the repo or the temp dir, nothing else
+        path = value.replace("\\", "/")
+        in_temp = bool(re.match(r"(?i)(?:[a-z]:)?/(?:users/[^/]+/appdata/local/temp|tmp)/", path))
+        in_repo = not re.match(r"(?i)(?:[a-z]:)?/", path) and ".." not in path.split("/")
+        return (
+            bool(SAFE_PATH.match(value)) and not value.startswith("-") and (in_temp or in_repo)
+            and not SECRET_PATH.search(value) and not CREDENTIAL_NAME.search(path)
+        )
     return bool(re.fullmatch(r"[\w^~.:/]+", value))  # a commit-ish
 
 
@@ -331,23 +338,24 @@ def plain_git_shape(command: str, powershell: bool = False) -> bool:
     """True when the command is only `cd`, `git add <paths>`, `git commit <known flags>` and
     read-only git steps, joined by `&&` or `;`. Only that shape may run under the allow rule;
     anything else asks, so a parser gap here can never make a command run unseen."""
-    if powershell and ("`" in command or "$" in command):
-        return False  # PowerShell escapes and expands differently: always confirm
-    lex = shlex.shlex(command, posix=True, punctuation_chars=";&|<>()")
+    if powershell and ("`" in command or "$" in command or not command.isascii()):
+        return False  # PowerShell escapes, expands and quotes (smart quotes) differently
+    lex = shlex.shlex(command, posix=True, punctuation_chars=";&|<>()\n")
+    lex.whitespace = " \t\r"  # an unquoted newline separates commands, like `;`
     lex.whitespace_split = True
     lex.commenters = ""
     segments: list[list[str]] = [[]]
     try:
         for tok in lex:
-            if tok in ("&&", ";"):
+            if tok and set(tok) <= set(";&|<>()\n"):  # punctuation merges: `&&\n` is one token
+                if tok.replace("\n", "") not in ("", "&&", ";"):
+                    return False  # pipes, redirections, subshells, background jobs
                 segments.append([])
-            elif tok and set(tok) <= set(";&|<>()"):
-                return False  # pipes, redirections, subshells, background jobs
             else:
                 segments[-1].append(tok)
     except ValueError:
         return False
-    return all(_safe_segment(s) for s in segments)
+    return all(_safe_segment(s) for s in segments if s)
 
 
 def ask(reason: str) -> None:
