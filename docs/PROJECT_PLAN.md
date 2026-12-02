@@ -40,6 +40,10 @@ Everything must be **real**: real GitHub Actions runs, real GHCR images, real HT
 - AI failure summaries and basic release notes
 - Docker Compose deployment of ReleaseGuard to one VPS
 
+### After the MVP (planned, not yet scheduled; Sprints 7 and 8)
+- **Self-hosting setup:** anyone can clone ReleaseGuard and run their own instance (API, worker, database, UI) with one command, then finish setup in the browser: first Admin, GitHub App created from the UI, system status page
+- **Connect repository:** any user connects their **own** repository from the UI. ReleaseGuard opens a setup pull request with the release-registration step and a `deploy.yml` that follows the dispatch contract, then shows a live checklist until the first deployment succeeds. TaskFlow stays our test app only; nothing here depends on it
+
 ### Not in v1
 Kubernetes · multiple CI/CD or cloud providers · canary and blue-green · automatic rollback · enterprise multi-tenancy and a policy language · distributed tracing and centralized logging.
 
@@ -120,6 +124,8 @@ Every day runs 09:00–13:00 and 14:00–20:00. Each sprint ends with a 15-minut
 | **Total** | | SCRUM-98 (Prometheus/Grafana, 30 min) is done only if buffer is left (cut list #2) | **65.25 h of 70 h** | **≈ 4.75 h** |
 
 > **Scope change (1 Dec 2026):** the **GitHub repository picker** joins the MVP at the developer's request (Tasks SCRUM-114…116, 3.5 h), placed in **Sprint 2** right after SCRUM-113 because it extends the GitHub integration built there (SCRUM-43, 50) and depends only on SCRUM-113. After Connect, the worker syncs the repositories the App installation can access; Admins and Developers pick one in New application instead of typing owner/name, and `repository_id` (needed for CI OIDC registration) is filled automatically. Typed entry stays as the fallback. SCRUM-114 is blocked by SCRUM-113 (installation ownership), so a workspace can never list a foreign installation's repositories.
+
+> **Scope change (2 Dec 2026):** two Epics join the plan at the developer's request, **after** the MVP and **without dates** (the developer put quality ahead of the schedule): [Sprint 7, Self-hosting setup](#sprint-7-self-hosting-setup-not-scheduled--v110) and [Sprint 8, Connect repository](#sprint-8-connect-repository-not-scheduled--v120). Today a self-hoster edits `.env` and registers the GitHub App by hand ([GITHUB_APP_SETUP.md](GITHUB_APP_SETUP.md)), and a user wires their repository by hand from the TaskFlow example. Afterwards both happen in the UI. What stays manual by design: a server with Docker (and a domain for TLS and webhooks), `git clone` + `./setup.sh`, the confirm click on GitHub when the App is created or installed, merging the setup pull request, and the user's own deploy target and its credentials. The Tasks keep their estimates (Definition of Ready); the timetable and the MVP date are unchanged.
 
 > **Design revision (23 Nov 2026):** the checklists below follow the reviewed architecture ([ARCHITECTURE_REVIEW.md](ARCHITECTURE_REVIEW.md), ADRs 0001–0007). The main changes: the worker and jobs table move to **S2** (staging dispatch needs them), TaskFlow has **one `deploy.yml`** (S4 needs no rollback workflow), approvals live on the deployment (no `approval_requests` or `rollback_events` tables), and releases register through **GitHub OIDC**.
 
@@ -332,6 +338,58 @@ Each Task carries its estimate in hours next to its key, *(1 h)*; each sprint he
 - [ ] SCRUM-109 *(30 min)* Rehearse the [demo script](DEVELOPMENT_LIFECYCLE.md#172-demo-script--10-minutes) twice on the live instance
 
 **Definition of done:** all [MVP acceptance criteria](#7-mvp-acceptance-checklist) are checked, and the live instance runs the full demo.
+
+---
+
+### Sprint 7: Self-hosting setup (not scheduled) → `v1.1.0`
+**Goal:** anyone can clone ReleaseGuard and run their own instance without editing `.env` or registering the GitHub App by hand. The worker starts with the stack; nobody sets it up separately.
+
+**Decision**
+- [ ] *(30 min)* ADR-0008: instance settings (GitHub App credentials, AI key) stored **encrypted in Postgres** with one `SECRETS_ENCRYPTION_KEY` from the env; env values win when set; key rotation; the one-time setup token. Updates `security.md` (App credentials no longer only in the env file)
+
+**Backend and worker**
+- [ ] *(1.5 h)* Encrypted instance settings store: `instance_settings` (not a tenant table), AES-GCM with `SECRETS_ENCRYPTION_KEY`, read by the API and the worker, never returned by the API. Failure paths: a wrong or missing key with encrypted values stored stops startup with a clear error that prints no values
+- [ ] *(1.5 h)* First-run setup API: while no workspace exists, a **setup token** is generated, stored as SHA-256 and printed once to the backend log; `GET /setup/status`; `POST /setup` (token required, throttled like login) creates the workspace and the first Admin and uses the token up in the same transaction; afterwards every setup route answers 404. Failure paths: a wrong, reused or missing token → 403, a second setup → 404, nothing written
+- [ ] *(2 h)* GitHub App **manifest flow**: Admin gets a manifest built from `SITE_ORIGIN` (webhook URL, setup URL, callback, permissions and events exactly as `security.md` allows, OAuth during installation on) plus a single-use, session-bound state; GitHub's callback `code` is converted by a **worker job** (`POST /app-manifests/{code}/conversions`; the API never calls GitHub) and the App id, slug, client id and secret, webhook secret and private key are stored encrypted. Failure paths: replayed or foreign state → 403, expired code or failed conversion → shown on the page, an env-configured App → the flow is hidden
+- [ ] *(1 h)* Worker heartbeat + `GET /system/status` (Admin): worker last seen, migrations at head, GitHub App configured (from env or the store) and reachable, last valid webhook delivery, AI on or off. Failure paths: no heartbeat for 60 s → worker shown as down, with the command to start it
+
+**Infra**
+- [ ] *(1 h)* `setup.sh`: checks Docker and the Compose plugin, asks only for the domain (or `localhost`), writes `.env` from `.env.example` with random secrets (database password, `SECRETS_ENCRYPTION_KEY`), `chmod 600`, starts the stack and prints the setup URL and where the token is. Refuses to overwrite an existing `.env`. Blocked by SCRUM-94 (production Compose)
+
+**Frontend**
+- [ ] *(1 h)* `/setup` page: setup token, workspace name, first Admin; then a "Create GitHub App" step (form post to GitHub with the manifest, for a personal account or an organization) with its status; empty, loading and error states
+- [ ] *(1 h)* Settings → System status page (Admin): the items from `GET /system/status`, each with what to do when it's red; on `localhost`, explains that GitHub can't reach the webhook and that the reconcile sweep keeps status moving
+
+**Tests and docs**
+- [ ] *(1 h)* Integration: setup token (valid, wrong, reused, after setup), manifest state (replay, other session), conversion failure, settings decrypt with a wrong key, heartbeat stale → down; GitHub mocked with `respx`
+- [ ] *(45 min)* `docs/SELF_HOSTING.md` (clone → `./setup.sh` → browser), README link, guide §14.6 (`SECRETS_ENCRYPTION_KEY`), `.env.example`
+
+**Definition of done:** on a fresh server, `git clone` + `./setup.sh` + the browser wizard give a running instance with an Admin, a GitHub App and a green status page, with no hand-edited `.env` values beyond the domain.
+
+---
+
+### Sprint 8: Connect repository (not scheduled) → `v1.2.0`
+**Goal:** any user connects their own repository from the UI and reaches a first successful deployment. ReleaseGuard only writes to the user's repository through a pull request that a person merges.
+
+**Decision**
+- [ ] *(30 min)* ADR-0009: GitHub App permissions for setup pull requests (Contents, Pull requests and Workflows write), **pull request only** (never a push to the default branch, enforced in the client and tested), no Administration; whether deploy keys are stored for the user (adds Secrets and Environments write) or stay a manual step. Updates `security.md` and the manifest from Sprint 7
+
+**Backend and worker**
+- [ ] *(1.5 h)* Workflow templates and renderer: the release-registration step for the user's CI workflow and a `deploy.yml` that follows the dispatch contract (the four inputs, `run-name: deploy-${{ inputs.deployment_id }}`, digest only, refuses any actor but the App's bot), for the deploy methods "SSH + Docker Compose" and "Custom" (a marked placeholder). Only validated values are rendered (repository, environment names, `SITE_ORIGIN`, audience, bot login). Failure paths: an environment name with `${{`, quotes or newlines is refused
+- [ ] *(2 h)* Setup pull request job `github.open_setup_pr` + `POST /applications/{id}/setup-pr` (202, audit `application.setup_pr_requested`): branch `releaseguard/setup`, the rendered files, one open pull request per application (a retry updates it), PR number and URL stored. Failure paths: missing permission → `needs_permission` with the link to accept it, the branch equals the default branch → refused, GitHub error → retried then shown
+- [ ] *(1 h)* Health URL **Test** button: `POST /environments/{id}/health/test` enqueues one check through the SSRF guard; the result (status code, time, error) is stored and shown. Failure paths: a private address → refused with the reason, timeout, redirect refused. Blocked by SCRUM-67, SCRUM-68
+- [ ] *(1.5 h)* Connection checklist `GET /applications/{id}/connection`, built only from data ReleaseGuard has: App installed and the repository in the synced list (SCRUM-114), `repository_id` filled, setup pull request open or merged (refreshed by a worker job, so no new webhook events), first release registered, each environment's health URL and last test, first deployment succeeded. A failed deployment's known `deploy.yml` error points to the guide step that fixes it
+
+**Frontend**
+- [ ] *(2 h)* Connect repository wizard on the application: connect GitHub → pick the repository → environments and health URLs (with Test) → deploy method → open the setup pull request. Manual steps (the deploy target's secrets) as numbered steps with copy buttons and bash and PowerShell tabs; empty, loading, error and permission-denied states
+- [ ] *(1 h)* The live checklist on the application page, green as each item happens, with the fix for each red item
+- [ ] *(2 h)* Optional, if ADR-0009 says so: deploy key generated in the browser (ed25519), the private key stored as the environment's secret by the worker, only the public key shown to paste on the server
+
+**Tests and docs**
+- [ ] *(1.5 h)* Integration and E2E: renderer refuses unsafe names, the setup job never pushes to the default branch, retry reuses the open pull request, missing permission, checklist states; Playwright: wizard → pull request opened (GitHub mocked)
+- [ ] *(1 h)* `docs/CONNECT_YOUR_REPOSITORY.md`: the contract (App installed, CI registration, `deploy.yml` inputs and `run-name`, digest only, actor check, environments, health URLs), rendered from the same templates as the UI, with TaskFlow linked as one working example
+
+**Definition of done:** a user with a fresh repository of their own connects it from the UI, merges the setup pull request, pushes once and sees a release registered and a first deployment succeed, without reading the TaskFlow docs.
 
 ---
 
