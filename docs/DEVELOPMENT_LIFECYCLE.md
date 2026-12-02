@@ -865,7 +865,7 @@ sequenceDiagram
 - **Release registration:** `POST /releases/ci` verifies the OIDC JWT against GitHub's JWKS (`iss`, `aud` = `GITHUB_OIDC_AUDIENCE`, `exp`) and binds it to the application: `repository_id` equals the stored repository id, `workflow_ref` is the configured CI workflow on the default branch or a tag, and `sha` equals the body's commit SHA ([ADR-0006](adr/0006-release-registration-via-oidc.md)). The body's `workflow_run_id` must equal the token's `run_id`, the workflow's repository part comes from the token's `repository` claim (so a renamed repository still matches by id), and the release's `workflow_url` is built from the claims, never from the body. Only `push` and `workflow_dispatch` runs may register (`pull_request_target` and `workflow_run` run the default branch's workflow file but can build untrusted code), the release's `branch` comes from the token's `ref` (a body value must agree), and each CI run registers at most one release. A repository id bound to active applications in two workspaces is refused (409 `repository_ambiguous`). Tags are accepted as ADR-0006 allows: protect release tags in GitHub (tag rulesets) so only maintainers can push them. Code: `app/core/oidc.py` (verification), `app/services/release_service.py` (binding).
 
 ### 10.4 GitHub App
-- **Permissions:** Actions read/write (dispatch, runs, logs), Contents read, Metadata read. Nothing else.
+- **Permissions:** Actions read/write (dispatch, runs, logs), Metadata read, and Contents, Pull requests and Workflows write for the setup pull request only: only the setup-PR job (SCRUM-119, planned) will mint a token with the write permissions, scoped to one repository, enforced in code ([ADR-0008](adr/0008-github-app-permissions-for-setup-pull-requests.md)). Nothing else.
 - **Webhook events:** `workflow_run` only.
 - Short-lived installation tokens, cached and refreshed before expiry, used only in the worker.
 - **Request user authorization (OAuth) during installation** is on, only to prove that the installer controls the installation: the worker exchanges the install callback's code for a user token once, reads `GET /user/installations` (plus `GET /user` or the installation's repositories, §10.5), revokes the token and never stores it (SCRUM-113).
@@ -984,7 +984,7 @@ ReleaseGuard has authority over production release decisions, so security is par
 - Use short-lived, least-privilege GitHub credentials (installation tokens).
 
 ### 13.2 GitHub, webhook and CI security
-- Use a **GitHub App** rather than a broad personal access token: Actions RW, Contents R, Metadata R; `workflow_run` events only.
+- Use a **GitHub App** rather than a broad personal access token: Actions RW, Contents RW, Pull requests RW, Workflows RW, Metadata R (the write permissions will be used only by the setup-PR job's repository-scoped token, SCRUM-119, enforced in code, ADR-0008); `workflow_run` events only.
 - Keep private keys, installation tokens and webhook secrets **on the backend and worker only**.
 - Validate webhook signatures with **HMAC-SHA256** (`X-Hub-Signature-256`) and a **constant-time comparison**, before parsing the body.
 - Reject duplicate deliveries using `X-GitHub-Delivery` IDs.
