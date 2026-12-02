@@ -32,6 +32,7 @@ from tests.github_fakes import (
     make_client,
     private_key_pem,
     public_key,
+    repo_json,
     run_json,
     token_route,
 )
@@ -47,6 +48,11 @@ def test_the_app_jwt_is_short_lived_and_names_the_app() -> None:
     assert claims["iat"] < 1_000_000
 
 
+async def test_an_installation_token_needs_an_explicit_permission_set() -> None:
+    with pytest.raises(ValueError):
+        await make_client().installation_token(INSTALLATION, {})
+
+
 async def test_installation_tokens_are_cached_until_shortly_before_expiry(
     gh: respx.MockRouter,
 ) -> None:
@@ -54,14 +60,14 @@ async def test_installation_tokens_are_cached_until_shortly_before_expiry(
     client = make_client(clock=lambda: now[0])
     route = token_route(gh, INSTALLATION)
 
-    assert await client.installation_token(INSTALLATION) == INSTALLATION_TOKEN
-    assert await client.installation_token(INSTALLATION) == INSTALLATION_TOKEN
+    assert await client.installation_token(INSTALLATION, DISPATCH_PERMISSIONS) == INSTALLATION_TOKEN
+    assert await client.installation_token(INSTALLATION, DISPATCH_PERMISSIONS) == INSTALLATION_TOKEN
     assert route.call_count == 1
     assert route.calls[0].request.headers["Authorization"].startswith("Bearer ey")
     assert route.calls[0].request.headers["X-GitHub-Api-Version"] == API_VERSION
 
     now[0] += 3600 - TOKEN_REFRESH_MARGIN_SECONDS + 1
-    await client.installation_token(INSTALLATION)
+    await client.installation_token(INSTALLATION, DISPATCH_PERMISSIONS)
     assert route.call_count == 2
 
 
@@ -395,7 +401,8 @@ async def test_an_org_installation_is_refused_unless_the_user_administers_all_of
     result = await client.verify_user_installation("the-code", 77)
 
     assert result is VerificationRefused.NOT_INSTALLATION_ADMIN
-    assert 77 not in client._tokens  # the refused installation's token isn't kept
+    # The refused installation's token isn't kept, whatever its permission set.
+    assert not [key for key in client._tokens if key[0] == 77]
 
 
 async def test_an_installation_the_user_cant_access_is_refused(gh: respx.MockRouter) -> None:
@@ -528,6 +535,7 @@ def test_the_worker_runs_github_jobs_only_with_a_configured_app() -> None:
     assert set(build_registry(settings, make_client())) == {
         JobKind.VERIFY_DEPLOYMENT,
         JobKind.VERIFY_GITHUB_INSTALLATION,
+        JobKind.SYNC_GITHUB_REPOSITORIES,
         JobKind.DISPATCH_DEPLOYMENT,
         JobKind.RECONCILE_RUN,
     }
@@ -584,3 +592,321 @@ async def test_a_refused_installation_token_is_not_a_missing_run(gh: respx.MockR
     )
     with pytest.raises(GitHubPermanentError):
         await make_client().get_run(INSTALLATION, owner="octo", repo="repo", run_id=1)
+
+
+# --- Repository listing (SCRUM-114) ----------------------------------------------------------
+
+
+def _repository_pages(gh: respx.MockRouter, total: int) -> respx.Route:
+    def answer(request: httpx.Request) -> httpx.Response:
+        page = int(request.url.params["page"])
+        first = (page - 1) * 100 + 1
+        numbers = range(first, min(first + 100, total + 1))
+        return httpx.Response(
+            200, json={"total_count": total, "repositories": [repo_json(n) for n in numbers]}
+        )
+
+    return gh.get("/installation/repositories").mock(side_effect=answer)
+
+
+async def test_every_page_of_the_installations_repositories_is_read(
+    gh: respx.MockRouter,
+) -> None:
+    token_route(gh, INSTALLATION)
+    route = _repository_pages(gh, 230)
+
+    repositories = await make_client().list_installation_repositories(INSTALLATION)
+
+    assert [r.github_repository_id for r in repositories] == list(range(1, 231))
+    assert [call.request.url.params["page"] for call in route.calls] == ["1", "2", "3"]
+    assert route.calls[0].request.url.params["per_page"] == "100"
+    assert route.calls[0].request.headers["Authorization"] == f"Bearer {INSTALLATION_TOKEN}"
+    first = repositories[0]
+    assert (first.owner, first.name, first.default_branch) == ("octo", "repo-1", "main")
+    assert (first.private, first.archived) == (False, False)
+
+
+async def test_a_full_last_page_is_not_followed_by_another_request(gh: respx.MockRouter) -> None:
+    token_route(gh, INSTALLATION)
+    route = _repository_pages(gh, 200)
+
+    assert len(await make_client().list_installation_repositories(INSTALLATION)) == 200
+    assert route.call_count == 2
+
+
+async def test_an_installation_without_repositories_is_an_empty_list(
+    gh: respx.MockRouter,
+) -> None:
+    token_route(gh, INSTALLATION)
+    _repository_pages(gh, 0)
+    assert await make_client().list_installation_repositories(INSTALLATION) == []
+
+
+async def test_private_and_archived_flags_are_kept(gh: respx.MockRouter) -> None:
+    token_route(gh, INSTALLATION)
+    gh.get("/installation/repositories").mock(
+        return_value=httpx.Response(
+            200,
+            json={
+                "total_count": 1,
+                "repositories": [repo_json(5, private=True, archived=True, default_branch="trunk")],
+            },
+        )
+    )
+    (repository,) = await make_client().list_installation_repositories(INSTALLATION)
+    assert (repository.private, repository.archived, repository.default_branch) == (
+        True,
+        True,
+        "trunk",
+    )
+
+
+@pytest.mark.parametrize("status", [401, 403, 404])
+async def test_a_refused_listing_is_permanent_and_carries_no_body(
+    gh: respx.MockRouter, status: int
+) -> None:
+    token_route(gh, INSTALLATION)
+    gh.get("/installation/repositories").mock(
+        return_value=httpx.Response(status, text="denied ghs_leaky")
+    )
+
+    with pytest.raises(GitHubPermanentError) as caught:
+        await make_client().list_installation_repositories(INSTALLATION)
+
+    assert caught.value.status == status
+    assert "ghs_leaky" not in str(caught.value) and INSTALLATION_TOKEN not in str(caught.value)
+
+
+async def test_a_401_drops_the_cached_installation_token(gh: respx.MockRouter) -> None:
+    tokens = token_route(gh, INSTALLATION)
+    gh.get("/installation/repositories").mock(return_value=httpx.Response(401))
+    client = make_client()
+
+    with pytest.raises(GitHubPermanentError):
+        await client.list_installation_repositories(INSTALLATION)
+    with pytest.raises(GitHubPermanentError):
+        await client.list_installation_repositories(INSTALLATION)
+
+    assert tokens.call_count == 2  # the second call asked for a new token
+
+
+async def test_a_timeout_listing_repositories_is_transient(gh: respx.MockRouter) -> None:
+    token_route(gh, INSTALLATION)
+    gh.get("/installation/repositories").mock(side_effect=httpx.ReadTimeout("slow"))
+
+    with pytest.raises(GitHubTransientError) as caught:
+        await make_client().list_installation_repositories(INSTALLATION)
+
+    assert INSTALLATION_TOKEN not in str(caught.value)
+
+
+async def test_the_page_cap_is_enforced_instead_of_returning_a_partial_list(
+    gh: respx.MockRouter,
+) -> None:
+    token_route(gh, INSTALLATION)
+    route = _repository_pages(gh, 6000)  # 60 pages, more than the 50 it will read
+
+    with pytest.raises(GitHubPermanentError):
+        await make_client().list_installation_repositories(INSTALLATION)
+
+    assert route.call_count == 50
+
+
+async def test_a_malformed_listing_is_refused_not_stored_partly(gh: respx.MockRouter) -> None:
+    token_route(gh, INSTALLATION)
+    gh.get("/installation/repositories").mock(
+        return_value=httpx.Response(
+            200, json={"total_count": 2, "repositories": [repo_json(1), {"id": 2}]}
+        )
+    )
+    with pytest.raises(GitHubPermanentError):
+        await make_client().list_installation_repositories(INSTALLATION)
+
+
+def _pages(gh: respx.MockRouter, total: int, pages: list[list[dict[str, object]]]) -> respx.Route:
+    """The listing, page by page: ``pages[n - 1]`` is what page ``n`` answers."""
+
+    def answer(request: httpx.Request) -> httpx.Response:
+        page = int(request.url.params["page"])
+        items = pages[page - 1] if page <= len(pages) else []
+        return httpx.Response(200, json={"total_count": total, "repositories": items})
+
+    return gh.get("/installation/repositories").mock(side_effect=answer)
+
+
+def _numbers(first: int, last: int) -> list[dict[str, object]]:
+    return [repo_json(n) for n in range(first, last + 1)]
+
+
+async def test_a_short_page_before_total_count_is_transient_not_partial(
+    gh: respx.MockRouter,
+) -> None:
+    token_route(gh, INSTALLATION)
+    # total_count 250, but page 3 holds 49: the listing shifted while we paged.
+    _pages(gh, 250, [_numbers(1, 100), _numbers(101, 200), _numbers(201, 249)])
+
+    with pytest.raises(GitHubTransientError):
+        await make_client().list_installation_repositories(INSTALLATION)
+
+
+async def test_more_repositories_than_total_count_is_transient(gh: respx.MockRouter) -> None:
+    token_route(gh, INSTALLATION)
+    _pages(gh, 150, [_numbers(1, 100), _numbers(101, 160)])
+
+    with pytest.raises(GitHubTransientError):
+        await make_client().list_installation_repositories(INSTALLATION)
+
+
+async def test_a_repository_listed_twice_is_transient(gh: respx.MockRouter) -> None:
+    token_route(gh, INSTALLATION)
+    _pages(gh, 150, [_numbers(1, 100), _numbers(100, 149)])  # 100 on both pages
+
+    with pytest.raises(GitHubTransientError):
+        await make_client().list_installation_repositories(INSTALLATION)
+
+
+@pytest.mark.parametrize("missing", ["default_branch", "private", "archived", "name", "owner"])
+async def test_an_item_missing_a_field_is_malformed_never_defaulted(
+    gh: respx.MockRouter, missing: str
+) -> None:
+    token_route(gh, INSTALLATION)
+    item = repo_json(1)
+    del item[missing]
+    _pages(gh, 1, [[item]])
+
+    with pytest.raises(GitHubPermanentError):
+        await make_client().list_installation_repositories(INSTALLATION)
+
+
+async def test_an_empty_default_branch_is_malformed(gh: respx.MockRouter) -> None:
+    token_route(gh, INSTALLATION)
+    _pages(gh, 1, [[repo_json(1, default_branch="")]])
+
+    with pytest.raises(GitHubPermanentError):
+        await make_client().list_installation_repositories(INSTALLATION)
+
+
+# --- Least-privilege installation tokens --------------------------------------------------------
+
+DISPATCH_PERMISSIONS = {"actions": "write", "metadata": "read"}
+
+
+def _token_bodies(route: respx.Route) -> list[dict[str, object]]:
+    return [json.loads(call.request.content) for call in route.calls]
+
+
+async def test_dispatch_asks_for_actions_write_and_metadata_read_only(
+    gh: respx.MockRouter,
+) -> None:
+    tokens = token_route(gh, INSTALLATION)
+    gh.post("/repos/octo/repo/actions/workflows/deploy.yml/dispatches").mock(
+        return_value=httpx.Response(
+            200, json={"workflow_run_id": 1, "html_url": "https://github.com/octo/repo/actions/1"}
+        )
+    )
+
+    await make_client().dispatch_workflow(
+        INSTALLATION, owner="octo", repo="repo", workflow_file="deploy.yml", ref="main", inputs={}
+    )
+
+    assert _token_bodies(tokens) == [{"permissions": DISPATCH_PERMISSIONS}]
+
+
+async def test_run_lookups_use_the_same_narrow_token_as_dispatch(gh: respx.MockRouter) -> None:
+    tokens = token_route(gh, INSTALLATION)
+    gh.get("/repos/octo/repo/actions/runs/5").mock(
+        return_value=httpx.Response(200, json=run_json(5, "deploy-x"))
+    )
+    gh.get("/repos/octo/repo/actions/workflows/deploy.yml/runs").mock(
+        return_value=httpx.Response(200, json={"workflow_runs": []})
+    )
+    client = make_client()
+
+    await client.get_run(INSTALLATION, owner="octo", repo="repo", run_id=5)
+    await client.find_run_by_title(
+        INSTALLATION,
+        owner="octo",
+        repo="repo",
+        workflow_file="deploy.yml",
+        workflow_path=".github/workflows/deploy.yml",
+        ref="main",
+        title="deploy-x",
+        created_after=datetime.now(UTC),
+    )
+
+    assert _token_bodies(tokens) == [{"permissions": DISPATCH_PERMISSIONS}]  # one, shared
+
+
+async def test_the_repository_listing_asks_for_metadata_read_only(gh: respx.MockRouter) -> None:
+    tokens = token_route(gh, INSTALLATION)
+    _repository_pages(gh, 3)
+
+    await make_client().list_installation_repositories(INSTALLATION)
+
+    (body,) = _token_bodies(tokens)
+    assert body == {"permissions": {"metadata": "read"}}
+
+
+@pytest.mark.parametrize(
+    "path", ["dispatch", "runs", "listing"], ids=["dispatch", "run lookup", "repository listing"]
+)
+async def test_no_call_asks_for_contents_workflows_or_pull_requests(
+    gh: respx.MockRouter, path: str
+) -> None:
+    tokens = token_route(gh, INSTALLATION)
+    gh.post("/repos/octo/repo/actions/workflows/deploy.yml/dispatches").mock(
+        return_value=httpx.Response(200, json={"workflow_run_id": 1, "html_url": "u"})
+    )
+    gh.get("/repos/octo/repo/actions/runs/5").mock(
+        return_value=httpx.Response(200, json=run_json(5, "deploy-x"))
+    )
+    _repository_pages(gh, 1)
+    client = make_client()
+    if path == "dispatch":
+        await client.dispatch_workflow(
+            INSTALLATION,
+            owner="octo",
+            repo="repo",
+            workflow_file="deploy.yml",
+            ref="main",
+            inputs={},
+        )
+    elif path == "runs":
+        await client.get_run(INSTALLATION, owner="octo", repo="repo", run_id=5)
+    else:
+        await client.list_installation_repositories(INSTALLATION)
+
+    (body,) = _token_bodies(tokens)
+    assert set(body["permissions"]) <= {"actions", "metadata"}  # type: ignore[call-overload]
+
+
+async def test_two_permission_sets_get_two_cached_tokens(gh: respx.MockRouter) -> None:
+    tokens = token_route(gh, INSTALLATION)
+    client = make_client()
+
+    await client.installation_token(INSTALLATION, DISPATCH_PERMISSIONS)
+    await client.installation_token(INSTALLATION, {"metadata": "read"})
+    await client.installation_token(INSTALLATION, {"metadata": "read", "actions": "write"})
+    await client.installation_token(INSTALLATION, {"metadata": "read"})
+
+    assert tokens.call_count == 2  # the third is the dispatch set again, in another order
+    assert _token_bodies(tokens) == [
+        {"permissions": DISPATCH_PERMISSIONS},
+        {"permissions": {"metadata": "read"}},
+    ]
+
+
+async def test_a_401_evicts_only_the_token_that_was_refused(gh: respx.MockRouter) -> None:
+    tokens = token_route(gh, INSTALLATION)
+    gh.get("/installation/repositories").mock(return_value=httpx.Response(401))
+    client = make_client()
+    await client.installation_token(INSTALLATION, DISPATCH_PERMISSIONS)  # call 1
+
+    with pytest.raises(GitHubPermanentError):
+        await client.list_installation_repositories(INSTALLATION)  # call 2 (metadata set)
+    with pytest.raises(GitHubPermanentError):
+        await client.list_installation_repositories(INSTALLATION)  # call 3: re-minted
+
+    assert tokens.call_count == 3
+    await client.installation_token(INSTALLATION, DISPATCH_PERMISSIONS)  # still cached
+    assert tokens.call_count == 3

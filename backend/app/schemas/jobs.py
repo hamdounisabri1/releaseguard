@@ -13,6 +13,8 @@ from pydantic import BaseModel, ConfigDict
 
 class JobKind(StrEnum):
     VERIFY_GITHUB_INSTALLATION = "github.verify_installation"
+    # Enqueued when an installation turns active (and, from SCRUM-115, on a manual refresh).
+    SYNC_GITHUB_REPOSITORIES = "github.sync_repositories"
     # Enqueued by ``deployment_service`` when a deployment enters Queued / Verifying.
     DISPATCH_DEPLOYMENT = "deployment.dispatch"
     VERIFY_DEPLOYMENT = "deployment.verify"
@@ -25,6 +27,10 @@ class JobPayload(BaseModel):
 
 
 class VerifyInstallationPayload(JobPayload):
+    integration_id: uuid.UUID
+
+
+class SyncRepositoriesPayload(JobPayload):
     integration_id: uuid.UUID
 
 
