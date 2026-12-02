@@ -1,0 +1,130 @@
+# Deploy one image digest to one environment. ReleaseGuard dispatches this workflow for every
+# environment and for rollback: a rollback is a deploy of an earlier digest. It never builds source.
+# Inputs reach shell only through env: and are validated first.
+# Added by ReleaseGuard's setup pull request (Acme-Corp/Task.Flow). Review it before you merge.
+name: deploy
+
+on:
+  workflow_dispatch:
+    inputs:
+      release_id:
+        description: ReleaseGuard release id (UUID)
+        required: true
+        type: string
+      image_digest:
+        description: Image digest to deploy (sha256:<64 hex>)
+        required: true
+        type: string
+      environment:
+        description: Target environment
+        required: true
+        type: choice
+        options: ["development", "staging", "production"]
+      deployment_id:
+        description: ReleaseGuard deployment id (UUID)
+        required: true
+        type: string
+
+# ReleaseGuard matches workflow_run events to its deployment by this name.
+run-name: deploy-${{ inputs.deployment_id }}
+
+permissions: {}
+
+defaults:
+  run:
+    shell: bash # -eo pipefail, so a failed command in a pipeline fails the step
+
+# No concurrency group: GitHub would cancel a pending run when another one queues, failing a
+# deployment ReleaseGuard dispatched. ReleaseGuard allows one active deployment per environment.
+
+jobs:
+  deploy:
+    name: deploy (${{ inputs.environment }})
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      packages: read # check the digest in GHCR
+      actions: read # read this run's creation time (staleness check)
+    # Environment-scoped secrets and variables apply. The 30-minute age limit below counts from the
+    # run's creation, which includes time spent waiting for environment reviewers, so required
+    # reviewers must decide within it: we recommend none (ReleaseGuard is the approval gate).
+    # Recommended, set by hand in Settings > Environments (the App can't): a deployment branch
+    # policy that allows only the default branch, so no other ref gets the environment's secrets.
+    # The first step also refuses any other ref.
+    environment:
+      name: ${{ inputs.environment }}
+    env:
+      IMAGE_REPO: "ghcr.io/acme-corp/task.flow"
+      # Only ReleaseGuard's GitHub App may start a deploy: its bot login.
+      ALLOWED_ACTOR: "releaseguard-acme[bot]"
+      TRIGGERING_ACTOR: ${{ github.triggering_actor }}
+      # A run that starts later than this was likely given up on by ReleaseGuard;
+      # deploying then could undo a newer deployment.
+      MAX_RUN_AGE_SECONDS: "1800"
+      RELEASE_ID: ${{ inputs.release_id }}
+      IMAGE_DIGEST: ${{ inputs.image_digest }}
+      TARGET_ENV: ${{ inputs.environment }}
+      DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+      DEPLOYMENT_ID: ${{ inputs.deployment_id }}
+    steps:
+      - name: Validate inputs and configuration
+        run: |
+          uuid='^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$'
+          fail() { echo "::error::$1"; exit 1; }
+          [[ "$IMAGE_DIGEST" =~ ^sha256:[0-9a-f]{64}$ ]] || fail "image_digest must be sha256: plus 64 lowercase hex characters"
+          [[ "$RELEASE_ID" =~ $uuid ]] || fail "release_id must be a lowercase UUID"
+          [[ "$DEPLOYMENT_ID" =~ $uuid ]] || fail "deployment_id must be a lowercase UUID"
+          case "$TARGET_ENV" in
+            development|staging|production) ;;
+            *) fail "environment is not one of the configured environments" ;;
+          esac
+          [[ "$GITHUB_REF" == "refs/heads/$DEFAULT_BRANCH" ]] || fail "deploys run from the default branch only, not $GITHUB_REF"
+          [[ "$TRIGGERING_ACTOR" == "$ALLOWED_ACTOR" ]] || fail "deploys are started by ReleaseGuard only ($ALLOWED_ACTOR), not by $TRIGGERING_ACTOR"
+          echo "Deploying release $RELEASE_ID ($IMAGE_DIGEST) to $TARGET_ENV, deployment $DEPLOYMENT_ID"
+
+      - name: Refuse a stale run
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          created="$(gh api "repos/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}" --jq .created_at)" \
+            || { echo "::error::could not read this run's creation time"; exit 1; }
+          age=$(( $(date +%s) - $(date -d "$created" +%s) ))
+          if (( age > MAX_RUN_AGE_SECONDS )); then
+            echo "::error::this run was created ${age}s ago (limit ${MAX_RUN_AGE_SECONDS}s); ReleaseGuard may have given up on it, so it does not deploy. Request a new deployment instead."
+            exit 1
+          fi
+
+      - name: Check the digest exists in GHCR
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          printf '%s' "$GH_TOKEN" | docker login ghcr.io --username "$GITHUB_ACTOR" --password-stdin >/dev/null
+          trap 'docker logout ghcr.io >/dev/null' EXIT
+          ref="${IMAGE_REPO}@${IMAGE_DIGEST}"
+          if ! found="$(docker buildx imagetools inspect "$ref" --format '{{json .Manifest}}' | jq -r .digest)"; then
+            echo "::error::$ref was not found in GHCR"
+            exit 1
+          fi
+          if [[ "$found" != "$IMAGE_DIGEST" ]]; then
+            echo "::error::digest mismatch: GHCR returned $found for $IMAGE_DIGEST"
+            exit 1
+          fi
+
+      # RELEASEGUARD: replace this step with your own deploy. It must deploy exactly
+      # ${IMAGE_REPO}@${IMAGE_DIGEST} to $TARGET_ENV and fail when the deployment fails. Until you
+      # do, it fails on purpose, so a deployment can never look done when nothing was deployed.
+      - name: Deploy (replace this step)
+        run: |
+          echo "::error::RELEASEGUARD: the deploy step is a placeholder. Replace it in .github/workflows/deploy.yml."
+          exit 1
+
+      - name: Summary
+        run: |
+          {
+            echo "### Deployed to \`$TARGET_ENV\`"
+            echo "| | |"
+            echo "|---|---|"
+            echo "| Image | \`${IMAGE_REPO}@${IMAGE_DIGEST}\` |"
+            echo "| Release | \`$RELEASE_ID\` |"
+            echo "| Deployment | \`$DEPLOYMENT_ID\` |"
+          } >> "$GITHUB_STEP_SUMMARY"

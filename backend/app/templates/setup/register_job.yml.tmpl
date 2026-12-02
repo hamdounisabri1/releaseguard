@@ -1,0 +1,48 @@
+  # Added by ReleaseGuard's setup pull request: registers each build with ReleaseGuard using a
+  # GitHub OIDC token (no shared secret). Keep it in the jobs: section of your CI workflow.
+  register:
+    # RELEASEGUARD: set needs to the job that builds and pushes your image. That job must have
+    # the outputs version, image_repository and image_digest (the registry's sha256:<64 hex>).
+    needs: image
+    # Only the default branch and tags register releases (the OIDC check requires the same).
+    if: github.event_name == 'push' && (github.ref == format('refs/heads/{0}', github.event.repository.default_branch) || startsWith(github.ref, 'refs/tags/'))
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      id-token: write # the OIDC token ReleaseGuard verifies; nothing else
+    env:
+      RELEASEGUARD_URL: "@RG_SITE_ORIGIN@"
+      AUDIENCE: "@RG_OIDC_AUDIENCE@"
+      VERSION: ${{ needs.image.outputs.version }}
+      IMAGE_REPOSITORY: ${{ needs.image.outputs.image_repository }}
+      IMAGE_DIGEST: ${{ needs.image.outputs.image_digest }}
+    steps:
+      - name: Register the release with ReleaseGuard (OIDC)
+        run: |
+          fail() { echo "::error::$1"; exit 1; }
+          [[ "$IMAGE_DIGEST" =~ ^sha256:[0-9a-f]{64}$ ]] || fail "no image digest from the image job"
+
+          audience="$(jq -rn --arg a "$AUDIENCE" '$a|@uri')"
+          token="$(curl -fsS --max-time 15 -H "Authorization: bearer $ACTIONS_ID_TOKEN_REQUEST_TOKEN" \
+            "${ACTIONS_ID_TOKEN_REQUEST_URL}&audience=${audience}" | jq -r .value)" \
+            || fail "could not get an OIDC token from GitHub"
+          [[ -n "$token" && "$token" != "null" ]] || fail "could not get an OIDC token from GitHub"
+          echo "::add-mask::$token"
+
+          body="$(jq -n --arg version "$VERSION" --arg sha "$GITHUB_SHA" --arg repo "$IMAGE_REPOSITORY" \
+            --arg digest "$IMAGE_DIGEST" --arg run "$GITHUB_RUN_ID" \
+            '{version: $version, commit_sha: $sha, image_repository: $repo, image_tag: $version,
+              image_digest: $digest, workflow_run_id: ($run | tonumber)}')"
+          # Retrying is safe: ReleaseGuard answers a replay of the same run with 200.
+          if ! response="$(curl -sS --fail-with-body --max-time 30 --retry 3 --retry-connrefused \
+              -H "Authorization: Bearer $token" -H "Content-Type: application/json" \
+              --data "$body" "${RELEASEGUARD_URL}/api/v1/releases/ci")"; then
+            echo "$response" | jq -c .error 2>/dev/null || true
+            fail "ReleaseGuard refused the release registration"
+          fi
+          release_id="$(jq -r .id <<<"$response")"
+          echo "Registered release $release_id ($VERSION, $IMAGE_DIGEST)"
+          {
+            echo "### Release registered with ReleaseGuard"
+            echo "Release \`$release_id\`: version \`$VERSION\`, digest \`$IMAGE_DIGEST\`"
+          } >> "$GITHUB_STEP_SUMMARY"
