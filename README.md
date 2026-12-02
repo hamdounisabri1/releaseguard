@@ -26,6 +26,8 @@ ReleaseGuard is not a CI/CD engine. GitHub Actions builds and deploys. ReleaseGu
 | 4 Health and rollback | 30 Nov | Verification, health checks, rollback | `v0.4.0` |
 | 5 AI assistant | 1 Dec | Sanitized failure analysis | `v0.5.0` |
 | 6 Delivery and polish | 2 Dec 2026 | Production Docker setup, E2E tests, demo | `v1.0.0` |
+| 7 Self-hosting setup | not scheduled | Clone, one command, finish setup in the browser (first Admin, GitHub App from the UI, status page) | `v1.1.0` |
+| 8 Connect repository | not scheduled | Connect your own repository from the UI: setup pull request, health URL test, live checklist | `v1.2.0` |
 
 The full checklist is in the [project plan](docs/PROJECT_PLAN.md). Work is tracked in the Jira project `SCRUM`.
 
