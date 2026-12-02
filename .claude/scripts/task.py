@@ -5,8 +5,9 @@
   py -3 .claude/scripts/task.py status
   py -3 .claude/scripts/task.py finish [--branch <name>] [--comment "..."] [--dry-run]
 
-start:  refuses a dirty tree (except the uncommitted "Today" edit in docs/PROJECT_PLAN.md),
-        pulls main, creates the branch, commits the Today edit as its first commit, then
+start:  refuses when a blocker outside the key set isn't Done in Jira (--ignore-blockers
+        overrides; Jira unreachable → warning only), refuses a dirty tree (except the
+        uncommitted "Today" edit in docs/PROJECT_PLAN.md), pulls main, creates the branch, commits the Today edit as its first commit, then
         `jira.py start` (In Progress + plan comment). With --plan, saves a read-only copy of the
         approved plan in the git dir (`<git-dir>/rg-bulk/<branch>.md`, never committed) with a
         header (branch, ordered keys, date, sha256); it refuses to overwrite one, so the first
@@ -16,7 +17,9 @@ status: the saved plan's path and `done | next | remaining`. A key is done when 
         the plan's sha256 no longer matches (someone edited it).
 finish: refuses unless the branch's PR is MERGED (Claude never merges: the user does, by hand),
         then `jira.py done` for every key in the PR title and branch, switches to main, pulls,
-        deletes the local branch (`-D`: rebase-merge rewrote its SHAs) and runs `jira.py
+        removes a clean linked worktree holding the branch (a dirty one, or running inside
+        it, refuses before anything changes), deletes the local branch (`-D`: rebase-merge
+        rewrote its SHAs) and runs `jira.py
         sprint-close`, which changes nothing while any Task in the sprint is open. It also
         deletes the branch's saved plan.
 
@@ -145,10 +148,37 @@ def cmd_status(args: argparse.Namespace) -> int:
     return 0
 
 
+def fetch_blockers(keys: list[str]) -> list[str]:
+    """`KEY ← BLOCKER (Status)` for every blocker outside the set that isn't Done."""
+    client = jira.Jira()
+    open_ = []
+    for issue in client.search(jira.jql_keys(keys), ["issuelinks"]):
+        for blocker, status, done in jira.blockers(issue["fields"]):
+            if blocker not in keys and not done:
+                open_.append(f"{issue['key']} ← {blocker} ({status})")
+    return open_
+
+
+def check_blockers(keys: list[str]) -> None:
+    """Refuse to start a run whose blocker hasn't merged; Jira unreachable → warn only."""
+    try:
+        open_ = fetch_blockers(keys)
+    except jira.JiraError as exc:
+        print(f"warning: blockers not checked ({exc})", file=sys.stderr)
+        return
+    if open_:
+        raise TaskError(
+            f"blocked: {'; '.join(open_)}. Merge the blocker's PR and run `task.py finish` "
+            "first, or pass --ignore-blockers"
+        )
+
+
 def cmd_start(args: argparse.Namespace) -> int:
     keys = jira.keys_arg(args.keys)
     if not BRANCH.match(args.branch) or keys[0] not in args.branch:
         raise TaskError(f"branch must look like feat/{keys[0]}-<desc> (got {args.branch})")
+    if not args.ignore_blockers:
+        check_blockers(keys)
     plan_body = dest = None
     if args.plan:
         try:
@@ -198,6 +228,43 @@ def merged_pr(branch: str) -> dict[str, Any] | None:
     return prs[0] if prs else None
 
 
+def worktrees() -> list[tuple[str, str]]:
+    """(path, branch) per worktree; the first one is the main checkout."""
+    out: list[tuple[str, str]] = []
+    for block in run(["git", "worktree", "list", "--porcelain"]).strip().split("\n\n"):
+        fields = dict(line.partition(" ")[::2] for line in block.splitlines() if line)
+        if "worktree" in fields:
+            out.append((fields["worktree"], fields.get("branch", "").removeprefix("refs/heads/")))
+    return out
+
+
+def same_path(a: str, b: str) -> bool:
+    return os.path.normcase(os.path.normpath(a)) == os.path.normcase(os.path.normpath(b))
+
+
+def linked_worktree(branch: str) -> str | None:
+    """The linked worktree holding the branch, checked to be removable; None if there is none."""
+    trees = worktrees()
+    path = next((p for p, b in trees[1:] if b == branch), None)
+    if path is None:
+        return None
+    if same_path(run(["git", "rev-parse", "--show-toplevel"]).strip(), path):
+        raise TaskError(f"run task.py finish from the main checkout ({trees[0][0]}), not {path}")
+    if run(["git", "-C", path, "status", "--porcelain"]).strip():
+        raise TaskError(f"worktree {path} has uncommitted changes: clean it up first")
+    return path
+
+
+def remove_worktree(path: str) -> None:
+    """`git worktree remove`; pnpm junctions can leave an ignored folder behind on Windows."""
+    try:
+        run(["git", "worktree", "remove", path])
+    except TaskError:
+        if any(same_path(p, path) for p, _ in worktrees()):
+            raise
+        print(f"note: leftover ignored files in {path}; delete the folder (rmdir /s /q on Windows)")
+
+
 def cmd_finish(args: argparse.Namespace) -> int:
     branch = args.branch or current_branch()
     if branch in ("", "main", "master"):
@@ -208,11 +275,14 @@ def cmd_finish(args: argparse.Namespace) -> int:
     keys = list(dict.fromkeys(KEY.findall(pr["title"]) + KEY.findall(branch)))
     if not keys:
         raise TaskError(f"no SCRUM key in PR #{pr['number']} title or branch")
+    tree = linked_worktree(branch)  # refuses before anything changes
     comment = args.comment or f"Merged in PR #{pr['number']}: {pr['title']}"
     dry = ["--dry-run"] if args.dry_run else []
     rc = int(jira.main(["done", *keys, "--pr", pr["url"], "--comment", comment, *dry]))
     steps = [["git", "switch", "main"], ["git", "pull", "--ff-only"]]
     local = run(["git", "branch", "--list", branch]).strip()
+    if tree:
+        steps.append(["git", "worktree", "remove", tree])
     if local:
         steps.append(["git", "branch", "-D", branch])
     if args.dry_run:
@@ -220,7 +290,10 @@ def cmd_finish(args: argparse.Namespace) -> int:
             print("would run: " + " ".join(s))
     else:
         for s in steps:
-            run(s)
+            if s[:3] == ["git", "worktree", "remove"]:
+                remove_worktree(s[3])
+            else:
+                run(s)
         print(f"main pulled; {branch} deleted" if local else "main pulled")
     saved = plan_path(branch)
     if saved.is_file():
@@ -244,6 +317,8 @@ def build_parser() -> argparse.ArgumentParser:
     s.add_argument("--branch", required=True)
     s.add_argument("--comment", help="plan comment (inline text)")
     s.add_argument("--plan", help="approved plan file to save read-only for the bulk run")
+    s.add_argument("--ignore-blockers", action="store_true",
+                   help="start even if a blocker outside the set isn't Done")
     s.set_defaults(func=cmd_start)
     st = sub.add_parser("status", help="saved bulk plan: done | next | remaining (read-only)")
     st.set_defaults(func=cmd_status)
