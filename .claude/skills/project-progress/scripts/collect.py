@@ -21,11 +21,10 @@ import sys
 from pathlib import Path
 from typing import Any
 
-HOURS_PER_DAY = 10.0
 _EST = re.compile(r"\*\((\d+(?:\.\d+)?) ?(h|min)\)\*")
 _TASK = re.compile(r"^- \[( |x)\] (SCRUM-\d+) (.*)$")
 _SPRINT = re.compile(r"^### Sprint (\d+): (.+)$")
-_DAY_ROW = re.compile(r"^\| (?:\*\*)?(Mon|Tue|Wed|Thu|Fri|Sat|Sun) (\d{1,2}) ([A-Z][a-z]{2})")
+_DATE = re.compile(r"(\d{1,2}) ([A-Z][a-z]{2}) (\d{4})")
 _MONTHS = {m: i for i, m in enumerate(
     ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"], start=1)}
 
@@ -64,7 +63,9 @@ def hours(text: str) -> float:
     return v / 60 if m.group(2) == "min" else v
 
 
-# ---------------------------------------------------------------- schedule
+# ---------------------------------------------------------------- progress
+# There is no deadline: the plan records only each sprint's real start and close
+# (PROJECT_PLAN.md §3 "Sprint dates"). Sizes are hours next to each Task.
 def parse_sprints(plan: str) -> list[dict[str, Any]]:
     body = section(plan, "4. Sprint breakdown")
     sprints: list[dict[str, Any]] = []
@@ -98,86 +99,82 @@ def parse_sprints(plan: str) -> list[dict[str, Any]]:
         s["tasks_done"] = sum(x["done"] for x in t)
         s["hours_total"] = round(sum(x["hours"] for x in t), 2)
         s["hours_done"] = round(sum(x["hours"] for x in t if x["done"]), 2)
-        s["closed"] = bool(t) and s["tasks_done"] == s["tasks_total"]
+        s["all_done"] = bool(t) and s["tasks_done"] == s["tasks_total"]
         s["open_tasks"] = [x for x in t if not x["done"]]
         del s["tasks"]
     return sprints
 
 
-def parse_timetable(plan: str, year: int) -> list[dict[str, Any]]:
-    """Rows of the 'Daily timetable' table: date and planned hours."""
-    days = []
-    for line in section(plan, "Daily timetable").splitlines():
-        m = _DAY_ROW.match(line)
-        if not m:
-            continue
-        cells = [c.strip() for c in line.strip("|").split("|")]
-        planned = re.match(r"\**(\d+(?:\.\d+)?) h", cells[3]) if len(cells) > 3 else None
-        days.append({
-            "date": dt.date(year, _MONTHS[m.group(3)], int(m.group(2))).isoformat(),
-            "sprint": cells[1],
-            "planned_hours": float(planned.group(1)) if planned else 0.0,
-        })
-    return days
+def parse_date(cell: str) -> str | None:
+    """'Mon 23 Nov 2026' -> '2026-11-23'; 'open', 'not started' or empty -> None."""
+    m = _DATE.search(cell)
+    if not m or m.group(2) not in _MONTHS:
+        return None
+    return dt.date(int(m.group(3)), _MONTHS[m.group(2)], int(m.group(1))).isoformat()
 
 
-def schedule(plan: str, today: dt.date) -> dict[str, Any]:
+def parse_sprint_dates(plan: str) -> dict[int, dict[str, str | None]]:
+    """Rows of the 'Sprint dates' table: sprint number -> real started / closed (ISO)."""
+    out: dict[int, dict[str, str | None]] = {}
+    for row in table_rows(section(plan, "3. Sprint dates")):
+        m = re.match(r"(\d+)", row[0]) if row else None
+        if m and len(row) >= 4:
+            out[int(m.group(1))] = {"started": parse_date(row[2]), "closed": parse_date(row[3])}
+    return out
+
+
+def days_between(start: str, end: dt.date) -> int:
+    """Calendar days from start to end, both included."""
+    return (end - dt.date.fromisoformat(start)).days + 1
+
+
+def progress(plan: str, today: dt.date) -> dict[str, Any]:
     sprints = parse_sprints(plan)
-    days = parse_timetable(plan, today.year)
+    dates = parse_sprint_dates(plan)
+    for s in sprints:
+        d = dates.get(s["number"], {})
+        s["started"], s["closed"] = d.get("started"), d.get("closed")
+        if s["closed"]:
+            s["state"] = "closed"
+        elif s["started"]:
+            s["state"] = "active"
+        else:
+            s["state"] = "waiting"
+        # Size finished per calendar day the sprint ran: information, not a target.
+        end = dt.date.fromisoformat(s["closed"]) if s["closed"] else today
+        s["days_running"] = days_between(s["started"], end) if s["started"] else None
+        s["hours_per_day"] = (
+            round(s["hours_done"] / s["days_running"], 2) if s["days_running"] else None
+        )
     total = round(sum(s["hours_total"] for s in sprints), 2)
     done = round(sum(s["hours_done"] for s in sprints), 2)
-    # Planned value: everything scheduled on days *before* today (start-of-day view).
-    pv = round(sum(d["planned_hours"] for d in days if d["date"] < today.isoformat()), 2)
-    pv_eod = round(sum(d["planned_hours"] for d in days if d["date"] <= today.isoformat()), 2)
-    days_left = sum(1 for d in days if d["date"] >= today.isoformat())
-    remaining = round(total - done, 2)
-    capacity = days_left * HOURS_PER_DAY
-    spi = round(done / pv, 2) if pv else None
-    if spi is None or not days:
-        rag = "n/a"
-    elif spi >= 0.95 and capacity >= remaining:
-        rag = "green"
-    elif spi >= 0.85 and capacity >= remaining * 0.95:
-        rag = "amber"
-    else:
-        rag = "red"
-    current = next((s for s in sprints if not s["closed"]), None)
+    current = next((s for s in sprints if s["state"] == "active"), None)
+    started = [s["started"] for s in sprints if s["started"]]
+    closed = [s for s in sprints if s["state"] == "closed" and s["days_running"]]
     return {
         "today": today.isoformat(),
+        "deadline": None,
+        "project_started": min(started) if started else None,
+        "days_since_start": days_between(min(started), today) if started else None,
         "hours_total": total,
         "hours_done": done,
-        "percent_done": round(100 * done / total, 1) if total else 0.0,
+        "hours_remaining": round(total - done, 2),
+        "percent_done_by_size": round(100 * done / total, 1) if total else 0.0,
         "tasks_total": sum(s["tasks_total"] for s in sprints),
         "tasks_done": sum(s["tasks_done"] for s in sprints),
-        "planned_value_start_of_day": pv,
-        "planned_value_end_of_day": pv_eod,
-        "spi": spi,
-        "hours_remaining": remaining,
-        "working_days_left_incl_today": days_left,
-        "capacity_hours_left": capacity,
-        "buffer_hours": round(capacity - remaining, 2),
-        "required_hours_per_day": round(remaining / days_left, 2) if days_left else None,
-        "rag": rag,
         "current_sprint": current["number"] if current else None,
+        "closed_sprints_hours_per_day": (
+            round(sum(s["hours_done"] for s in closed) / sum(s["days_running"] for s in closed), 2)
+            if closed
+            else None
+        ),
         "sprints": sprints,
-        "timetable": days,
     }
-
-
-def milestones(plan: str) -> list[dict[str, str]]:
-    out = []
-    for m in re.finditer(r"^\s*(M\d) (.+?)\s*:milestone, \w+, (\d{4}-\d{2}-\d{2} \d{2}:\d{2})", plan, re.MULTILINE):
-        out.append({"id": m.group(1), "name": m.group(2).strip(), "planned": m.group(3)})
-    return out
 
 
 def checklist(text: str) -> list[dict[str, Any]]:
     return [{"done": m.group(1) == "x", "item": re.sub(r"\*\*", "", m.group(2)).strip()}
             for m in re.finditer(r"^- \[( |x)\] (.+)$", text, re.MULTILINE)]
-
-
-def numbered(text: str) -> list[str]:
-    return [m.group(1).strip() for m in re.finditer(r"^\d+\. (.+)$", text, re.MULTILINE)]
 
 
 def table_rows(text: str) -> list[list[str]]:
@@ -190,17 +187,13 @@ def table_rows(text: str) -> list[list[str]]:
 
 def plan_facts(plan: str, today: dt.date) -> dict[str, Any]:
     risks = section(plan, "Top delivery risks")
-    cut = section(plan, "Cut list")
-    never = re.search(r"\*\*Never cut:\*\* (.+)", plan)
     today_block = section(plan, "Today")
     return {
-        "schedule": schedule(plan, today),
-        "milestones": milestones(plan),
+        "progress": progress(plan, today),
         "mvp_acceptance": checklist(section(plan, "7. MVP acceptance checklist")),
         "risks": [{"risk": r[0], "signal": r[1], "response": r[2]}
                   for r in table_rows(risks) if len(r) >= 3],
-        "cut_list": numbered(cut),
-        "never_cut": never.group(1) if never else "",
+        "non_negotiables": " ".join(section(plan, "Non-negotiables").split()),
         "in_scope_v1": [ln[2:].strip() for ln in section(plan, "In v1").splitlines()
                         if ln.startswith("- ")],
         "today_block": [ln[2:].strip() for ln in today_block.splitlines() if ln.startswith("- ")],

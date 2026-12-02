@@ -1,19 +1,19 @@
 ---
 name: project-progress
-description: Full ReleaseGuard project progress report, the way a project manager reports to stakeholders - RAG status, earned value (SPI), burn-up, milestones, features delivered vs planned, tech stack, folder and codebase state, environments, quality gates, docs and decisions, risks and next steps. Use when the user asks for project progress, a status report, "where are we", a full report or a stakeholder update (not just the current sprint; /sprint-status covers that).
+description: Full ReleaseGuard project progress report, the way a project manager reports to stakeholders - RAG status, progress by Tasks and size, real sprint dates, features delivered vs planned, tech stack, folder and codebase state, environments, quality gates, docs and decisions, risks and next steps. Use when the user asks for project progress, a status report, "where are we", a full report or a stakeholder update (not just the current sprint; /sprint-status covers that).
 argument-hint: "[short | page]"
 ---
 
 # Project progress report
 
-A whole-project report, not a sprint board. It answers: **are we on track, what works today, what is it built with, where does it run, what's left and what could stop us.**
+A whole-project report, not a sprint board. It answers: **how far along are we, what works today, what is it built with, where does it run, what's left and what could stop us.** The project has no deadline (plan §3), so the report never measures against planned dates.
 
-Arguments: none → the full report in the terminal. `short` → only section 1 (executive summary). `page` → the full report, then also publish it as a private artifact page with a burn-up chart (see "Page mode").
+Arguments: none → the full report in the terminal. `short` → only section 1 (executive summary). `page` → the full report, then also publish it as a private artifact page with a progress chart (see "Page mode").
 
 ## 1. Gather facts (two calls, in parallel)
 
 ```bash
-py -3 .claude/skills/project-progress/scripts/collect.py          # JSON: plan, schedule maths, code, envs, docs, git, PRs, CI
+py -3 .claude/skills/project-progress/scripts/collect.py          # JSON: plan, progress and real sprint dates, code, envs, docs, git, PRs, CI
 py -3 .claude/scripts/jira.py brief --open --short                # live Jira status of the active sprint's open Tasks
 ```
 
@@ -25,11 +25,11 @@ py -3 .claude/scripts/jira.py brief --open --short                # live Jira st
 
 ## 2. How the numbers work (explain them only if asked)
 
-- **Earned value (EV):** estimated hours of ticked Tasks in `PROJECT_PLAN.md`. **Planned value (PV):** hours the daily timetable scheduled on days *before* today (a start-of-day view). **SPI = EV / PV.** Above 1 means ahead of plan.
-- **Buffer:** remaining working days (today included) × 10 h, minus the remaining estimated hours.
-- **RAG:** 🟢 green when SPI ≥ 0.95 and the buffer is ≥ 0. 🟡 amber when SPI ≥ 0.85 and remaining capacity covers at least 95% of the remaining work. 🔴 red otherwise. **Override it one level worse**, and say why, when an item on the plan's "never cut" list is at risk, a sprint is still open after its day, or CI on `main` is red.
-- **Milestone forecast:** a milestone is ✅ when its sprint is closed. Otherwise its forecast is the planned time, shifted by the sprint's remaining hours versus the hours left in that day. Say "on time", "early" or "late by ~N h".
-- **Scope change:** Tasks above the up-front range SCRUM-18…109 (for example SCRUM-110) were added after planning. List them with their hours.
+- **Progress:** Tasks done / total, and size done / total (the hours next to each ticked checkbox in `PROJECT_PLAN.md`). Sizes describe the work; they are not a schedule.
+- **Sprint dates:** only the real Started and Closed dates from plan §3. A sprint is closed, active (started, not closed) or waiting. `days_running` counts calendar days from its start to its close (or today).
+- **Pace (information only):** size done per calendar day a sprint ran, and the average over closed sprints. Never turn it into a forecast date or a deadline.
+- **RAG:** 🟢 green when CI on `main` is green, nothing is blocked and no risk has triggered. 🟡 amber when a Task is blocked, a risk shows its early signal, or the active sprint has no merged PR in the last 3 days. 🔴 red when CI on `main` is red, or a non-negotiable (plan §6) is at risk. Say why.
+- **Scope change:** Tasks above the up-front range SCRUM-18…109 (for example SCRUM-110, 113…137) were added after planning. List them with their sizes.
 
 ## 3. Report template
 
@@ -39,16 +39,15 @@ Write for a stakeholder who knows the project's goal but not the code. Use short
 # ReleaseGuard progress, <Day DD Mon YYYY HH:MM>
 
 ## 1. Executive summary
-<RAG emoji + word> · <percent>% done (<EV> of <total> h, <done>/<total> Tasks) · SPI <x> · buffer <±h> · next milestone <Mx name, planned, forecast>
+<RAG emoji + word> · <done>/<total> Tasks · <percent>% by size (<done> of <total> h) · Sprint <n> active since <Started> · day <n> since the project started
 2–4 bullets: the headline, the biggest win since the last report, the top risk with its trigger, any decision needed from the user.
 
-## 2. Schedule
-Table per sprint: sprint · dates · Tasks done/total · hours done/total · state (✅ closed / 🔵 active / ⏳ waiting) · tag.
-A text burn-up: one line per day from the timetable with planned cumulative hours vs earned so far (EV only for past days and today).
-Required pace: <h/day> for the remaining <n> days, against 10 h/day available.
+## 2. Sprints
+Table per sprint: sprint · started · closed · days running · Tasks done/total · size done/total · state (✅ closed / 🔵 active / ⏳ waiting) · tag.
+Pace (information only): size done per day for each closed sprint and the active one; no forecast dates.
 
-## 3. Milestones
-Table: M# · what it proves · planned · forecast · status.
+## 3. Sprint goals
+Table: sprint · goal (the plan's **Goal:** line) · definition of done met? (✅ / 🔵 / ⏳).
 
 ## 4. Features
 Group by Epic (one row per sprint theme). Columns: feature · status (✅ delivered / 🔵 in progress / ⏳ planned / ✂️ cut) · evidence.
@@ -75,7 +74,7 @@ Tests (backend and frontend), CI gates, security controls delivered so far (CSRF
 ADRs (number and title), retros, main docs, the Claude Code tooling count (rules, skills, commands, agents).
 
 ## 10. Risks, issues and scope
-Table: risk · early signal · triggered? (✅ no / ⚠️ watch / 🔴 yes) · response. Cut list: items applied so far (normally none). Scope changes since planning.
+Table: risk · early signal · triggered? (✅ no / ⚠️ watch / 🔴 yes) · response. Non-negotiables at risk, if any. Scope changes since planning.
 
 ## 11. Next
 Today's Tasks (Jira `today` label and the plan's Today block), what's next in the following sprint, and blockers. Repository activity: commits on main per day, merged PRs, open PRs, tags.
@@ -85,7 +84,7 @@ Today's Tasks (Jira `today` label and the plan's Today block), what's next in th
 
 ## 4. Page mode (`page`)
 
-After the terminal report, publish the same content as a private artifact page. Follow the Artifact tool's rules: run its `quickstart` with intent `other`, load the skills it asks for (`artifact-design`, and `dataviz` for the burn-up chart, which shows planned vs earned cumulative hours per day, with total scope as a line). Write the HTML to the session scratchpad, never into the repo. Then give the link. Republishing later from the same file path keeps the same URL.
+After the terminal report, publish the same content as a private artifact page. Follow the Artifact tool's rules: run its `quickstart` with intent `other`, load the skills it asks for (`artifact-design`, and `dataviz` for the progress chart: size done vs total per sprint, stacked bars, with the real sprint dates as labels; no planned-date line). Write the HTML to the session scratchpad, never into the repo. Then give the link. Republishing later from the same file path keeps the same URL.
 
 ## 5. Rules
 
