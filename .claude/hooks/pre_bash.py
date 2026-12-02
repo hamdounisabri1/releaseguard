@@ -283,7 +283,7 @@ READ_ONLY_GIT = {"status", "log", "diff", "show"}
 STD_MESSAGE = re.compile(r"\$\(cat <<'(\w+)'\n(.*)\n\1\n\)", re.DOTALL)
 
 
-def _safe_value(flag: str, value: str) -> bool:
+def _safe_value(flag: str, value: str, after_cd: bool = False) -> bool:
     if flag in ("-m", "--message"):
         if "$(" not in value and "`" not in value:
             return True  # `$VAR` in a message only changes the message
@@ -291,8 +291,11 @@ def _safe_value(flag: str, value: str) -> bool:
         return bool(m) and not re.search(rf"(?m)^{re.escape(m[1])}$", m[2])
     if flag in ("-F", "--file"):  # a message file in the repo or the temp dir, nothing else
         path = value.replace("\\", "/")
+        if ".." in path.split("/") or re.match(r"(?i)[a-z]:(?!/)", path):
+            return False  # traversal, or a drive-relative `C:file`
         in_temp = bool(re.match(r"(?i)(?:[a-z]:)?/(?:users/[^/]+/appdata/local/temp|tmp)/", path))
-        in_repo = not re.match(r"(?i)(?:[a-z]:)?/", path) and ".." not in path.split("/")
+        # relative = inside the repo, unless an earlier `cd` moved somewhere else
+        in_repo = not after_cd and not re.match(r"(?i)(?:[a-z]:)?/", path)
         return (
             bool(SAFE_PATH.match(value)) and not value.startswith("-") and (in_temp or in_repo)
             and not SECRET_PATH.search(value) and not CREDENTIAL_NAME.search(path)
@@ -300,7 +303,7 @@ def _safe_value(flag: str, value: str) -> bool:
     return bool(re.fullmatch(r"[\w^~.:/]+", value))  # a commit-ish
 
 
-def _safe_segment(seg: list[str]) -> bool:
+def _safe_segment(seg: list[str], after_cd: bool = False) -> bool:
     if len(seg) == 2 and seg[0] == "cd":
         return bool(SAFE_PATH.match(seg[1]))
     if len(seg) < 2 or seg[0] != "git":
@@ -326,7 +329,7 @@ def _safe_segment(seg: list[str]) -> bool:
                 if i + 1 >= len(args):
                     return False
                 value, i = args[i + 1], i + 1
-            if not _safe_value(name, value):
+            if not _safe_value(name, value, after_cd):
                 return False
             i += 1
         else:
@@ -338,6 +341,8 @@ def plain_git_shape(command: str, powershell: bool = False) -> bool:
     """True when the command is only `cd`, `git add <paths>`, `git commit <known flags>` and
     read-only git steps, joined by `&&` or `;`. Only that shape may run under the allow rule;
     anything else asks, so a parser gap here can never make a command run unseen."""
+    if "\r" in command:
+        return False  # a carriage return may separate commands in the shell that runs it
     if powershell and ("`" in command or "$" in command or not command.isascii()):
         return False  # PowerShell escapes, expands and quotes (smart quotes) differently
     lex = shlex.shlex(command, posix=True, punctuation_chars=";&|<>()\n")
@@ -355,7 +360,11 @@ def plain_git_shape(command: str, powershell: bool = False) -> bool:
                 segments[-1].append(tok)
     except ValueError:
         return False
-    return all(_safe_segment(s) for s in segments if s)
+    segments = [s for s in segments if s]
+    return all(
+        _safe_segment(s, after_cd=any(p[0] == "cd" for p in segments[:k]))
+        for k, s in enumerate(segments)
+    )
 
 
 def ask(reason: str) -> None:
