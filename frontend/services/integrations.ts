@@ -6,6 +6,8 @@ import type { components } from "@/types/api";
 export type Integration = components["schemas"]["IntegrationOut"];
 export type GitHubInstallCallback = components["schemas"]["GitHubInstallCallback"];
 
+export type InstallationRepository = components["schemas"]["InstallationRepositoryOut"];
+
 export const integrationsQueryKey = ["integrations"] as const;
 
 /** The workspace's integrations, newest first (Admin; 403 for other roles). */
@@ -97,4 +99,64 @@ export function parseCallbackParams(params: { get(name: string): string | null }
     return { kind: "malformed" };
   }
   return { kind: "ready", body: { installation_id: id, setup_action: action, code, state } };
+}
+
+/** The backend's largest page; the picker filters this page in the browser. */
+const REPOSITORIES_PAGE_SIZE = 100;
+
+/** How often the list is read again while a refresh waits for the worker. */
+export const REFRESH_POLL_MS = 3000;
+/** After this long without a newer `synced_at`, the refresh counts as failed. */
+export const REFRESH_TIMEOUT_MS = 60_000;
+
+/** At most this many pages are read (1,000 repositories); `total` says when there are more. */
+const REPOSITORIES_MAX_PAGES = 10;
+
+/** An empty list that is still empty after this long is the answer, not a failure. */
+export const EMPTY_REFRESH_MS = 9000;
+
+export type RepositoryListing = { items: InstallationRepository[]; total: number };
+
+/**
+ * The repositories the installation can access, as last synced (Admin, Developer): every page
+ * up to a cap. Fails with 409 `github_not_connected` when the workspace has no active
+ * installation.
+ */
+export async function fetchRepositories(): Promise<RepositoryListing> {
+  const items: InstallationRepository[] = [];
+  let total = 0;
+  for (let page = 1; page <= REPOSITORIES_MAX_PAGES; page++) {
+    const body = await unwrap(
+      api.GET("/api/v1/integrations/github/repositories", {
+        params: { query: { page, page_size: REPOSITORIES_PAGE_SIZE } },
+      }),
+    );
+    items.push(...body.items);
+    total = body.total;
+    if (body.items.length === 0 || items.length >= total) break;
+  }
+  return { items, total };
+}
+
+export function repositoriesQueryOptions() {
+  return queryOptions({
+    queryKey: [...integrationsQueryKey, "repositories"],
+    queryFn: fetchRepositories,
+  });
+}
+
+/** Asks the worker to list the installation's repositories again (Admin, Developer). */
+export function refreshRepositories(): Promise<{ queued: boolean }> {
+  return unwrap(api.POST("/api/v1/integrations/github/repositories/refresh"));
+}
+
+/** The most recent `synced_at` of the list (epoch milliseconds), or null for an empty list. */
+export function newestSyncedAt(items: InstallationRepository[] | undefined): number | null {
+  if (!items || items.length === 0) return null;
+  return Math.max(...items.map((item) => Date.parse(item.synced_at)));
+}
+
+/** The installation's page on GitHub, where an Admin changes which repositories it may access. */
+export function manageAccessUrl(installationId: number): string {
+  return `https://github.com/settings/installations/${installationId}`;
 }

@@ -24,6 +24,15 @@ import { FieldGroup } from "@/components/ui/field";
 import { fieldErrors } from "@/lib/form-errors";
 import { ApiError } from "@/services/api";
 import { applicationsQueryKey, createApplication } from "@/services/applications";
+import type { InstallationRepository } from "@/services/integrations";
+
+import {
+  PickerActions,
+  PickerNotice,
+  RepositoryPicker,
+  TruncationNote,
+  useRepositoryList,
+} from "./repository-picker";
 
 // The same rules as `backend/app/schemas/applications.py`; the backend checks again.
 const createSchema = z.object({
@@ -101,6 +110,17 @@ export function CreateApplicationDialog() {
   const queryClient = useQueryClient();
   const [open, setOpen] = useState(false);
   const [formError, setFormError] = useState<string | null>(null);
+  // The picked repository (its GitHub id is sent as `repository_id`), or null when typed by hand.
+  const [picked, setPicked] = useState<InstallationRepository | null>(null);
+  const [choice, setChoice] = useState<"pick" | "manual" | null>(null);
+  const list = useRepositoryList(open);
+  const repositories = list.query.data?.items;
+  const hasRepositories = repositories !== undefined && repositories.length > 0;
+  // Typing by hand is the default whenever the list is empty, failed or GitHub isn't connected.
+  // Once that is the first answer it stays chosen, so a Refresh that later brings repositories
+  // can't switch a user who is typing to the (read-only) picker.
+  if (choice === null && !list.query.isPending && !hasRepositories) setChoice("manual");
+  const mode = choice ?? (list.query.isPending || hasRepositories ? "pick" : "manual");
   const form = useForm<CreateValues>({
     resolver: zodResolver(createSchema),
     defaultValues: DEFAULTS,
@@ -122,10 +142,35 @@ export function CreateApplicationDialog() {
     },
   });
 
-  const onSubmit = form.handleSubmit((values) => {
+  const pick = (repo: InstallationRepository) => {
+    setPicked(repo);
     setFormError(null);
-    create.mutate(values);
+    const options = { shouldValidate: true };
+    form.setValue("repository_owner", repo.owner, options);
+    form.setValue("repository_name", repo.name, options);
+    form.setValue("default_branch", repo.default_branch, options);
+  };
+  const useManual = () => {
+    setChoice("manual");
+    setPicked(null);
+  };
+
+  const submit = form.handleSubmit((values) => {
+    setFormError(null);
+    create.mutate(
+      mode === "pick" && picked
+        ? { ...values, repository_id: picked.github_repository_id }
+        : values,
+    );
   });
+  const onSubmit = (event: React.FormEvent<HTMLFormElement>) => {
+    if (mode === "pick" && picked === null) {
+      event.preventDefault();
+      setFormError("Pick a repository, or enter it manually.");
+      return;
+    }
+    return submit(event);
+  };
   const { errors } = form.formState;
 
   return (
@@ -135,6 +180,8 @@ export function CreateApplicationDialog() {
         setOpen(next);
         if (!next) {
           form.reset(DEFAULTS);
+          setPicked(null);
+          setChoice(null);
           setFormError(null);
           create.reset();
         }
@@ -168,11 +215,55 @@ export function CreateApplicationDialog() {
               error={errors.name}
               {...form.register("name")}
             />
+            <fieldset className="flex flex-col gap-3">
+              <legend className="mb-1 text-sm font-medium">Repository</legend>
+              {mode === "pick" ? (
+                <>
+                  {list.query.isPending ? (
+                    <p className="text-sm text-muted-foreground" role="status">
+                      Loading repositories…
+                    </p>
+                  ) : null}
+                  {hasRepositories ? (
+                    <RepositoryPicker
+                      items={repositories}
+                      selectedId={picked?.github_repository_id ?? null}
+                      onSelect={pick}
+                    />
+                  ) : null}
+                  <TruncationNote listing={list.query.data} />
+                  <div className="flex flex-wrap items-center gap-2">
+                    <PickerActions list={list} />
+                    <Button type="button" variant="link" size="sm" onClick={useManual}>
+                      Enter manually
+                    </Button>
+                  </div>
+                </>
+              ) : (
+                <>
+                  <PickerNotice list={list} />
+                  <div className="flex flex-wrap items-center gap-2">
+                    <PickerActions list={list} />
+                    {hasRepositories ? (
+                      <Button
+                        type="button"
+                        variant="link"
+                        size="sm"
+                        onClick={() => setChoice("pick")}
+                      >
+                        Choose from GitHub
+                      </Button>
+                    ) : null}
+                  </div>
+                </>
+              )}
+            </fieldset>
             <div className="grid gap-4 sm:grid-cols-2">
               <FormInput
                 id="app-repository-owner"
                 label="Repository owner"
                 placeholder="acme"
+                readOnly={mode === "pick"}
                 autoComplete="off"
                 spellCheck={false}
                 error={errors.repository_owner}
@@ -182,6 +273,7 @@ export function CreateApplicationDialog() {
                 id="app-repository-name"
                 label="Repository name"
                 placeholder="taskflow"
+                readOnly={mode === "pick"}
                 autoComplete="off"
                 spellCheck={false}
                 error={errors.repository_name}

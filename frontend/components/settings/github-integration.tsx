@@ -6,6 +6,7 @@ import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 import { useEffect, useRef, useState } from "react";
 
+import { TruncationNote } from "@/components/applications/repository-picker";
 import { FormAlert } from "@/components/forms/form-input";
 import { ApiErrorState } from "@/components/states/api-error-state";
 import { LoadingState } from "@/components/states/loading-state";
@@ -26,7 +27,6 @@ import { Card, CardAction, CardContent, CardHeader, CardTitle } from "@/componen
 import { formatDateTime } from "@/lib/format";
 import { can } from "@/lib/permissions";
 import { ApiError } from "@/services/api";
-import { applicationsQueryOptions } from "@/services/applications";
 import { meQueryOptions } from "@/services/auth";
 import {
   connectGitHub,
@@ -37,6 +37,7 @@ import {
   integrationsQueryOptions,
   installUrlQueryOptions,
   parseCallbackParams,
+  repositoriesQueryOptions,
   startGitHubInstall,
 } from "@/services/integrations";
 
@@ -193,42 +194,50 @@ function DisconnectButton({ integration }: { integration: Integration }) {
   );
 }
 
-/** The applications whose repositories the installation's account owns. */
-function ConnectedRepositories({ account }: { account: string | null }) {
-  // Archived applications too: they keep their repository binding.
-  const applications = useQuery(applicationsQueryOptions(true));
-  if (!account) {
-    return <span className="text-muted-foreground">Known once GitHub confirms the install</span>;
+/** The repositories the installation can access, as last synced; linked ones open their application. */
+function ConnectedRepositories() {
+  const repositories = useQuery(repositoriesQueryOptions());
+  if (repositories.isPending) return <span className="text-muted-foreground">Loading…</span>;
+  if (repositories.data === undefined) {
+    return (
+      <span className="flex flex-wrap items-center gap-2">
+        <span className="text-destructive">The repository list couldn&apos;t be loaded.</span>
+        <Button variant="outline" size="sm" onClick={() => void repositories.refetch()}>
+          Try again
+        </Button>
+      </span>
+    );
   }
-  const repos = (applications.data?.items ?? [])
-    .filter((app) => app.repository_owner.toLowerCase() === account.toLowerCase())
-    .map((app) => ({ id: app.id, name: `${app.repository_owner}/${app.repository_name}` }));
-  if (applications.isPending) return <span className="text-muted-foreground">Loading…</span>;
-  const partial =
-    applications.data !== undefined && applications.data.total > applications.data.items.length;
-  if (repos.length === 0) {
+  if (repositories.data.items.length === 0) {
     return (
       <span className="text-muted-foreground">
-        {partial ? "None among the first 100 applications" : "No application uses this account yet"}
+        No repositories granted: add them on GitHub, then refresh the list in New application.
       </span>
     );
   }
   return (
-    <ul className="flex flex-col gap-1">
-      {repos.map((repo) => (
-        <li key={repo.id}>
-          <Link
-            href={`/applications/${repo.id}`}
-            className="font-mono text-xs underline-offset-4 hover:underline"
-          >
-            {repo.name}
-          </Link>
-        </li>
-      ))}
-      {partial ? (
-        <li className="text-xs text-muted-foreground">Checked the first 100 applications only.</li>
-      ) : null}
-    </ul>
+    <div className="flex flex-col gap-1">
+      <ul className="flex flex-col gap-1">
+        {repositories.data.items.map((repo) => (
+          <li key={repo.github_repository_id} className="flex flex-wrap items-center gap-2">
+            <span className="font-mono text-xs">{repo.full_name}</span>
+            {repo.private ? <Badge variant="outline">Private</Badge> : null}
+            {repo.archived ? <Badge variant="outline">Archived</Badge> : null}
+            {repo.application_id ? (
+              <Link
+                href={`/applications/${repo.application_id}`}
+                className="text-xs underline-offset-4 hover:underline"
+              >
+                Linked application
+              </Link>
+            ) : (
+              <span className="text-xs text-muted-foreground">Not linked</span>
+            )}
+          </li>
+        ))}
+      </ul>
+      <TruncationNote listing={repositories.data} />
+    </div>
   );
 }
 
@@ -296,7 +305,13 @@ function IntegrationCard({ integration }: { integration: Integration | undefined
                 )}
               </Field>
               <Field label="Repositories">
-                <ConnectedRepositories account={integration.account_login} />
+                {integration.status === "active" ? (
+                  <ConnectedRepositories />
+                ) : (
+                  <span className="text-muted-foreground">
+                    Known once GitHub confirms the install
+                  </span>
+                )}
               </Field>
             </dl>
           </>
