@@ -163,7 +163,7 @@ Each Task carries its size in hours next to its key, *(1 h)*. Each sprint headin
 - [x] SCRUM-120 *(1.5 h)* Connection checklist `GET /applications/{id}/connection`, built only from data ReleaseGuard has: App installed and the repository in the synced list (SCRUM-114), `repository_id` filled, setup pull request open or merged (refreshed by a worker job, so no new webhook events), first release registered, first deployment succeeded. A failed deployment's known `deploy.yml` error points to the guide step that fixes it. Health URL items arrive with SCRUM-126
 - [ ] SCRUM-121 *(2 h)* Connect repository wizard on the application: connect GitHub → pick the repository → environments → deploy method → open the setup pull request. Manual steps (the deploy target's secrets) as numbered steps with copy buttons and bash and PowerShell tabs; empty, loading, error and permission-denied states
 - [ ] SCRUM-122 *(1 h)* The live checklist on the application page, green as each item happens, with the fix for each red item
-- [ ] SCRUM-123 *(1 h)* Integration: renderer refuses unsafe names, the setup job never pushes to the default branch, retry reuses the open pull request, missing permission, checklist states (GitHub mocked; the Playwright path is SCRUM-137)
+- [x] SCRUM-123 *(1 h)* Integration: renderer refuses unsafe names, the setup job never pushes to the default branch, retry reuses the open pull request, missing permission, checklist states (GitHub mocked; the Playwright path is SCRUM-137)
 - [x] SCRUM-124 *(1 h)* `docs/CONNECT_YOUR_REPOSITORY.md`: the contract (App installed, CI registration, `deploy.yml` inputs and `run-name`, digest only, actor check, environments, health URLs), rendered from the same templates as the UI, with TaskFlow linked as one working example
 - [ ] SCRUM-125 *(2 h)* *dropped (ADR-0008: deploy keys stay manual)*. Was optional (`p2`), if ADR-0008 says so: deploy key generated in the browser (ed25519), the private key stored as the environment's secret by the worker, only the public key shown to paste on the server
 
@@ -333,7 +333,7 @@ Jira project **`SCRUM`** is the only work tracker (one board sprint plus one Epi
 - **Now:** bulk SCRUM-116 → 120 → 123 (branch `feat/SCRUM-116-123-picker-connection-checklist`)
 - **Done since the last plan:** SCRUM-115, 119, 124 ([#42](https://github.com/hamdounisabri1/releaseguard/pull/42), merged 3 Dec) · SCRUM-117, 118, 114 ([#39](https://github.com/hamdounisabri1/releaseguard/pull/39))
 - **Today's Tasks (bulk):** SCRUM-116 repository picker in New application and the synced list on Settings → GitHub → SCRUM-120 connection checklist `GET /applications/{id}/connection` → SCRUM-123 setup pull request and checklist integration tests
-- **Done today:** none yet · SCRUM-116 · SCRUM-120
+- **Done today:** none yet · SCRUM-116 · SCRUM-120 · SCRUM-123
 - **Carried over:** SCRUM-121, 122, 125
 - **Blocked:** the GitHub App dev channel and webhook secret ([GITHUB_APP_SETUP.md](GITHUB_APP_SETUP.md)) are needed for the manual dispatch → webhook smoke test, not for the automated tests (GitHub is mocked)
 - **Next:** connect wizard SCRUM-121 → live checklist SCRUM-122 → SCRUM-125 → close → `v0.2.0`
