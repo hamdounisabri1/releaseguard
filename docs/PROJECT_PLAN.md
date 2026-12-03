@@ -154,7 +154,7 @@ Each Task carries its size in hours next to its key, *(1 h)*. Each sprint headin
 **GitHub repository picker** (added 1 Dec 2026, after SCRUM-113)
 - [x] SCRUM-114 *(1.5 h)* Worker job `github.sync_repositories` + `installation_repositories` table: the repositories the App installation can access, synced after Connect (blocked by SCRUM-113)
 - [x] SCRUM-115 *(1 h)* API: list and refresh the synced repositories (Admin/Developer); a callback for an active installation re-syncs; `POST /applications` fills `repository_id` from the synced list
-- [ ] SCRUM-116 *(1 h)* Repository picker in New application (typed entry kept as fallback) and the synced list on Settings → GitHub
+- [x] SCRUM-116 *(1 h)* Repository picker in New application (typed entry kept as fallback) and the synced list on Settings → GitHub
 
 **Connect repository** (added 2 Dec 2026, after the picker; the health URL Test is SCRUM-126 in Sprint 4)
 - [x] SCRUM-117 *(30 min)* ADR-0008: GitHub App permissions for setup pull requests (Contents, Pull requests and Workflows write), **pull request only** (never a push to the default branch, enforced in the client and tested), no Administration; whether deploy keys are stored for the user (adds Secrets and Environments write) or stay a manual step. Until the manifest flow (SCRUM-130) includes them, the dev App's permissions change by hand in [GITHUB_APP_SETUP.md](GITHUB_APP_SETUP.md). Updates `security.md`
@@ -333,7 +333,7 @@ Jira project **`SCRUM`** is the only work tracker (one board sprint plus one Epi
 - **Now:** bulk SCRUM-116 → 120 → 123 (branch `feat/SCRUM-116-123-picker-connection-checklist`)
 - **Done since the last plan:** SCRUM-115, 119, 124 ([#42](https://github.com/hamdounisabri1/releaseguard/pull/42), merged 3 Dec) · SCRUM-117, 118, 114 ([#39](https://github.com/hamdounisabri1/releaseguard/pull/39))
 - **Today's Tasks (bulk):** SCRUM-116 repository picker in New application and the synced list on Settings → GitHub → SCRUM-120 connection checklist `GET /applications/{id}/connection` → SCRUM-123 setup pull request and checklist integration tests
-- **Done today:** none yet
+- **Done today:** none yet · SCRUM-116
 - **Carried over:** SCRUM-121, 122, 125
 - **Blocked:** the GitHub App dev channel and webhook secret ([GITHUB_APP_SETUP.md](GITHUB_APP_SETUP.md)) are needed for the manual dispatch → webhook smoke test, not for the automated tests (GitHub is mocked)
 - **Next:** connect wizard SCRUM-121 → live checklist SCRUM-122 → SCRUM-125 → close → `v0.2.0`

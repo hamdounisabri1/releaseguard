@@ -43,31 +43,24 @@ const ACTIVE: Integration = {
   disconnected_at: null,
 };
 
-const APPS = {
-  status: 200,
-  body: {
-    items: [
-      {
-        id: "a1",
-        name: "TaskFlow",
-        description: "",
-        repository_owner: "Acme",
-        repository_name: "taskflow",
-        repository_id: 42,
-        default_branch: "main",
-        ci_workflow_path: ".github/workflows/ci.yml",
-        deploy_workflow_path: ".github/workflows/deploy.yml",
-        status: "active",
-        archived_at: null,
-        created_at: "2026-11-27T09:00:00Z",
-        updated_at: "2026-11-27T09:00:00Z",
-      },
-    ],
-    total: 1,
-    page: 1,
-    page_size: 100,
-  },
-};
+function repo(overrides: Record<string, unknown> = {}) {
+  return {
+    github_repository_id: 42,
+    owner: "acme",
+    name: "taskflow",
+    full_name: "acme/taskflow",
+    private: true,
+    archived: false,
+    default_branch: "main",
+    application_id: "a1",
+    synced_at: "2026-12-01T09:00:00Z",
+    ...overrides,
+  };
+}
+
+function repositories(items: unknown[]) {
+  return { status: 200, body: { items, page: 1, page_size: 100, total: items.length } };
+}
 
 const INSTALL_URL = "https://github.com/apps/releaseguard-dev/installations/new";
 
@@ -76,7 +69,16 @@ function adminRoutes(integrations: Integration[], extra = {}) {
     "GET /api/v1/auth/me": meReply("admin"),
     "GET /api/v1/integrations": { status: 200, body: integrations },
     "GET /api/v1/integrations/github/install-url": { status: 200, body: { url: INSTALL_URL } },
-    "GET /api/v1/applications": APPS,
+    "GET /api/v1/integrations/github/repositories": repositories([
+      repo(),
+      repo({
+        github_repository_id: 43,
+        name: "docs",
+        full_name: "acme/docs",
+        private: false,
+        application_id: null,
+      }),
+    ]),
     ...extra,
   };
 }
@@ -149,8 +151,33 @@ describe("GitHubIntegrationSettings", () => {
       "https://github.com/acme",
     );
     expect(screen.getByText("4242")).toBeTruthy();
-    const repo = await screen.findByRole("link", { name: "Acme/taskflow" });
-    expect(repo.getAttribute("href")).toBe("/applications/a1");
+    expect(await screen.findByText("acme/taskflow")).toBeTruthy();
+    expect(screen.getByText("Private")).toBeTruthy();
+    const linked = screen.getByRole("link", { name: "Linked application" });
+    expect(linked.getAttribute("href")).toBe("/applications/a1");
+    expect(screen.getByText("acme/docs")).toBeTruthy();
+    expect(screen.getByText("Not linked")).toBeTruthy();
+  });
+
+  it("says so when the installation grants no repositories", async () => {
+    stubApi(
+      adminRoutes([ACTIVE], {
+        "GET /api/v1/integrations/github/repositories": repositories([]),
+      }),
+    );
+    renderWithClient(<GitHubIntegrationSettings />);
+    expect(await screen.findByText(/No repositories granted/)).toBeTruthy();
+  });
+
+  it("shows an error with a retry when the repository list fails", async () => {
+    stubApi(
+      adminRoutes([ACTIVE], {
+        "GET /api/v1/integrations/github/repositories": errorReply(400, "bad", "Nope."),
+      }),
+    );
+    renderWithClient(<GitHubIntegrationSettings />);
+    expect(await screen.findByText(/repository list couldn't be loaded/)).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Try again" })).toBeTruthy();
   });
 
   it("offers Connect when nothing is linked (a disconnected one is history)", async () => {
