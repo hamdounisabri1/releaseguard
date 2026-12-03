@@ -130,7 +130,7 @@ Use forward slashes in the path. Close the terminal from step 2.
 
 An App created before ADR-0008 has the old permissions. Until the manifest flow requests them, change them by hand:
 
-**Do not accept the new permissions on the installation before SCRUM-119 is merged:** nothing needs them yet, and they widen what a leaked key can do.
+Accept them only when you are about to open a setup pull request (SCRUM-119): only that job uses them, and they widen what a leaked key can do (keep the ADR-0008 mitigations in place).
 
 1. GitHub → Settings → Developer settings → GitHub Apps → your development App → **Permissions & events**.
 2. Set Contents, Pull requests and Workflows to **Read and write**. Leave Administration, Secrets and Environments at **No access**. Save.

@@ -11,6 +11,10 @@ process.
   job runner logs.
 - Path segments that come from the database (owner, repository, workflow file) are
   percent-encoded, so a stored value can't change which endpoint is called.
+- **The setup pull request** (SCRUM-119, ADR-0008) is the only call that writes to a repository,
+  with its own token scoped to that one repository (``SETUP_PR_PERMISSIONS``). It writes only
+  the ``releaseguard/setup`` branch (``_write_setup_ref``) and opens a pull request from it;
+  never the default branch.
 - **One user token, never kept** (SCRUM-113): ``verify_user_installation`` exchanges the install
   callback's OAuth code for a user token, reads ``GET /user/installations`` with it and revokes
   it at once. The token (and its refresh token) only ever live in that call's local variables;
@@ -18,8 +22,9 @@ process.
 """
 
 import asyncio
+import re
 import time
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
@@ -37,6 +42,7 @@ from tenacity import (
 
 from app.core.config import Settings
 from app.core.logging import get_logger
+from app.models.applications import SETUP_BRANCH as SETUP_BRANCH_NAME
 from app.services.integration_service import InstallationInfo, VerificationRefused
 
 logger = get_logger(__name__)
@@ -56,16 +62,28 @@ _JWT_BACKDATE_SECONDS = 60
 # Refresh an installation token this long before GitHub's ``expires_at`` (tokens last 1 hour).
 TOKEN_REFRESH_MARGIN_SECONDS = 5 * 60
 _ATTEMPTS = 3
-# The least each call needs, requested as the installation token's ``permissions``: nothing in
-# this client asks for ``contents``, ``workflows`` or ``pull_requests`` write (ADR-0008: the setup
-# pull request job mints its own scoped token).
+# The least each call needs, requested as the installation token's ``permissions``. Only the
+# setup pull request asks for ``contents``, ``workflows`` or ``pull_requests`` write, with a
+# token scoped to its one repository (ADR-0008).
 RUN_PERMISSIONS: Mapping[str, str] = {"actions": "write", "metadata": "read"}
 READ_REPOSITORIES_PERMISSIONS: Mapping[str, str] = {"metadata": "read"}
+SETUP_PR_PERMISSIONS: Mapping[str, str] = {
+    "contents": "write",
+    "pull_requests": "write",
+    "workflows": "write",
+    "metadata": "read",
+}
+# The only branch the setup pull request writes (``app.models.applications.SETUP_BRANCH``).
+SETUP_BRANCH = SETUP_BRANCH_NAME
+_SETUP_REF = f"refs/heads/{SETUP_BRANCH}"
 
 
 class GitHubError(Exception):
-    def __init__(self, status: int | None = None) -> None:
+    def __init__(self, status: int | None = None, *, repository_inaccessible: bool = False) -> None:
         self.status = status
+        # A 422 whose message says a requested repository isn't accessible to the installation
+        # (a token mint with ``repository_ids``). Only this flag is kept, never the message.
+        self.repository_inaccessible = repository_inaccessible
         super().__init__(f"GitHub answered {status}" if status else "GitHub unreachable")
 
 
@@ -82,6 +100,35 @@ class GitHubAmbiguousError(GitHubTransientError):
 
 class GitHubPermanentError(GitHubError):
     """A refusal a retry won't fix (bad credentials, no access, unknown workflow, bad inputs)."""
+
+
+class GitHubNeedsPermissionError(GitHubPermanentError):
+    """The installation lacks a permission the call needs: the token mint was refused (422/403),
+    or a write answered 403 (not a rate limit). An Admin must accept the App's permissions.
+    """
+
+
+class SetupBranchRefusedError(GitHubPermanentError):
+    """The setup branch would be the repository's default branch: nothing is written."""
+
+
+class GitHubRepositoryNotInInstallationError(GitHubPermanentError):
+    """The repository isn't one the installation can reach (the token mint refused its id), or
+    the repository behind the id now belongs to another owner: nothing is written.
+    """
+
+
+@dataclass(frozen=True, slots=True)
+class SetupFile:
+    path: str
+    content: str
+
+
+@dataclass(frozen=True, slots=True)
+class OpenedPullRequest:
+    number: int
+    url: str
+    base: str
 
 
 @dataclass(frozen=True, slots=True)
@@ -145,11 +192,16 @@ class InstallationRepositoryInfo:
         )
 
 
-type _TokenKey = tuple[int, frozenset[tuple[str, str]]]
+type _TokenKey = tuple[int, frozenset[tuple[str, str]], tuple[int, ...] | None]
 
 
-def _token_key(installation_id: int, permissions: Mapping[str, str]) -> _TokenKey:
-    return (installation_id, frozenset(permissions.items()))
+def _token_key(
+    installation_id: int,
+    permissions: Mapping[str, str],
+    repository_ids: Sequence[int] | None = None,
+) -> _TokenKey:
+    repositories = tuple(sorted(repository_ids)) if repository_ids is not None else None
+    return (installation_id, frozenset(permissions.items()), repositories)
 
 
 def _segment(value: str) -> str:
@@ -161,16 +213,37 @@ def _retry_in_place(exc: BaseException) -> bool:
     return isinstance(exc, GitHubTransientError) and not isinstance(exc, GitHubAmbiguousError)
 
 
+_INACCESSIBLE_REPOSITORY = re.compile(r"repositor(?:y|ies)\b.*\bnot accessible", re.IGNORECASE)
+
+
+def _repository_inaccessible(response: httpx.Response) -> bool:
+    """Whether a 422's JSON ``message`` says a repository isn't accessible. The message is
+    matched only, never logged, stored or put in the error.
+    """
+    try:
+        message = response.json().get("message")
+    except (ValueError, AttributeError):
+        return False
+    return isinstance(message, str) and bool(_INACCESSIBLE_REPOSITORY.search(message[:500]))
+
+
 def _raise_for(response: httpx.Response) -> None:
     status = response.status_code
     if status < 400:
         return
+    # Primary rate limit (no requests left) or secondary rate limit (``retry-after``).
     rate_limited = status == 429 or (
-        status == 403 and response.headers.get("x-ratelimit-remaining") == "0"
+        status == 403
+        and (
+            response.headers.get("x-ratelimit-remaining") == "0"
+            or "retry-after" in response.headers
+        )
     )
     if rate_limited or status >= 500:
         raise GitHubTransientError(status)
-    raise GitHubPermanentError(status)
+    raise GitHubPermanentError(
+        status, repository_inaccessible=status == 422 and _repository_inaccessible(response)
+    )
 
 
 class GitHubAppClient:
@@ -251,16 +324,27 @@ class GitHubAppClient:
         }
         return jwt.encode(claims, self._private_key, algorithm="RS256")
 
-    async def installation_token(self, installation_id: int, permissions: Mapping[str, str]) -> str:
+    async def installation_token(
+        self,
+        installation_id: int,
+        permissions: Mapping[str, str],
+        *,
+        repository_ids: Sequence[int] | None = None,
+    ) -> str:
         """An installation token limited to ``permissions`` (``POST
-        /app/installations/{id}/access_tokens`` with a ``permissions`` object), cached per
-        installation and permission set until shortly before it expires. ``permissions`` is
-        required and must not be empty, so no call can mint a token with everything the
-        installation was granted.
+        /app/installations/{id}/access_tokens`` with a ``permissions`` object) and, when given,
+        to ``repository_ids``, cached per installation, permission set and repository set until
+        shortly before it expires. ``permissions`` is required and must not be empty, so no call
+        can mint a token with everything the installation was granted.
         """
         if not permissions:
             raise ValueError("an installation token needs an explicit permission set")
-        key = _token_key(installation_id, permissions)
+        if repository_ids is not None and not repository_ids:
+            raise ValueError("an empty repository set would mean every repository")
+        key = _token_key(installation_id, permissions, repository_ids)
+        body: dict[str, Any] = {"permissions": dict(permissions)}
+        if repository_ids is not None:
+            body["repository_ids"] = [int(r) for r in sorted(repository_ids)]
         async with self._token_lock:
             cached = self._tokens.get(key)
             if cached is not None and cached[1] > self._clock():
@@ -269,7 +353,7 @@ class GitHubAppClient:
                 "POST",
                 f"/app/installations/{installation_id}/access_tokens",
                 bearer=self.app_jwt(),
-                json={"permissions": dict(permissions)},
+                json=body,
             )
             data = response.json()
             expires_at = datetime.fromisoformat(data["expires_at"]).timestamp()
@@ -277,8 +361,13 @@ class GitHubAppClient:
             self._tokens[key] = (token, expires_at - TOKEN_REFRESH_MARGIN_SECONDS)
             return token
 
-    def _evict_token(self, installation_id: int, permissions: Mapping[str, str]) -> None:
-        self._tokens.pop(_token_key(installation_id, permissions), None)
+    def _evict_token(
+        self,
+        installation_id: int,
+        permissions: Mapping[str, str],
+        repository_ids: Sequence[int] | None = None,
+    ) -> None:
+        self._tokens.pop(_token_key(installation_id, permissions, repository_ids), None)
 
     # --- transport ----------------------------------------------------------------------------
 
@@ -647,3 +736,180 @@ class GitHubAppClient:
             ):
                 return WorkflowRun.of(run)
         return None
+
+    # --- setup pull request (SCRUM-119, ADR-0008) --------------------------------------------
+
+    async def open_setup_pull_request(
+        self,
+        installation_id: int,
+        *,
+        repository_id: int,
+        owner: str,
+        files: Sequence[SetupFile],
+        commit_message: str,
+        title: str,
+        body: str,
+    ) -> OpenedPullRequest:
+        """Commit ``files`` on top of the default branch to ``releaseguard/setup`` (created, or
+        force-updated: commits pushed there are replaced) and open, or update, the one pull
+        request from it into the default branch.
+
+        One token, scoped to ``repository_id`` with ``SETUP_PR_PERMISSIONS``. The repository is
+        read **by id** first; its current name is used from then on (a rename doesn't break the
+        setup), its owner must still be ``owner`` (``GitHubRepositoryNotInInstallationError``),
+        and a default branch named like the setup branch is refused
+        (``SetupBranchRefusedError``), all **before anything is written**. The only ref written
+        is ``refs/heads/releaseguard/setup`` (``_write_setup_ref``); the default branch is only
+        read. A token mint refused for the repository is
+        ``GitHubRepositoryNotInInstallationError``; for permissions (403/422), or a 403 on a call
+        that isn't a rate limit, ``GitHubNeedsPermissionError``.
+        """
+        if not files:
+            raise ValueError("a setup pull request needs files")
+        repository_ids = (int(repository_id),)
+        try:
+            token = await self.installation_token(
+                installation_id, SETUP_PR_PERMISSIONS, repository_ids=repository_ids
+            )
+        except GitHubPermanentError as exc:
+            if exc.status == 422 and exc.repository_inaccessible:
+                raise GitHubRepositoryNotInInstallationError(422) from None
+            if exc.status in (403, 422):
+                raise GitHubNeedsPermissionError(exc.status) from None
+            raise
+
+        async def call(method: str, url: str, **kwargs: Any) -> httpx.Response:
+            try:
+                return await self._request(method, url, bearer=token, **kwargs)
+            except GitHubPermanentError as exc:
+                if exc.status == 401:
+                    self._evict_token(installation_id, SETUP_PR_PERMISSIONS, repository_ids)
+                if exc.status == 403:  # a rate limit is transient, so never lands here
+                    raise GitHubNeedsPermissionError(403) from None
+                raise
+
+        try:
+            repository = (await call("GET", f"/repositories/{int(repository_id)}")).json()
+            current_owner = repository["owner"]["login"]
+            current_name = repository["name"]
+            default_branch = repository["default_branch"]
+            if int(repository["id"]) != int(repository_id) or not all(
+                isinstance(value, str) and value
+                for value in (current_owner, current_name, default_branch)
+            ):
+                raise GitHubPermanentError()
+            if current_owner.casefold() != owner.casefold():
+                raise GitHubRepositoryNotInInstallationError()  # transferred to another owner
+            if default_branch.casefold() == SETUP_BRANCH.casefold():
+                raise SetupBranchRefusedError()
+            base = f"/repos/{_segment(current_owner)}/{_segment(current_name)}"
+
+            async def repo_call(method: str, url: str, **kwargs: Any) -> httpx.Response:
+                return await call(method, f"{base}{url}", **kwargs)
+
+            branch_path = quote(default_branch, safe="/")
+            head = (await repo_call("GET", f"/git/ref/heads/{branch_path}")).json()
+            base_sha = str(head["object"]["sha"])
+            base_tree = str(
+                (await repo_call("GET", f"/git/commits/{_segment(base_sha)}")).json()["tree"]["sha"]
+            )
+            tree = (
+                await repo_call(
+                    "POST",
+                    "/git/trees",
+                    json={
+                        "base_tree": base_tree,
+                        "tree": [
+                            {"path": f.path, "mode": "100644", "type": "blob", "content": f.content}
+                            for f in files
+                        ],
+                    },
+                )
+            ).json()
+            commit = (
+                await repo_call(
+                    "POST",
+                    "/git/commits",
+                    json={"message": commit_message, "tree": tree["sha"], "parents": [base_sha]},
+                )
+            ).json()
+            await self._write_setup_ref(repo_call, str(commit["sha"]), default_branch)
+            return await self._open_or_update_pull(
+                repo_call, current_owner, default_branch, title, body
+            )
+        except (ValueError, KeyError, TypeError, AttributeError):
+            raise GitHubPermanentError() from None
+
+    async def _write_setup_ref(
+        self, call: Callable[..., Any], commit_sha: str, default_branch: str
+    ) -> None:
+        """Point ``refs/heads/releaseguard/setup`` at ``commit_sha`` (create, or force-update).
+        The one place this client writes a ref, and it can only ever write that ref.
+        """
+        ref = _SETUP_REF
+        if ref != "refs/heads/releaseguard/setup" or SETUP_BRANCH.casefold() == (
+            default_branch.casefold()
+        ):
+            raise SetupBranchRefusedError()
+        try:
+            await call("GET", f"/git/ref/heads/{SETUP_BRANCH}")
+        except GitHubPermanentError as exc:
+            if exc.status != 404:
+                raise
+            await call("POST", "/git/refs", json={"ref": ref, "sha": commit_sha})
+            return
+        await call(
+            "PATCH", f"/git/refs/heads/{SETUP_BRANCH}", json={"sha": commit_sha, "force": True}
+        )
+
+    async def _open_or_update_pull(
+        self, call: Callable[..., Any], owner: str, base_branch: str, title: str, body: str
+    ) -> OpenedPullRequest:
+        """The open pull request from the setup branch, whatever its base (the default branch
+        may have been renamed since it was opened), is updated and retargeted at the current
+        default branch; without one, a new one is opened.
+        """
+
+        async def find_open() -> Mapping[str, Any] | None:
+            pulls = (
+                await call(
+                    "GET",
+                    "/pulls",
+                    params={"head": f"{owner}:{SETUP_BRANCH}", "state": "open"},
+                )
+            ).json()
+            return dict(pulls[0]) if pulls else None
+
+        existing = await find_open()
+        if existing is None:
+            try:
+                created = (
+                    await call(
+                        "POST",
+                        "/pulls",
+                        json={
+                            "title": title,
+                            "head": SETUP_BRANCH,
+                            "base": base_branch,
+                            "body": body,
+                        },
+                    )
+                ).json()
+                return OpenedPullRequest(
+                    int(created["number"]), str(created["html_url"]), base_branch
+                )
+            except GitHubPermanentError as exc:
+                if exc.status != 422:  # 422: one exists already (opened meanwhile)
+                    raise
+                existing = await find_open()
+                if existing is None:
+                    raise
+        number = int(existing["number"])
+        updated = (
+            await call(
+                "PATCH",
+                f"/pulls/{number}",
+                json={"title": title, "body": body, "base": base_branch},
+            )
+        ).json()
+        return OpenedPullRequest(number, str(updated["html_url"]), base_branch)

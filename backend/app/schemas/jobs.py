@@ -20,6 +20,8 @@ class JobKind(StrEnum):
     VERIFY_DEPLOYMENT = "deployment.verify"
     # Enqueued by the reconcile sweep for a Deploying deployment that went quiet.
     RECONCILE_RUN = "deployment.reconcile_run"
+    # Enqueued by ``setup_pr_service.request_setup_pr`` (SCRUM-119).
+    OPEN_SETUP_PR = "github.open_setup_pr"
 
 
 class JobPayload(BaseModel):
@@ -32,6 +34,12 @@ class VerifyInstallationPayload(JobPayload):
 
 class SyncRepositoriesPayload(JobPayload):
     integration_id: uuid.UUID
+
+
+class OpenSetupPullRequestPayload(JobPayload):
+    setup_pull_request_id: uuid.UUID
+    # The request this job serves: only that request's row is written.
+    request_count: int
 
 
 class DeploymentJobPayload(JobPayload):

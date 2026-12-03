@@ -88,6 +88,27 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/applications/{application_id}/setup-pr": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** The application's setup pull request (404 when none was requested) */
+        get: operations["get_setup_pr_api_v1_applications__application_id__setup_pr_get"];
+        put?: never;
+        /**
+         * Open (or update) the setup pull request (Admin, Developer)
+         * @description Checks the setup files render, records the request and queues the worker job that opens a pull request from `releaseguard/setup` into the repository's default branch with `.github/workflows/deploy.yml` (a retry updates the same pull request). Never writes to the default branch. While a request is still `requested`, another call with the same `deploy_method` returns it without queueing a second job; another method supersedes it. Each request force-updates `releaseguard/setup` from the default branch, so commits pushed to that branch are replaced: edit `deploy.yml` after merging.
+         */
+        post: operations["request_setup_pr_api_v1_applications__application_id__setup_pr_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/auth/login": {
         parameters: {
             query?: never;
@@ -544,6 +565,12 @@ export interface components {
             /** Repository Owner */
             repository_owner?: string | null;
         };
+        /**
+         * DeployMethod
+         * @description Which ``deploy.yml`` the setup pull request adds (``setup_templates.DEPLOY_METHODS``).
+         * @enum {string}
+         */
+        DeployMethod: "ssh_compose" | "custom";
         /** DeploymentCreate */
         DeploymentCreate: {
             /**
@@ -1213,6 +1240,80 @@ export interface components {
          * @enum {string}
          */
         Role: "admin" | "developer" | "reviewer" | "viewer";
+        /** SetupPullRequestCreate */
+        SetupPullRequestCreate: {
+            /**
+             * @description Which `deploy.yml` to add: `ssh_compose` (pull by digest and restart over SSH) or `custom` (the same guards, with one deploy step for you to replace).
+             * @default ssh_compose
+             */
+            deploy_method: components["schemas"]["DeployMethod"];
+        };
+        /** SetupPullRequestOut */
+        SetupPullRequestOut: {
+            /**
+             * Application Id
+             * Format: uuid
+             */
+            application_id: string;
+            /**
+             * Base Branch
+             * @description The repository's default branch it targets.
+             */
+            base_branch: string | null;
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+            deploy_method: components["schemas"]["DeployMethod"];
+            /**
+             * Error Code
+             * @description Why it failed: `branch_refused` (the default branch is `releaseguard/setup`), `github_refused`, `github_error` (GitHub kept failing), `github_not_connected`, `application_archived`, `repository_id_required`, `repository_not_in_installation` or `setup_not_renderable`.
+             */
+            error_code: string | null;
+            /**
+             * Head Branch
+             * @description Always `releaseguard/setup`.
+             */
+            head_branch: string;
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /** Permission Url */
+            permission_url: string | null;
+            /** Pr Number */
+            pr_number: number | null;
+            /** Pr Url */
+            pr_url: string | null;
+            /**
+             * Request Count
+             * @description How many times the setup was requested.
+             */
+            request_count: number;
+            /**
+             * Requested By
+             * Format: uuid
+             */
+            requested_by: string;
+            /** @description `requested` while the worker opens it; `opened` once GitHub has the pull request (`pr_number`, `pr_url`); `needs_permission` when the installation lacks a permission the setup needs (accept it at `permission_url`, then request again); `failed` otherwise (`error_code`). */
+            status: components["schemas"]["SetupPullRequestStatus"];
+            /**
+             * Updated At
+             * Format: date-time
+             */
+            updated_at: string;
+        };
+        /**
+         * SetupPullRequestStatus
+         * @description The setup pull request (SCRUM-119): ``requested`` while its worker job runs; ``opened``
+         *     once GitHub has the pull request; ``needs_permission`` when the installation lacks a
+         *     permission the setup needs (an Admin accepts it on GitHub, then retries); ``failed``
+         *     otherwise (``error_code`` says why).
+         * @enum {string}
+         */
+        SetupPullRequestStatus: "requested" | "opened" | "needs_permission" | "failed";
         /** UserOut */
         UserOut: {
             /** Display Name */
@@ -1672,6 +1773,135 @@ export interface operations {
             };
             /** @description Not found (or in another workspace). */
             404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Validation error. */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    get_setup_pr_api_v1_applications__application_id__setup_pr_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                application_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SetupPullRequestOut"];
+                };
+            };
+            /** @description Missing, invalid or expired session. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Forbidden (role, or foreign `Origin`). */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Not found (or in another workspace). */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Validation error. */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    request_setup_pr_api_v1_applications__application_id__setup_pr_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                application_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: {
+            content: {
+                "application/json": components["schemas"]["SetupPullRequestCreate"] | null;
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SetupPullRequestOut"];
+                };
+            };
+            /** @description Missing, invalid or expired session. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Forbidden (role, or foreign `Origin`). */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Not found (or in another workspace). */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description The application is archived (`application_archived`); the workspace has no active GitHub installation (`github_not_connected`); the application has no `repository_id` (`repository_id_required`) or its owner isn't the installation's account (`repository_not_in_installation`); or the files can't be generated from the configuration (`setup_not_renderable`, with `details.field` and `details.code`). */
+            409: {
                 headers: {
                     [name: string]: unknown;
                 };

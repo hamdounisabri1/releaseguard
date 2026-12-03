@@ -15,11 +15,17 @@ import respx
 from app.core.config import Settings
 from app.services.github_client import (
     API_VERSION,
+    SETUP_PR_PERMISSIONS,
     TOKEN_REFRESH_MARGIN_SECONDS,
     GitHubAmbiguousError,
     GitHubAppClient,
+    GitHubNeedsPermissionError,
     GitHubPermanentError,
+    GitHubRepositoryNotInInstallationError,
     GitHubTransientError,
+    OpenedPullRequest,
+    SetupBranchRefusedError,
+    SetupFile,
 )
 from app.services.integration_service import InstallationInfo, VerificationRefused
 from tests.github_fakes import (
@@ -536,6 +542,7 @@ def test_the_worker_runs_github_jobs_only_with_a_configured_app() -> None:
         JobKind.VERIFY_DEPLOYMENT,
         JobKind.VERIFY_GITHUB_INSTALLATION,
         JobKind.SYNC_GITHUB_REPOSITORIES,
+        JobKind.OPEN_SETUP_PR,
         JobKind.DISPATCH_DEPLOYMENT,
         JobKind.RECONCILE_RUN,
     }
@@ -910,3 +917,368 @@ async def test_a_401_evicts_only_the_token_that_was_refused(gh: respx.MockRouter
     assert tokens.call_count == 3
     await client.installation_token(INSTALLATION, DISPATCH_PERMISSIONS)  # still cached
     assert tokens.call_count == 3
+
+
+# --- setup pull request (SCRUM-119) ---------------------------------------------------------
+
+SETUP_REPO_ID = 9001
+SETUP_FILES = [SetupFile(".github/workflows/deploy.yml", "name: deploy\n")]
+REPO = "/repos/octo/repo"
+
+
+def _repository(**overrides: object) -> dict[str, object]:
+    """``GET /repositories/{id}`` for the setup repository."""
+    return {
+        "id": SETUP_REPO_ID,
+        "name": "repo",
+        "owner": {"login": "octo"},
+        "default_branch": "main",
+    } | overrides
+
+
+def _setup_routes(
+    gh: respx.MockRouter,
+    *,
+    default_branch: str = "main",
+    branch_exists: bool = False,
+    open_pulls: list[dict[str, object]] | None = None,
+) -> dict[str, respx.Route]:
+    routes = {
+        "token": token_route(gh, INSTALLATION),
+        "repo": gh.get(f"/repositories/{SETUP_REPO_ID}").mock(
+            return_value=httpx.Response(200, json=_repository(default_branch=default_branch))
+        ),
+        "base_ref": gh.get(f"{REPO}/git/ref/heads/{default_branch}").mock(
+            return_value=httpx.Response(200, json={"object": {"sha": "basesha"}})
+        ),
+        "base_commit": gh.get(f"{REPO}/git/commits/basesha").mock(
+            return_value=httpx.Response(200, json={"tree": {"sha": "basetree"}})
+        ),
+        "tree": gh.post(f"{REPO}/git/trees").mock(
+            return_value=httpx.Response(201, json={"sha": "newtree"})
+        ),
+        "commit": gh.post(f"{REPO}/git/commits").mock(
+            return_value=httpx.Response(201, json={"sha": "newcommit"})
+        ),
+        "setup_ref": gh.get(f"{REPO}/git/ref/heads/releaseguard/setup").mock(
+            return_value=httpx.Response(200 if branch_exists else 404, json={})
+        ),
+        "create_ref": gh.post(f"{REPO}/git/refs").mock(return_value=httpx.Response(201, json={})),
+        "update_ref": gh.patch(f"{REPO}/git/refs/heads/releaseguard/setup").mock(
+            return_value=httpx.Response(200, json={})
+        ),
+        "list_pulls": gh.get(f"{REPO}/pulls").mock(
+            return_value=httpx.Response(200, json=open_pulls or [])
+        ),
+        "create_pull": gh.post(f"{REPO}/pulls").mock(
+            return_value=httpx.Response(
+                201, json={"number": 12, "html_url": "https://github.com/octo/repo/pull/12"}
+            )
+        ),
+    }
+    if open_pulls:
+        number = open_pulls[0]["number"]
+        routes["update_pull"] = gh.patch(f"{REPO}/pulls/{number}").mock(
+            return_value=httpx.Response(
+                200,
+                json={"number": number, "html_url": f"https://github.com/octo/repo/pull/{number}"},
+            )
+        )
+    return routes
+
+
+async def _open_setup(client: GitHubAppClient | None = None) -> OpenedPullRequest:
+    return await (client or make_client()).open_setup_pull_request(
+        INSTALLATION,
+        repository_id=SETUP_REPO_ID,
+        owner="octo",
+        files=SETUP_FILES,
+        commit_message="ci: add the ReleaseGuard deploy workflow",
+        title="Set up ReleaseGuard deployments",
+        body="body",
+    )
+
+
+def _writes(gh: respx.MockRouter) -> list[str]:
+    """Every write sent to a ref or pull request route."""
+    return [
+        f"{call.request.method} {call.request.url.path}"
+        for call in gh.calls
+        if call.request.method in {"POST", "PATCH", "PUT", "DELETE"}
+        and ("/git/refs" in call.request.url.path or "/pulls" in call.request.url.path)
+    ]
+
+
+async def test_the_setup_token_is_scoped_to_the_repository_with_exactly_the_setup_permissions(
+    gh: respx.MockRouter,
+) -> None:
+    routes = _setup_routes(gh)
+
+    await _open_setup()
+
+    assert _token_bodies(routes["token"]) == [
+        {"permissions": dict(SETUP_PR_PERMISSIONS), "repository_ids": [SETUP_REPO_ID]}
+    ]
+    assert dict(SETUP_PR_PERMISSIONS) == {
+        "contents": "write",
+        "pull_requests": "write",
+        "workflows": "write",
+        "metadata": "read",
+    }
+
+
+async def test_the_setup_token_is_cached_apart_from_the_narrow_tokens(
+    gh: respx.MockRouter,
+) -> None:
+    tokens = token_route(gh, INSTALLATION)
+    client = make_client()
+
+    await client.installation_token(INSTALLATION, SETUP_PR_PERMISSIONS, repository_ids=[1])
+    await client.installation_token(INSTALLATION, SETUP_PR_PERMISSIONS, repository_ids=[2])
+    await client.installation_token(INSTALLATION, SETUP_PR_PERMISSIONS, repository_ids=[1])
+    await client.installation_token(INSTALLATION, SETUP_PR_PERMISSIONS)
+
+    assert tokens.call_count == 3  # one per repository set, plus the unscoped one
+    with pytest.raises(ValueError, match="empty repository set"):
+        await client.installation_token(INSTALLATION, SETUP_PR_PERMISSIONS, repository_ids=[])
+
+
+async def test_opening_commits_the_files_to_the_setup_branch_and_opens_a_pull_request(
+    gh: respx.MockRouter,
+) -> None:
+    routes = _setup_routes(gh)
+
+    opened = await _open_setup()
+
+    assert opened == OpenedPullRequest(12, "https://github.com/octo/repo/pull/12", "main")
+    tree = json.loads(routes["tree"].calls[0].request.content)
+    assert tree == {
+        "base_tree": "basetree",
+        "tree": [
+            {
+                "path": ".github/workflows/deploy.yml",
+                "mode": "100644",
+                "type": "blob",
+                "content": "name: deploy\n",
+            }
+        ],
+    }
+    commit = json.loads(routes["commit"].calls[0].request.content)
+    assert commit["tree"] == "newtree" and commit["parents"] == ["basesha"]
+    assert json.loads(routes["create_ref"].calls[0].request.content) == {
+        "ref": "refs/heads/releaseguard/setup",
+        "sha": "newcommit",
+    }
+    assert routes["update_ref"].call_count == 0
+    pull = json.loads(routes["create_pull"].calls[0].request.content)
+    assert (pull["head"], pull["base"]) == ("releaseguard/setup", "main")
+    assert dict(routes["list_pulls"].calls[0].request.url.params) == {
+        "head": "octo:releaseguard/setup",
+        "state": "open",
+    }
+    # Every request carried the scoped token, and the default branch was only read.
+    assert _writes(gh) == [f"POST {REPO}/git/refs", f"POST {REPO}/pulls"]
+
+
+async def test_an_existing_setup_branch_is_force_updated(gh: respx.MockRouter) -> None:
+    routes = _setup_routes(gh, branch_exists=True)
+
+    await _open_setup()
+
+    assert routes["create_ref"].call_count == 0
+    assert json.loads(routes["update_ref"].calls[0].request.content) == {
+        "sha": "newcommit",
+        "force": True,
+    }
+
+
+async def test_an_open_setup_pull_request_is_updated_not_opened_twice(
+    gh: respx.MockRouter,
+) -> None:
+    routes = _setup_routes(gh, branch_exists=True, open_pulls=[{"number": 7}])
+
+    opened = await _open_setup()
+
+    assert opened.number == 7 and opened.url.endswith("/pull/7")
+    assert routes["create_pull"].call_count == 0
+    assert json.loads(routes["update_pull"].calls[0].request.content) == {
+        "title": "Set up ReleaseGuard deployments",
+        "body": "body",
+        "base": "main",
+    }
+
+
+async def test_a_pull_request_opened_meanwhile_is_found_after_a_422(gh: respx.MockRouter) -> None:
+    routes = _setup_routes(gh)
+    routes["list_pulls"].side_effect = [
+        httpx.Response(200, json=[]),
+        httpx.Response(200, json=[{"number": 8}]),
+    ]
+    routes["create_pull"].mock(return_value=httpx.Response(422, json={}))
+    gh.patch(f"{REPO}/pulls/8").mock(
+        return_value=httpx.Response(200, json={"number": 8, "html_url": "u8"})
+    )
+
+    assert (await _open_setup()).number == 8
+
+
+@pytest.mark.parametrize("default_branch", ["releaseguard/setup", "ReleaseGuard/Setup"])
+async def test_a_default_branch_named_like_the_setup_branch_is_refused_before_any_write(
+    gh: respx.MockRouter, default_branch: str
+) -> None:
+    _setup_routes(gh, default_branch=default_branch)
+
+    with pytest.raises(SetupBranchRefusedError):
+        await _open_setup()
+
+    assert _writes(gh) == []
+    assert not [c for c in gh.calls if "/repos/" in c.request.url.path]  # only the repository read
+
+
+async def test_another_repository_behind_the_name_is_refused(gh: respx.MockRouter) -> None:
+    routes = _setup_routes(gh)
+    routes["repo"].mock(return_value=httpx.Response(200, json=_repository(id=1)))
+
+    with pytest.raises(GitHubPermanentError):
+        await _open_setup()
+
+    assert _writes(gh) == []
+
+
+@pytest.mark.parametrize("status", [403, 422])
+async def test_a_refused_setup_token_needs_permission(gh: respx.MockRouter, status: int) -> None:
+    gh.post(f"/app/installations/{INSTALLATION}/access_tokens").mock(
+        return_value=httpx.Response(status, json={})
+    )
+
+    with pytest.raises(GitHubNeedsPermissionError):
+        await _open_setup()
+
+
+async def test_a_403_on_a_write_needs_permission(gh: respx.MockRouter) -> None:
+    routes = _setup_routes(gh)
+    routes["tree"].mock(return_value=httpx.Response(403, json={}))
+
+    with pytest.raises(GitHubNeedsPermissionError):
+        await _open_setup()
+
+    assert _writes(gh) == []
+
+
+async def test_a_rate_limited_403_is_transient_not_a_permission(gh: respx.MockRouter) -> None:
+    routes = _setup_routes(gh)
+    routes["tree"].mock(
+        return_value=httpx.Response(403, headers={"x-ratelimit-remaining": "0"}, json={})
+    )
+
+    with pytest.raises(GitHubTransientError):
+        await _open_setup()
+
+
+async def test_a_5xx_during_the_setup_is_transient(gh: respx.MockRouter) -> None:
+    routes = _setup_routes(gh)
+    routes["repo"].mock(return_value=httpx.Response(502))
+
+    with pytest.raises(GitHubTransientError):
+        await _open_setup()
+
+    assert routes["repo"].call_count == 3  # retried in place, then left to the job's backoff
+
+
+async def test_a_renamed_repository_is_set_up_under_its_current_name(
+    gh: respx.MockRouter,
+) -> None:
+    token_route(gh, INSTALLATION)
+    gh.get(f"/repositories/{SETUP_REPO_ID}").mock(
+        return_value=httpx.Response(200, json=_repository(name="renamed", owner={"login": "Octo"}))
+    )
+    new = "/repos/Octo/renamed"
+    gh.get(f"{new}/git/ref/heads/main").mock(
+        return_value=httpx.Response(200, json={"object": {"sha": "b"}})
+    )
+    gh.get(f"{new}/git/commits/b").mock(
+        return_value=httpx.Response(200, json={"tree": {"sha": "t"}})
+    )
+    gh.post(f"{new}/git/trees").mock(return_value=httpx.Response(201, json={"sha": "t2"}))
+    gh.post(f"{new}/git/commits").mock(return_value=httpx.Response(201, json={"sha": "c2"}))
+    gh.get(f"{new}/git/ref/heads/releaseguard/setup").mock(return_value=httpx.Response(404))
+    refs = gh.post(f"{new}/git/refs").mock(return_value=httpx.Response(201, json={}))
+    pulls = gh.get(f"{new}/pulls").mock(return_value=httpx.Response(200, json=[]))
+    gh.post(f"{new}/pulls").mock(
+        return_value=httpx.Response(201, json={"number": 5, "html_url": "u5"})
+    )
+
+    opened = await _open_setup()
+
+    assert opened.number == 5 and refs.call_count == 1
+    assert pulls.calls[0].request.url.params["head"] == "Octo:releaseguard/setup"
+    assert not [c for c in gh.calls if c.request.url.path.startswith(REPO)]
+
+
+async def test_a_repository_moved_to_another_owner_is_refused_before_any_write(
+    gh: respx.MockRouter,
+) -> None:
+    routes = _setup_routes(gh)
+    routes["repo"].mock(
+        return_value=httpx.Response(200, json=_repository(owner={"login": "someone-else"}))
+    )
+
+    with pytest.raises(GitHubRepositoryNotInInstallationError):
+        await _open_setup()
+
+    assert not [c for c in gh.calls if "/repos/" in c.request.url.path]
+
+
+async def test_an_open_pull_request_on_a_renamed_default_branch_is_retargeted(
+    gh: respx.MockRouter,
+) -> None:
+    routes = _setup_routes(
+        gh, default_branch="trunk", branch_exists=True, open_pulls=[{"number": 9}]
+    )
+
+    opened = await _open_setup()
+
+    assert (opened.number, opened.base) == (9, "trunk")
+    assert "base" not in routes["list_pulls"].calls[0].request.url.params
+    assert json.loads(routes["update_pull"].calls[0].request.content)["base"] == "trunk"
+    assert routes["create_pull"].call_count == 0
+
+
+async def test_a_secondary_rate_limit_403_is_transient_not_a_permission(
+    gh: respx.MockRouter,
+) -> None:
+    routes = _setup_routes(gh)
+    routes["tree"].mock(return_value=httpx.Response(403, headers={"retry-after": "60"}, json={}))
+
+    with pytest.raises(GitHubTransientError):
+        await _open_setup()
+
+
+async def test_a_token_refused_for_the_repository_is_not_a_permission_request(
+    gh: respx.MockRouter,
+) -> None:
+    gh.post(f"/app/installations/{INSTALLATION}/access_tokens").mock(
+        return_value=httpx.Response(
+            422,
+            json={
+                "message": "There is at least one repository that does not exist or is not "
+                "accessible to the parent installation."
+            },
+        )
+    )
+
+    with pytest.raises(GitHubRepositoryNotInInstallationError) as caught:
+        await _open_setup()
+
+    assert "accessible" not in str(caught.value)  # GitHub's message is matched, never kept
+
+
+async def test_a_token_refused_for_permissions_needs_permission(gh: respx.MockRouter) -> None:
+    gh.post(f"/app/installations/{INSTALLATION}/access_tokens").mock(
+        return_value=httpx.Response(
+            422, json={"message": "The permissions requested are not granted to this installation."}
+        )
+    )
+
+    with pytest.raises(GitHubNeedsPermissionError):
+        await _open_setup()

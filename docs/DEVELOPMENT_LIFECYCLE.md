@@ -489,6 +489,7 @@ erDiagram
     integrations ||--o{ installation_repositories : lists
     workspaces ||--o{ audit_logs : records
     applications ||--o{ environments : has
+    applications ||--o| setup_pull_requests : "set up by"
     applications ||--o{ releases : produces
     releases ||--o{ deployments : "deployed as"
     environments ||--o{ deployments : receives
@@ -552,6 +553,23 @@ erDiagram
         timestamptz created_at
         timestamptz connected_at
         timestamptz disconnected_at
+    }
+    setup_pull_requests {
+        uuid id PK
+        uuid workspace_id FK
+        uuid application_id FK "composite with workspace_id, UK"
+        string status "requested|opened|needs_permission|failed"
+        string deploy_method "ssh_compose|custom"
+        int request_count "numbers the requests"
+        string head_branch "always releaseguard/setup"
+        string base_branch "the default branch, from GitHub"
+        int pr_number
+        string pr_url
+        string permission_url "needs_permission only"
+        string error_code
+        uuid requested_by FK
+        timestamptz created_at
+        timestamptz updated_at
     }
     installation_repositories {
         uuid id PK
@@ -722,7 +740,7 @@ Two infrastructure tables sit outside the diagram:
 ### 7.3 Integrity, indexing and conventions
 - Foreign keys on every relationship; never cascade-delete deployment, decision, event or audit history.
 - **CHECK constraints** on every status, decision, role, kind and `operation_type` value (mirrored in Python enums), and on `image_digest ~ '^sha256:[0-9a-f]{64}$'`.
-- **Unique constraints:** `workspaces.slug`, `(workspace_id, repository_id)` on active applications (partial index; archiving frees the repository), `(application_id, environment_type)` on environments, `(application_id, version)` on releases (plus `(application_id, workflow_run_id)` where `source = 'ci'`: one release per CI run), `(deployment_id, reviewer_id)` on decisions, `webhook_deliveries.delivery_id`, `jobs.dedupe_key`, `(workspace_id, idempotency_key)` on deployments (where not null), and on integrations `installation_id` and `(workspace_id, provider)` while `pending` or `active` (partial indexes: an installation is linked to one workspace at a time, and a disconnected one can be linked again), and `(integration_id, github_repository_id)` on `installation_repositories` (the picker's list, SCRUM-114: replaced by the worker's `github.sync_repositories` job, which runs once an installation turns `active` and only for an `active` one, and emptied by the disconnect). The API only reads it: `GET /integrations/github/repositories` (each row with the active application bound to it) and `POST /integrations/github/repositories/refresh` (SCRUM-115).
+- **Unique constraints:** `workspaces.slug`, `(workspace_id, repository_id)` on active applications (partial index; archiving frees the repository), `(application_id, environment_type)` on environments, `(application_id, version)` on releases (plus `(application_id, workflow_run_id)` where `source = 'ci'`: one release per CI run), `(deployment_id, reviewer_id)` on decisions, `webhook_deliveries.delivery_id`, `jobs.dedupe_key`, `(workspace_id, idempotency_key)` on deployments (where not null), and on integrations `installation_id` and `(workspace_id, provider)` while `pending` or `active` (partial indexes: an installation is linked to one workspace at a time, and a disconnected one can be linked again), and `(integration_id, github_repository_id)` on `installation_repositories` (the picker's list, SCRUM-114: replaced by the worker's `github.sync_repositories` job, which runs once an installation turns `active` and only for an `active` one, and emptied by the disconnect). The API only reads it: `GET /integrations/github/repositories` (each row with the active application bound to it) and `POST /integrations/github/repositories/refresh` (SCRUM-115). `setup_pull_requests.application_id` is unique: one setup pull request per application, which a retry updates (SCRUM-119).
 - **Single active deployment per environment:** `CREATE UNIQUE INDEX deployments_one_active_per_env ON deployments (environment_id) WHERE status IN ('queued','deploying','verifying')`. A unique violation maps to **409**.
 - **Indexes:** `deployment_events (deployment_id, created_at)`, `jobs (locked_until) WHERE status = 'running'` (lease recovery), `deployments (environment_id, created_at DESC)`, `deployments (workspace_id, status, created_at DESC)` (also serves the approvals inbox), `deployments (release_id)`, `health_checks (environment_id, checked_at DESC)`, `jobs (run_after) WHERE status = 'pending'`, `environments (next_check_at)`, `audit_logs (workspace_id, target_type, target_id, created_at DESC)`.
 - **Append-only history:** a trigger rejects `UPDATE` and `DELETE` on `audit_logs` and `deployment_events`.
@@ -806,6 +824,7 @@ Implement transitions as one table, `ALLOWED_TRANSITIONS: dict[Status, frozenset
 | Workspace | `GET /workspace` · `PATCH /workspace/settings` · `GET/POST/PATCH/DELETE /workspace/members[/{id}]` | Workspace, `block_self_approval`, members | Viewer / Admin |
 | Dashboard | `GET /dashboard/summary?from=&to=` | Summary cards, environment matrix, recent activity | Viewer |
 | Applications | `GET/POST /applications` (create fills `repository_id` from the synced list; 422 `repository_mismatch` for an id listed under another name, or a listed name with another id) · `GET/PATCH /applications/{id}` (PATCH refuses the same contradictions, 422 `repository_mismatch`) · `POST /applications/{id}/archive` | Application CRUD | Viewer / Developer |
+| | `POST /applications/{id}/setup-pr` (body `{deploy_method: ssh_compose\|custom}`) · `GET /applications/{id}/setup-pr` | Open (or update) the setup pull request from `releaseguard/setup` (SCRUM-119): 202 with the row (`requested`) and a `github.open_setup_pr` job, audited `application.setup_pr_requested`; a request still `requested` with the same `deploy_method` returns it with no second job (another method supersedes it: next `request_count`, its own job). 409 `application_archived`, `github_not_connected`, `repository_id_required`, `repository_not_in_installation`, `setup_not_renderable` (`details.field`, `details.code`, never the value). GET: 404 until requested | Developer / Viewer |
 | Environments | `GET /applications/{id}/environments` · `GET/PATCH /environments/{id}` | Health config and environment **policy** | Viewer / Admin |
 | Releases | `GET /applications/{id}/releases` · `GET /releases/{id}` · `POST /releases` | List, view, manual registration (fallback) | Viewer / Developer |
 | | `POST /releases/ci` | CI registration with a **GitHub OIDC bearer token**; no session. 201 created, 200 replay of the same version and build, 401 bad token, 403 claims don't match an application (`oidc_binding_mismatch`), 409 version taken by another build | CI (OIDC) |
@@ -878,11 +897,12 @@ sequenceDiagram
 - **Release registration:** `POST /releases/ci` verifies the OIDC JWT against GitHub's JWKS (`iss`, `aud` = `GITHUB_OIDC_AUDIENCE`, `exp`) and binds it to the application: `repository_id` equals the stored repository id, `workflow_ref` is the configured CI workflow on the default branch or a tag, and `sha` equals the body's commit SHA ([ADR-0006](adr/0006-release-registration-via-oidc.md)). The body's `workflow_run_id` must equal the token's `run_id`, the workflow's repository part comes from the token's `repository` claim (so a renamed repository still matches by id), and the release's `workflow_url` is built from the claims, never from the body. Only `push` and `workflow_dispatch` runs may register (`pull_request_target` and `workflow_run` run the default branch's workflow file but can build untrusted code), the release's `branch` comes from the token's `ref` (a body value must agree), and each CI run registers at most one release. A repository id bound to active applications in two workspaces is refused (409 `repository_ambiguous`). Tags are accepted as ADR-0006 allows: protect release tags in GitHub (tag rulesets) so only maintainers can push them. Code: `app/core/oidc.py` (verification), `app/services/release_service.py` (binding).
 
 ### 10.4 GitHub App
-- **Permissions:** Actions read/write (dispatch, runs, logs), Metadata read, and Contents, Pull requests and Workflows write for the setup pull request only: only the setup-PR job (SCRUM-119, planned) will mint a token with the write permissions, scoped to one repository, enforced in code ([ADR-0008](adr/0008-github-app-permissions-for-setup-pull-requests.md)). Nothing else.
+- **Permissions:** Actions read/write (dispatch, runs, logs), Metadata read, and Contents, Pull requests and Workflows write for the setup pull request only: only the setup-PR job (SCRUM-119) mints a token with the write permissions, scoped to one repository, enforced in code ([ADR-0008](adr/0008-github-app-permissions-for-setup-pull-requests.md)). Nothing else.
 - **Webhook events:** `workflow_run` only.
 - Short-lived installation tokens, cached and refreshed before expiry, used only in the worker.
 - **Request user authorization (OAuth) during installation** is on, only to prove that the installer controls the installation: the worker exchanges the install callback's code for a user token once, reads `GET /user/installations` (plus `GET /user` or the installation's repositories, §10.5), revokes the token and never stores it (SCRUM-113).
 - A separate development App (webhooks through a smee.io or cloudflared tunnel) and a production App. Registration steps, verification and key rotation: [GITHUB_APP_SETUP.md](GITHUB_APP_SETUP.md).
+- **Setup pull request** (SCRUM-119, `github.open_setup_pr`, `app/worker/handlers/github_setup.py`): `POST /applications/{id}/setup-pr` renders the files offline first (`setup_templates`), then queues the job. The worker re-checks the row (same `request_count`, still `requested`), the application, the active installation and the owner, re-renders, and calls `GitHubAppClient.open_setup_pull_request` with one token for that repository only (`SETUP_PR_PERMISSIONS`: contents, pull requests and workflows write, metadata read). It reads the repository **by id** (`GET /repositories/{id}`) and uses its current name from then on (a rename doesn't break it), refuses it when its owner is no longer the expected one (`repository_not_in_installation`) and refuses a default branch named `releaseguard/setup`, all **before any write**; then it builds a tree on the default branch's head, commits it, points `refs/heads/releaseguard/setup` at it (`_write_setup_ref`, the only ref it can write; created or **force-updated**, so commits pushed to that branch are replaced: edit `deploy.yml` after merging) and opens the pull request into the default branch, or updates the open one from that branch (found by head only) and retargets it at the current default branch. The PR body carries the rendered CI `register` job and the manual steps (deploy variables and secrets, the ADR-0008 mitigations). Outcomes: `opened` (number, URL, base); `failed`, `repository_not_in_installation` when the token mint's 422 says the repository isn't accessible to the installation (GitHub's message is matched, never kept); `needs_permission` (any other token mint 403/422, or a call answered 403 that isn't a rate limit: a 403 with `x-ratelimit-remaining: 0` or `retry-after` is transient) with `permission_url` = `GITHUB_WEB_URL/settings/installations/<id>`; `failed` with `branch_refused`, `github_refused` (another refusal), `github_not_connected` (the installation the job used is no longer the active one: disconnected or replaced during the call; the PR's number, URL and base are still stored) or a re-check's code; transient errors retry with backoff and end `failed`, `github_error` (`on_dead`). Audited `application.setup_pr_opened / setup_pr_needs_permission / setup_pr_failed` (system actor).
 
 ### 10.5 Defense in depth
 Configure **GitHub environment protection rules** on the `production` environment (required reviewers where the plan allows, and a deployment-branch rule). ReleaseGuard still enforces its own policy, so the product logic never depends on GitHub plan features.
@@ -997,7 +1017,7 @@ ReleaseGuard has authority over production release decisions, so security is par
 - Use short-lived, least-privilege GitHub credentials (installation tokens).
 
 ### 13.2 GitHub, webhook and CI security
-- Use a **GitHub App** rather than a broad personal access token: Actions RW, Contents RW, Pull requests RW, Workflows RW, Metadata R (the write permissions will be used only by the setup-PR job's repository-scoped token, SCRUM-119, enforced in code, ADR-0008); `workflow_run` events only.
+- Use a **GitHub App** rather than a broad personal access token: Actions RW, Contents RW, Pull requests RW, Workflows RW, Metadata R (the write permissions are used only by the setup-PR job's repository-scoped token, SCRUM-119, enforced in code, ADR-0008); `workflow_run` events only.
 - Keep private keys, installation tokens and webhook secrets **on the backend and worker only**.
 - Validate webhook signatures with **HMAC-SHA256** (`X-Hub-Signature-256`) and a **constant-time comparison**, before parsing the body.
 - Reject duplicate deliveries using `X-GitHub-Delivery` IDs.

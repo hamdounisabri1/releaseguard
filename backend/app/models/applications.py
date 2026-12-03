@@ -21,7 +21,13 @@ from sqlalchemy.orm import Mapped, mapped_column
 
 from app.db.base import Base, check_in
 from app.models._columns import CreatedAt, Timestamp, UuidPk
-from app.models.enums import ApplicationStatus, EnvironmentType, HealthStatus
+from app.models.enums import (
+    ApplicationStatus,
+    DeployMethod,
+    EnvironmentType,
+    HealthStatus,
+    SetupPullRequestStatus,
+)
 
 
 class Application(Base):
@@ -116,3 +122,49 @@ class Environment(Base):
     last_checked_at: Mapped[Timestamp | None]
     next_check_at: Mapped[Timestamp | None]
     created_at: Mapped[CreatedAt]
+
+
+# The only branch the setup pull request ever writes (ADR-0008); never the default branch.
+SETUP_BRANCH = "releaseguard/setup"
+
+
+class SetupPullRequest(Base):
+    """The application's setup pull request (SCRUM-119): one per application, opened (and on a
+    retry updated) by the worker from ``releaseguard/setup``. ``request_count`` numbers the
+    requests, so a stale job attempt can't overwrite a newer request's outcome.
+    """
+
+    __tablename__ = "setup_pull_requests"
+    __table_args__ = (
+        ForeignKeyConstraint(
+            ["application_id", "workspace_id"],
+            ["applications.id", "applications.workspace_id"],
+        ),
+        UniqueConstraint("application_id"),
+        check_in("status", SetupPullRequestStatus),
+        check_in("deploy_method", DeployMethod),
+        CheckConstraint("request_count >= 1", name="request_count"),
+        CheckConstraint(f"head_branch = '{SETUP_BRANCH}'", name="head_branch"),
+        CheckConstraint("pr_number IS NULL OR pr_number > 0", name="pr_number"),
+    )
+
+    id: Mapped[UuidPk]
+    workspace_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("workspaces.id"))
+    application_id: Mapped[uuid.UUID]
+    status: Mapped[str] = mapped_column(String(20))
+    deploy_method: Mapped[str] = mapped_column(String(20))
+    request_count: Mapped[int] = mapped_column(server_default=text("1"))
+    head_branch: Mapped[str] = mapped_column(String(255), server_default=SETUP_BRANCH)
+    # The default branch the pull request targets, as GitHub reported it.
+    base_branch: Mapped[str | None] = mapped_column(String(255))
+    pr_number: Mapped[int | None]
+    pr_url: Mapped[str | None] = mapped_column(String(2048))
+    # Where an Admin accepts the missing permissions (``needs_permission`` only).
+    permission_url: Mapped[str | None] = mapped_column(String(2048))
+    error_code: Mapped[str | None] = mapped_column(String(50))
+    # Who asked last (the latest request).
+    requested_by: Mapped[uuid.UUID] = mapped_column(ForeignKey("users.id"))
+    created_at: Mapped[CreatedAt]
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), onupdate=func.now()
+    )
