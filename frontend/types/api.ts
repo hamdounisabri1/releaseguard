@@ -300,6 +300,46 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/integrations/github/repositories": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * The repositories the installation can access, as last synced (Admin, Developer)
+         * @description Read from the database only; the worker keeps it fresh (after Connect, on `POST /integrations/github/repositories/refresh`, and when the Admin changes the installation's repository access). `application_id` is the active application already bound to the repository, so the picker can mark it taken.
+         */
+        get: operations["list_github_repositories_api_v1_integrations_github_repositories_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/integrations/github/repositories/refresh": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * List the installation's repositories again (Admin, Developer)
+         * @description Queues a `github.sync_repositories` job and returns at once; the list changes when the worker has run it. Repeated calls queue one job while it waits (`queued: false`).
+         */
+        post: operations["refresh_github_repositories_api_v1_integrations_github_repositories_refresh_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/integrations/{integration_id}": {
         parameters: {
             query?: never;
@@ -890,6 +930,40 @@ export interface components {
          * @enum {string}
          */
         HealthStatus: "unknown" | "healthy" | "unhealthy";
+        /**
+         * InstallationRepositoryOut
+         * @description One repository the installation can access, as the worker last listed it.
+         */
+        InstallationRepositoryOut: {
+            /**
+             * Application Id
+             * @description The active application in this workspace already bound to the repository (its `repository_id` is this repository's id), or null.
+             */
+            application_id: string | null;
+            /** Archived */
+            archived: boolean;
+            /** Default Branch */
+            default_branch: string;
+            /**
+             * Full Name
+             * @description `owner/name`.
+             */
+            full_name: string;
+            /** Github Repository Id */
+            github_repository_id: number;
+            /** Name */
+            name: string;
+            /** Owner */
+            owner: string;
+            /** Private */
+            private: boolean;
+            /**
+             * Synced At
+             * Format: date-time
+             * @description When the worker last confirmed it with GitHub.
+             */
+            synced_at: string;
+        };
         /** IntegrationOut */
         IntegrationOut: {
             /**
@@ -972,6 +1046,20 @@ export interface components {
         Page_DeploymentItem_: {
             /** Items */
             items: components["schemas"]["DeploymentItem"][];
+            /** Page */
+            page: number;
+            /** Page Size */
+            page_size: number;
+            /**
+             * Total
+             * @description Matching items across all pages.
+             */
+            total: number;
+        };
+        /** Page[InstallationRepositoryOut] */
+        Page_InstallationRepositoryOut_: {
+            /** Items */
+            items: components["schemas"]["InstallationRepositoryOut"][];
             /** Page */
             page: number;
             /** Page Size */
@@ -1112,6 +1200,14 @@ export interface components {
          * @enum {string}
          */
         ReleaseSource: "ci" | "manual";
+        /** RepositoryRefreshOut */
+        RepositoryRefreshOut: {
+            /**
+             * Queued
+             * @description True when a sync job was queued; false when one is already waiting.
+             */
+            queued: boolean;
+        };
         /**
          * Role
          * @enum {string}
@@ -2232,7 +2328,7 @@ export interface operations {
             };
         };
         responses: {
-            /** @description Already linked to this workspace. */
+            /** @description Already linked to this workspace. If it is active (GitHub's `setup_action=update` redirect), a repository sync is queued. */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -2373,6 +2469,121 @@ export interface operations {
             };
             /** @description Forbidden (role, or foreign `Origin`). */
             403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Validation error. */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    list_github_repositories_api_v1_integrations_github_repositories_get: {
+        parameters: {
+            query?: {
+                page?: number;
+                page_size?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Page_InstallationRepositoryOut_"];
+                };
+            };
+            /** @description Missing, invalid or expired session. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Forbidden (role, or foreign `Origin`). */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description The workspace has no active GitHub installation (`github_not_connected`). */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Validation error. */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    refresh_github_repositories_api_v1_integrations_github_repositories_refresh_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RepositoryRefreshOut"];
+                };
+            };
+            /** @description Missing, invalid or expired session. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Forbidden (role, or foreign `Origin`). */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description The workspace has no active GitHub installation (`github_not_connected`). */
+            409: {
                 headers: {
                     [name: string]: unknown;
                 };

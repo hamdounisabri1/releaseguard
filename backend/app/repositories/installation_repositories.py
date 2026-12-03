@@ -8,10 +8,11 @@ from collections.abc import Collection, Sequence
 from dataclasses import dataclass
 from datetime import datetime
 
-from sqlalchemy import delete, select
+from sqlalchemy import delete, func, select
 from sqlalchemy.orm import Session
 
-from app.models import InstallationRepository
+from app.models import Application, InstallationRepository
+from app.models.enums import ApplicationStatus
 
 
 @dataclass(frozen=True, slots=True)
@@ -48,6 +49,73 @@ def list_for_integration(
         )
         .order_by(InstallationRepository.owner, InstallationRepository.name)
     ).all()
+
+
+def list_page_with_applications(
+    db: Session,
+    workspace_id: uuid.UUID,
+    integration_id: uuid.UUID,
+    *,
+    offset: int,
+    limit: int,
+) -> tuple[list[tuple[InstallationRepository, uuid.UUID | None]], int]:
+    """One page of the list, each repository with the id of the active application bound to it
+    (same workspace, ``repository_id`` = the GitHub id), or ``None``; plus the total count.
+    """
+    total = (
+        db.scalar(
+            select(func.count())
+            .select_from(InstallationRepository)
+            .where(
+                InstallationRepository.workspace_id == workspace_id,
+                InstallationRepository.integration_id == integration_id,
+            )
+        )
+        or 0
+    )
+    rows = db.execute(
+        select(InstallationRepository, Application.id)
+        .outerjoin(
+            Application,
+            (Application.workspace_id == InstallationRepository.workspace_id)
+            & (Application.repository_id == InstallationRepository.github_repository_id)
+            & (Application.status == ApplicationStatus.ACTIVE.value),
+        )
+        .where(
+            InstallationRepository.workspace_id == workspace_id,
+            InstallationRepository.integration_id == integration_id,
+        )
+        .order_by(InstallationRepository.owner, InstallationRepository.name)
+        .offset(offset)
+        .limit(limit)
+    ).all()
+    return [(row[0], row[1]) for row in rows], total
+
+
+def find_by_owner_name(
+    db: Session, workspace_id: uuid.UUID, integration_id: uuid.UUID, owner: str, name: str
+) -> InstallationRepository | None:
+    """The listed repository named ``owner/name`` (case-insensitive, as GitHub treats it)."""
+    return db.scalar(
+        select(InstallationRepository).where(
+            InstallationRepository.workspace_id == workspace_id,
+            InstallationRepository.integration_id == integration_id,
+            func.lower(InstallationRepository.owner) == owner.lower(),
+            func.lower(InstallationRepository.name) == name.lower(),
+        )
+    )
+
+
+def get_by_github_id(
+    db: Session, workspace_id: uuid.UUID, integration_id: uuid.UUID, github_repository_id: int
+) -> InstallationRepository | None:
+    return db.scalar(
+        select(InstallationRepository).where(
+            InstallationRepository.workspace_id == workspace_id,
+            InstallationRepository.integration_id == integration_id,
+            InstallationRepository.github_repository_id == github_repository_id,
+        )
+    )
 
 
 def replace(

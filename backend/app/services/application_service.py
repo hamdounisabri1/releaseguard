@@ -14,6 +14,8 @@ from app.models import Application, Environment
 from app.models.enums import ApplicationStatus, EnvironmentType
 from app.repositories import applications as application_repository
 from app.repositories import environments as environment_repository
+from app.repositories import installation_repositories as repository_store
+from app.repositories import integrations as integration_repository
 from app.schemas.applications import ApplicationCreate, ApplicationUpdate
 from app.schemas.environments import EnvironmentPolicy
 from app.services.audit import Actor, AuditTarget, record_audit
@@ -33,6 +35,14 @@ class RepositoryAlreadyRegisteredError(ConflictError):
 class RepositoryIdRequiredError(UnprocessableError):
     code = "repository_id_required"
     message = "Changing the repository also needs repository_id: the new repository's id, or null."
+
+
+class RepositoryMismatchError(UnprocessableError):
+    code = "repository_mismatch"
+    message = (
+        "repository_id belongs to a different repository than repository_owner/repository_name "
+        "in this workspace's GitHub installation."
+    )
 
 
 class ApplicationArchivedError(ConflictError):
@@ -104,8 +114,86 @@ def provision_application(db: Session, actor: Actor, data: ApplicationCreate) ->
     return application
 
 
+def _bind_to_listed_repository(
+    db: Session, workspace_id: uuid.UUID, data: ApplicationCreate
+) -> ApplicationCreate:
+    """Use the installation's synced list (SCRUM-115) so the CI token binding is never left to
+    the caller's memory: a matching ``owner/name`` with no ``repository_id`` gets the listed id;
+    a ``repository_id`` the list knows under another name is refused. A repository the list
+    doesn't know, or no active installation, changes nothing (the list may be stale).
+    """
+    integration = integration_repository.get_active_github(db, workspace_id)
+    if integration is None:
+        return data
+    if data.repository_id is None:
+        listed = repository_store.find_by_owner_name(
+            db, workspace_id, integration.id, data.repository_owner, data.repository_name
+        )
+        if listed is None:
+            return data
+        return data.model_copy(update={"repository_id": listed.github_repository_id})
+    _check_listed(
+        db,
+        workspace_id,
+        integration.id,
+        data.repository_owner,
+        data.repository_name,
+        data.repository_id,
+    )
+    return data
+
+
+def _check_listed(
+    db: Session,
+    workspace_id: uuid.UUID,
+    integration_id: uuid.UUID,
+    owner: str,
+    name: str,
+    repository_id: int,
+) -> None:
+    """Refuse a binding the synced list contradicts, in both directions: an id the list knows
+    under another name, and a name the list knows under another id (otherwise a listed name
+    could carry an unlisted repository's id, binding that repository's CI tokens here).
+    """
+    by_id = repository_store.get_by_github_id(db, workspace_id, integration_id, repository_id)
+    if by_id is not None and (by_id.owner.lower(), by_id.name.lower()) != (
+        owner.lower(),
+        name.lower(),
+    ):
+        raise RepositoryMismatchError()
+    by_name = repository_store.find_by_owner_name(db, workspace_id, integration_id, owner, name)
+    if by_name is not None and by_name.github_repository_id != repository_id:
+        raise RepositoryMismatchError()
+
+
+def _check_update_against_list(
+    db: Session, workspace_id: uuid.UUID, application: Application, changes: dict[str, Any]
+) -> None:
+    """The create check (``_check_listed``) for the binding an update would leave, when it
+    changes the repository or its id. A null id or no active installation isn't checked.
+    """
+    fields = ("repository_owner", "repository_name", "repository_id")
+    if not any(field in changes for field in fields):
+        return
+    after = {f: changes[f]["to"] if f in changes else getattr(application, f) for f in fields}
+    if after["repository_id"] is None:
+        return
+    integration = integration_repository.get_active_github(db, workspace_id)
+    if integration is None:
+        return
+    _check_listed(
+        db,
+        workspace_id,
+        integration.id,
+        after["repository_owner"],
+        after["repository_name"],
+        after["repository_id"],
+    )
+
+
 def create_application(db: Session, principal: Principal, data: ApplicationCreate) -> Application:
     ensure_can(principal, Capability.MANAGE_APPLICATIONS)
+    data = _bind_to_listed_repository(db, principal.workspace_id, data)
     return provision_application(db, principal.actor, data)
 
 
@@ -159,6 +247,7 @@ def update_application(
     if not changes:
         return application
     _check_repository_binding(application, data)
+    _check_update_against_list(db, principal.workspace_id, application, changes)
 
     try:
         with db.begin_nested():

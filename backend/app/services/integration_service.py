@@ -14,7 +14,9 @@ the API makes no outbound calls (SCRUM-113):
    cleared either way, and the user token is never stored.
 
 Only ``active`` installations are used for dispatches and repository syncs. Once active, the
-worker lists the installation's repositories (``github.sync_repositories``) for the picker.
+worker lists the installation's repositories (``github.sync_repositories``) for the picker. The
+API only reads that stored list (``list_repositories``) and asks for a fresh one
+(``request_repository_sync``, SCRUM-115); it never calls GitHub.
 """
 
 import hashlib
@@ -32,12 +34,13 @@ from sqlalchemy.orm import Session
 
 from app.core.errors import ConflictError, ForbiddenError
 from app.core.permissions import Capability
-from app.models import Integration
+from app.models import InstallationRepository, Integration
 from app.models.enums import LINKED_INTEGRATION_STATUSES, IntegrationProvider, IntegrationStatus
 from app.models.integrations import INSTALLATION_LINKED, WORKSPACE_PROVIDER_LINKED
 from app.repositories import identity as identity_repository
 from app.repositories import installation_repositories as repository_store
 from app.repositories import integrations as integration_repository
+from app.repositories import jobs as job_repository
 from app.repositories.installation_repositories import RepositoryRecord, SyncCounts
 from app.schemas.integrations import GitHubInstallCallback
 from app.schemas.jobs import JobKind, SyncRepositoriesPayload, VerifyInstallationPayload
@@ -64,6 +67,15 @@ class InvalidInstallStateError(ForbiddenError):
 
     code = "invalid_install_state"
     message = "This GitHub link expired, was already used or didn't start here. Connect again."
+
+
+class GitHubNotConnectedError(ConflictError):
+    """The workspace has no ``active`` GitHub installation (none, pending, invalid or
+    disconnected): there is no repository list to read and nothing to sync or open a PR with.
+    """
+
+    code = "github_not_connected"
+    message = "Connect a GitHub installation in Settings → GitHub first."
 
 
 class GitHubAppNotConfiguredError(ConflictError):
@@ -138,6 +150,10 @@ def connect_github(
             if linked.status == IntegrationStatus.PENDING.value:
                 # Still waiting for its check: the newest code is the one GitHub will accept.
                 linked.oauth_code = data.code
+            elif linked.status == IntegrationStatus.ACTIVE.value:
+                # GitHub's "update" redirect (the Admin changed the repository access): the
+                # picker's list is stale, so ask for a new one. The code isn't needed.
+                _enqueue_repository_sync(db, principal.actor, workspace_id, linked.id)
             db.commit()
             return linked, False
         raise IntegrationExistsError()
@@ -176,6 +192,70 @@ def connect_github(
     db.commit()
     db.refresh(integration)
     return integration, True
+
+
+def _enqueue_repository_sync(
+    db: Session, actor: Actor, workspace_id: uuid.UUID, integration_id: uuid.UUID
+) -> bool:
+    """Queue one ``github.sync_repositories`` for an ``active`` integration unless one is waiting
+    already (so repeated clicks make one job). The integration row is locked, which serializes
+    concurrent requests; the status is re-read under the lock, so a disconnect wins. Audited in
+    the caller's transaction; the caller commits. Returns whether a job was queued.
+    """
+    integration = integration_repository.get_for_update(db, workspace_id, integration_id)
+    if integration is None or integration.status != IntegrationStatus.ACTIVE.value:
+        raise GitHubNotConnectedError()
+    prefix = f"{JobKind.SYNC_GITHUB_REPOSITORIES}:{integration.id}:"
+    if job_repository.has_pending(db, workspace_id, JobKind.SYNC_GITHUB_REPOSITORIES.value, prefix):
+        return False
+    # Each request brings its own key: a key stays taken while its job exists (jobs.enqueue).
+    enqueue(
+        db,
+        workspace_id,
+        JobKind.SYNC_GITHUB_REPOSITORIES,
+        SyncRepositoriesPayload(integration_id=integration.id),
+        dedupe_key=f"{prefix}refresh:{uuid.uuid4().hex}",
+    )
+    record_audit(
+        db,
+        actor,
+        "integration.repositories_refresh_requested",
+        _target(integration),
+        {"installation_id": integration.installation_id},
+    )
+    return True
+
+
+def list_repositories(
+    db: Session, principal: Principal, *, page: int, page_size: int
+) -> tuple[list[tuple[InstallationRepository, uuid.UUID | None]], int]:
+    """One page of the installation's stored repositories, each with the application already
+    bound to it. Read from the database only (the worker keeps it fresh).
+    """
+    ensure_can(principal, Capability.MANAGE_APPLICATIONS)
+    integration = integration_repository.get_active_github(db, principal.workspace_id)
+    if integration is None:
+        raise GitHubNotConnectedError()
+    return repository_store.list_page_with_applications(
+        db,
+        principal.workspace_id,
+        integration.id,
+        offset=(page - 1) * page_size,
+        limit=page_size,
+    )
+
+
+def request_repository_sync(db: Session, principal: Principal) -> bool:
+    """Ask the worker to list the installation's repositories again. Returns whether a job was
+    queued (``False``: one is already waiting).
+    """
+    ensure_can(principal, Capability.MANAGE_APPLICATIONS)
+    integration = integration_repository.get_active_github(db, principal.workspace_id)
+    if integration is None:
+        raise GitHubNotConnectedError()
+    queued = _enqueue_repository_sync(db, principal.actor, principal.workspace_id, integration.id)
+    db.commit()
+    return queued
 
 
 def disconnect(db: Session, principal: Principal, integration_id: uuid.UUID) -> None:

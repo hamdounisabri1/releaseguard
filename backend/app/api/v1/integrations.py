@@ -1,18 +1,21 @@
 """``/integrations``: link the GitHub App installation to the workspace, list, disconnect."""
 
 import uuid
-from typing import Annotated
+from typing import Annotated, Any
 
-from fastapi import APIRouter, Depends, Request, Response, status
+from fastapi import APIRouter, Depends, Query, Request, Response, status
 
 from app.api.deps import DbSession, require_capability
 from app.core.permissions import Capability
+from app.schemas.common import Page
 from app.schemas.errors import UNAUTHORIZED_RESPONSE, ErrorResponse
 from app.schemas.integrations import (
     GitHubInstallCallback,
     GitHubInstallStartOut,
     GitHubInstallUrlOut,
+    InstallationRepositoryOut,
     IntegrationOut,
+    RepositoryRefreshOut,
 )
 from app.services import integration_service
 from app.services.auth_service import Principal
@@ -20,6 +23,13 @@ from app.services.auth_service import Principal
 router = APIRouter(prefix="/integrations", tags=["integrations"], responses=UNAUTHORIZED_RESPONSE)
 
 Admin = Annotated[Principal, Depends(require_capability(Capability.MANAGE_GITHUB_INTEGRATION))]
+Manager = Annotated[Principal, Depends(require_capability(Capability.MANAGE_APPLICATIONS))]
+_NOT_CONNECTED: dict[int | str, dict[str, Any]] = {
+    409: {
+        "model": ErrorResponse,
+        "description": "The workspace has no active GitHub installation (`github_not_connected`).",
+    }
+}
 
 
 @router.get("", summary="The workspace's integrations, newest first (Admin)")
@@ -37,6 +47,45 @@ def list_integrations(principal: Admin, db: DbSession) -> list[IntegrationOut]:
 def github_install_url(principal: Admin, request: Request) -> GitHubInstallUrlOut:
     slug = request.app.state.settings.github_app_slug
     return GitHubInstallUrlOut(url=integration_service.github_install_url(principal, slug))
+
+
+@router.get(
+    "/github/repositories",
+    responses=_NOT_CONNECTED,
+    summary="The repositories the installation can access, as last synced (Admin, Developer)",
+    description="Read from the database only; the worker keeps it fresh (after Connect, on "
+    "`POST /integrations/github/repositories/refresh`, and when the Admin changes the "
+    "installation's repository access). `application_id` is the active application already "
+    "bound to the repository, so the picker can mark it taken.",
+)
+def list_github_repositories(
+    principal: Manager,
+    db: DbSession,
+    page: Annotated[int, Query(ge=1)] = 1,
+    page_size: Annotated[int, Query(ge=1, le=100)] = 50,
+) -> Page[InstallationRepositoryOut]:
+    rows, total = integration_service.list_repositories(
+        db, principal, page=page, page_size=page_size
+    )
+    return Page[InstallationRepositoryOut](
+        items=[InstallationRepositoryOut.from_row(row, app_id) for row, app_id in rows],
+        total=total,
+        page=page,
+        page_size=page_size,
+    )
+
+
+@router.post(
+    "/github/repositories/refresh",
+    status_code=status.HTTP_202_ACCEPTED,
+    responses=_NOT_CONNECTED,
+    summary="List the installation's repositories again (Admin, Developer)",
+    description="Queues a `github.sync_repositories` job and returns at once; the list changes "
+    "when the worker has run it. Repeated calls queue one job while it waits "
+    "(`queued: false`).",
+)
+def refresh_github_repositories(principal: Manager, db: DbSession) -> RepositoryRefreshOut:
+    return RepositoryRefreshOut(queued=integration_service.request_repository_sync(db, principal))
 
 
 @router.post(
@@ -69,7 +118,11 @@ def start_github_install(
     "/github/callback",
     status_code=status.HTTP_202_ACCEPTED,
     responses={
-        200: {"model": IntegrationOut, "description": "Already linked to this workspace."},
+        200: {
+            "model": IntegrationOut,
+            "description": "Already linked to this workspace. If it is active (GitHub's "
+            "`setup_action=update` redirect), a repository sync is queued.",
+        },
         403: {
             "model": ErrorResponse,
             "description": "Not an Admin, or `state` isn't this session's unexpired, unused "

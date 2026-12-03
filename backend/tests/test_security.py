@@ -76,6 +76,7 @@ BODIES: dict[tuple[str, str], dict[str, Any] | None] = {
         "state": "S" * 43,
     },
     ("POST", "/api/v1/integrations/github/install-state"): None,
+    ("POST", "/api/v1/integrations/github/repositories/refresh"): None,
     ("DELETE", "/api/v1/integrations/{integration_id}"): None,
     ("POST", "/api/v1/releases"): {
         "application_id": str(uuid.uuid4()),
