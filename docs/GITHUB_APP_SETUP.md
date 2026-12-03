@@ -7,6 +7,8 @@ ReleaseGuard talks to GitHub only through a **GitHub App**. The worker uses it t
 | **Development** | Local stack on your machine | A smee.io channel (or a cloudflared tunnel) forwarding to `http://localhost:8000/api/v1/github/webhooks` | SCRUM-8 (registration), SCRUM-9 (tunnel) |
 | **Production** | The VPS demo | `https://<host>/api/v1/github/webhooks` | SCRUM-95 |
 
+What a repository needs once the App is installed: [CONNECT_YOUR_REPOSITORY.md](CONNECT_YOUR_REPOSITORY.md).
+
 Design background: [guide §10.4](DEVELOPMENT_LIFECYCLE.md#104-github-app), [`security.md`](../.claude/rules/security.md#github-and-webhooks), [ADR-0005](adr/0005-single-deploy-workflow.md).
 
 ## The contract (both Apps)
