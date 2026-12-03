@@ -1,9 +1,11 @@
-"""``/applications``: application CRUD and archive, and each application's environments."""
+"""``/applications``: application CRUD and archive, each application's environments and
+releases, and its setup pull request.
+"""
 
 import uuid
 from typing import Annotated, Any
 
-from fastapi import APIRouter, Depends, Query, status
+from fastapi import APIRouter, Depends, Query, Request, status
 
 from app.api.deps import DbSession, require_capability
 from app.core.permissions import Capability
@@ -12,7 +14,13 @@ from app.schemas.common import Page
 from app.schemas.environments import EnvironmentOut
 from app.schemas.errors import UNAUTHORIZED_RESPONSE, ErrorResponse
 from app.schemas.releases import ReleaseOut
-from app.services import application_service, environment_service, release_service
+from app.schemas.setup_pull_requests import SetupPullRequestCreate, SetupPullRequestOut
+from app.services import (
+    application_service,
+    environment_service,
+    release_service,
+    setup_pr_service,
+)
 from app.services.auth_service import Principal
 
 router = APIRouter(
@@ -121,4 +129,57 @@ def list_releases(
         total=total,
         page=page,
         page_size=page_size,
+    )
+
+
+@router.post(
+    "/{application_id}/setup-pr",
+    status_code=status.HTTP_202_ACCEPTED,
+    responses={
+        409: {
+            "model": ErrorResponse,
+            "description": "The application is archived (`application_archived`); the workspace "
+            "has no active GitHub installation (`github_not_connected`); the application has no "
+            "`repository_id` (`repository_id_required`) or its owner isn't the installation's "
+            "account (`repository_not_in_installation`); or the files can't be generated from "
+            "the configuration (`setup_not_renderable`, with `details.field` and "
+            "`details.code`).",
+        }
+    },
+    summary="Open (or update) the setup pull request (Admin, Developer)",
+    description="Checks the setup files render, records the request and queues the worker job "
+    "that opens a pull request from `releaseguard/setup` into the repository's default branch "
+    "with `.github/workflows/deploy.yml` (a retry updates the same pull request). Never writes "
+    "to the default branch. While a request is still `requested`, another call with the same "
+    "`deploy_method` returns it without queueing a second job; another method supersedes it. "
+    "Each request force-updates `releaseguard/setup` from the default branch, so commits pushed "
+    "to that branch are replaced: edit `deploy.yml` after merging.",
+)
+def request_setup_pr(
+    application_id: uuid.UUID,
+    principal: Manager,
+    db: DbSession,
+    request: Request,
+    body: SetupPullRequestCreate | None = None,
+) -> SetupPullRequestOut:
+    return SetupPullRequestOut.model_validate(
+        setup_pr_service.request_setup_pr(
+            db,
+            principal,
+            application_id,
+            body or SetupPullRequestCreate(),
+            request.app.state.settings,
+        )
+    )
+
+
+@router.get(
+    "/{application_id}/setup-pr",
+    summary="The application's setup pull request (404 when none was requested)",
+)
+def get_setup_pr(
+    application_id: uuid.UUID, principal: Viewer, db: DbSession
+) -> SetupPullRequestOut:
+    return SetupPullRequestOut.model_validate(
+        setup_pr_service.get_setup_pr(db, principal, application_id)
     )

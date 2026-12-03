@@ -108,6 +108,26 @@ LINKED_INTEGRATION_STATUSES: frozenset[IntegrationStatus] = frozenset(
 )
 
 
+class SetupPullRequestStatus(StrEnum):
+    """The setup pull request (SCRUM-119): ``requested`` while its worker job runs; ``opened``
+    once GitHub has the pull request; ``needs_permission`` when the installation lacks a
+    permission the setup needs (an Admin accepts it on GitHub, then retries); ``failed``
+    otherwise (``error_code`` says why).
+    """
+
+    REQUESTED = "requested"
+    OPENED = "opened"
+    NEEDS_PERMISSION = "needs_permission"
+    FAILED = "failed"
+
+
+class DeployMethod(StrEnum):
+    """Which ``deploy.yml`` the setup pull request adds (``setup_templates.DEPLOY_METHODS``)."""
+
+    SSH_COMPOSE = "ssh_compose"
+    CUSTOM = "custom"
+
+
 class JobStatus(StrEnum):
     PENDING = "pending"
     RUNNING = "running"

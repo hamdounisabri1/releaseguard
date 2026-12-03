@@ -32,6 +32,7 @@ from app.models import (
     Integration,
     Job,
     Release,
+    SetupPullRequest,
     Workspace,
 )
 from app.models.enums import DeploymentStatus, EnvironmentType, IntegrationStatus
@@ -69,6 +70,7 @@ BODIES: dict[tuple[str, str], dict[str, Any] | None] = {
     },
     ("PATCH", "/api/v1/applications/{application_id}"): {"name": "Tampered"},
     ("POST", "/api/v1/applications/{application_id}/archive"): None,
+    ("POST", "/api/v1/applications/{application_id}/setup-pr"): {"deploy_method": "custom"},
     ("PATCH", "/api/v1/environments/{environment_id}"): {"failure_threshold": 7},
     ("POST", "/api/v1/integrations/github/callback"): {
         "installation_id": 424242,
@@ -160,7 +162,7 @@ def _ids(db: Session, workspace: Workspace) -> dict[str, uuid.UUID]:
 
 
 # Tables a refused request must not add rows to.
-_COUNTED = (AuditLog, Application, Deployment, Integration, Job, Release)
+_COUNTED = (AuditLog, Application, Deployment, Integration, Job, Release, SetupPullRequest)
 
 
 def _snapshot(db: Session) -> tuple[int, ...]:

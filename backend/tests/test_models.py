@@ -29,6 +29,8 @@ TABLES = {
     "integrations",
     "webhook_deliveries",
     "jobs",
+    "installation_repositories",
+    "setup_pull_requests",
 }
 
 
