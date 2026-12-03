@@ -340,9 +340,14 @@ def cmd_gate(args: argparse.Namespace) -> int:
         print("no checks: docs and process files only")
         return 0
     print(f"areas: {', '.join(areas)}", flush=True)
-    groups = [backend_group, frontend_group, tooling_group]
-    with ThreadPoolExecutor(max_workers=len(groups)) as pool:
-        results = [o for fut in [pool.submit(g, areas) for g in groups] for o in fut.result()]
+    # Backend runs beside the rest. Tooling waits for frontend: the post_edit hook tests create
+    # and delete a route-group folder under frontend/app, which ESLint and next build would scan.
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        backend = pool.submit(backend_group, areas)
+        frontend = pool.submit(frontend_group, areas)
+        front = frontend.result()
+        tooling = tooling_group(areas)
+        results = backend.result() + front + tooling
     failed = [r for r in results if not r.ok]
     for r in results:
         print(f"{'ok  ' if r.ok else 'FAIL'} {r.name} ({r.seconds:.0f}s)")

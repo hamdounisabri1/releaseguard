@@ -113,6 +113,34 @@ def test_gate_passes_and_runs_the_migration_round_trip(commands: list[list[str]]
     ]
 
 
+def test_gate_never_runs_tooling_tests_beside_frontend(monkeypatch: pytest.MonkeyPatch) -> None:
+    # Regression (3 Dec 2026): the post_edit tests' frontend/app/(hooktest-…) folder vanished
+    # under a parallel ESLint scan and failed the gate with ENOENT.
+    import threading
+    import time
+
+    active: set[str] = set()
+    overlaps: list[str] = []
+    lock = threading.Lock()
+
+    def fake(cmd: list[str], cwd: Path) -> tuple[int, str]:
+        kind = "tooling" if "pytest" in cmd and "--no-project" in cmd else (
+            "frontend" if cwd.name == "frontend" else "other")
+        with lock:
+            if {kind, *active} >= {"tooling", "frontend"}:
+                overlaps.append(" ".join(cmd))
+            active.add(kind)
+        time.sleep(0.02)
+        with lock:
+            active.discard(kind)
+        return 0, ""
+
+    monkeypatch.setattr(check, "run_cmd", fake)
+    monkeypatch.setattr(check, "db_reachable", lambda: None)
+    assert check.main(["gate", "--only", "frontend,tooling,backend"]) == 0
+    assert overlaps == []
+
+
 def test_gate_without_database_fails_fast(monkeypatch: pytest.MonkeyPatch, capsys: Any) -> None:
     monkeypatch.setattr(check, "run_cmd", lambda cmd, cwd: (0, ""))
     monkeypatch.setattr(check, "db_reachable", lambda: "Postgres not reachable at 127.0.0.1:5432")

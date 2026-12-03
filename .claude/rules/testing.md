@@ -41,3 +41,6 @@ Each needs at least one test: GitHub dispatch timeout (retried, then consistent 
 - Test the worker by calling the job runner and sweeps directly (one iteration at a time) with a frozen clock; don't sleep in tests.
 - Name tests after the behavior: `test_reviewer_from_other_workspace_cannot_approve`.
 - To check UI behavior in a real browser during development, use the `webapp-testing` skill.
+
+## Lessons learned
+- **A test that writes inside the repo must not run beside a check that scans that tree; prefer a tmp dir, otherwise order the gate.** Why: the post_edit hook tests create and delete `frontend/app/(hooktest-…)`, and `check.py gate` ran them in parallel with ESLint, which failed with ENOENT on the vanished folder. (2026-12-03, check.py gate ordering)
