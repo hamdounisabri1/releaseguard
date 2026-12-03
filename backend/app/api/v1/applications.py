@@ -11,12 +11,14 @@ from app.api.deps import DbSession, require_capability
 from app.core.permissions import Capability
 from app.schemas.applications import ApplicationCreate, ApplicationOut, ApplicationUpdate
 from app.schemas.common import Page
+from app.schemas.connection import ConnectionOut
 from app.schemas.environments import EnvironmentOut
 from app.schemas.errors import UNAUTHORIZED_RESPONSE, ErrorResponse
 from app.schemas.releases import ReleaseOut
 from app.schemas.setup_pull_requests import SetupPullRequestCreate, SetupPullRequestOut
 from app.services import (
     application_service,
+    connection_service,
     environment_service,
     release_service,
     setup_pr_service,
@@ -183,3 +185,16 @@ def get_setup_pr(
     return SetupPullRequestOut.model_validate(
         setup_pr_service.get_setup_pr(db, principal, application_id)
     )
+
+
+@router.get(
+    "/{application_id}/connection",
+    summary="The connection checklist: how far the application is from connected",
+    description="Six items in order (GitHub App, repository listed, repository id, setup pull "
+    "request, first release, first successful deployment), each `done`, `pending` or `failed` "
+    "with a `fix_hint` and a link into `docs/CONNECT_YOUR_REPOSITORY.md`. Built only from "
+    "stored data (the worker keeps the setup pull request's merged state fresh), so it never "
+    "calls GitHub.",
+)
+def get_connection(application_id: uuid.UUID, principal: Viewer, db: DbSession) -> ConnectionOut:
+    return connection_service.get_connection(db, principal, application_id)

@@ -22,6 +22,8 @@ class JobKind(StrEnum):
     RECONCILE_RUN = "deployment.reconcile_run"
     # Enqueued by ``setup_pr_service.request_setup_pr`` (SCRUM-119).
     OPEN_SETUP_PR = "github.open_setup_pr"
+    # Enqueued by the ``refresh_setup_prs`` sweep for a setup pull request still open (SCRUM-120).
+    REFRESH_SETUP_PR = "github.refresh_setup_pr"
 
 
 class JobPayload(BaseModel):
@@ -40,6 +42,12 @@ class OpenSetupPullRequestPayload(JobPayload):
     setup_pull_request_id: uuid.UUID
     # The request this job serves: only that request's row is written.
     request_count: int
+
+
+class RefreshSetupPullRequestPayload(JobPayload):
+    setup_pull_request_id: uuid.UUID
+    # The pull request this job checks: a request that opened another one makes it stale.
+    pr_number: int
 
 
 class DeploymentJobPayload(JobPayload):

@@ -121,6 +121,14 @@ class SetupPullRequestStatus(StrEnum):
     FAILED = "failed"
 
 
+class PullRequestState(StrEnum):
+    """The setup pull request's state on GitHub, as the worker last read it (SCRUM-120)."""
+
+    OPEN = "open"
+    CLOSED = "closed"
+    MERGED = "merged"
+
+
 class DeployMethod(StrEnum):
     """Which ``deploy.yml`` the setup pull request adds (``setup_templates.DEPLOY_METHODS``)."""
 

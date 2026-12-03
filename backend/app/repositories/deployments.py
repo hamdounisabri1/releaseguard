@@ -71,6 +71,46 @@ def has_succeeded(
     )
 
 
+def has_succeeded_for_application(
+    db: Session, workspace_id: uuid.UUID, application_id: uuid.UUID
+) -> bool:
+    """Whether any deployment of the application's releases ever Succeeded."""
+    return (
+        db.scalar(
+            select(Deployment.id)
+            .join(
+                Release,
+                (Release.id == Deployment.release_id)
+                & (Release.workspace_id == Deployment.workspace_id),
+            )
+            .where(
+                Deployment.workspace_id == workspace_id,
+                Release.application_id == application_id,
+                Deployment.status == DeploymentStatus.SUCCEEDED.value,
+            )
+            .limit(1)
+        )
+        is not None
+    )
+
+
+def latest_for_application(
+    db: Session, workspace_id: uuid.UUID, application_id: uuid.UUID
+) -> Deployment | None:
+    """The application's newest deployment, whatever its environment and status."""
+    return db.scalar(
+        select(Deployment)
+        .join(
+            Release,
+            (Release.id == Deployment.release_id)
+            & (Release.workspace_id == Deployment.workspace_id),
+        )
+        .where(Deployment.workspace_id == workspace_id, Release.application_id == application_id)
+        .order_by(Deployment.created_at.desc(), Deployment.id)
+        .limit(1)
+    )
+
+
 @dataclass(frozen=True, slots=True)
 class DeploymentRow:
     """A deployment with its application, environment type and release version."""

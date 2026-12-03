@@ -14,7 +14,8 @@ process.
 - **The setup pull request** (SCRUM-119, ADR-0008) is the only call that writes to a repository,
   with its own token scoped to that one repository (``SETUP_PR_PERMISSIONS``). It writes only
   the ``releaseguard/setup`` branch (``_write_setup_ref``) and opens a pull request from it;
-  never the default branch.
+  never the default branch. ``get_pull_request_state`` (SCRUM-120) only reads it, with a
+  read-only token (``PULL_REQUEST_READ_PERMISSIONS``) scoped to the same repository.
 - **One user token, never kept** (SCRUM-113): ``verify_user_installation`` exchanges the install
   callback's OAuth code for a user token, reads ``GET /user/installations`` with it and revokes
   it at once. The token (and its refresh token) only ever live in that call's local variables;
@@ -43,6 +44,7 @@ from tenacity import (
 from app.core.config import Settings
 from app.core.logging import get_logger
 from app.models.applications import SETUP_BRANCH as SETUP_BRANCH_NAME
+from app.models.enums import PullRequestState
 from app.services.integration_service import InstallationInfo, VerificationRefused
 
 logger = get_logger(__name__)
@@ -67,6 +69,8 @@ _ATTEMPTS = 3
 # token scoped to its one repository (ADR-0008).
 RUN_PERMISSIONS: Mapping[str, str] = {"actions": "write", "metadata": "read"}
 READ_REPOSITORIES_PERMISSIONS: Mapping[str, str] = {"metadata": "read"}
+# Reading the setup pull request's state (SCRUM-120): read-only, one repository.
+PULL_REQUEST_READ_PERMISSIONS: Mapping[str, str] = {"pull_requests": "read", "metadata": "read"}
 SETUP_PR_PERMISSIONS: Mapping[str, str] = {
     "contents": "write",
     "pull_requests": "write",
@@ -738,6 +742,47 @@ class GitHubAppClient:
         return None
 
     # --- setup pull request (SCRUM-119, ADR-0008) --------------------------------------------
+
+    async def get_pull_request_state(
+        self,
+        installation_id: int,
+        *,
+        repository_id: int,
+        number: int,
+    ) -> PullRequestState:
+        """Whether pull request ``number`` is open, closed or merged (``GET
+        /repositories/{repository_id}/pulls/{number}``, by id: a rename doesn't matter).
+        Read-only: the token carries
+        ``PULL_REQUEST_READ_PERMISSIONS`` and is scoped to ``repository_id``, so a repository
+        the installation can't reach (or another one) is refused. A refusal (401/403/404) is a
+        ``GitHubPermanentError``; a malformed answer too.
+        """
+        repository_ids = (int(repository_id),)
+        token = await self.installation_token(
+            installation_id, PULL_REQUEST_READ_PERMISSIONS, repository_ids=repository_ids
+        )
+        try:
+            response = await self._request(
+                "GET",
+                f"/repositories/{repository_ids[0]}/pulls/{int(number)}",
+                bearer=token,
+            )
+        except GitHubPermanentError as exc:
+            if exc.status == 401:
+                self._evict_token(installation_id, PULL_REQUEST_READ_PERMISSIONS, repository_ids)
+            raise
+        try:
+            data = response.json()
+            if data["merged"] is True:
+                return PullRequestState.MERGED
+            state = data["state"]
+        except (ValueError, KeyError, TypeError):
+            raise GitHubPermanentError() from None
+        if state == "open":
+            return PullRequestState.OPEN
+        if state == "closed":
+            return PullRequestState.CLOSED
+        raise GitHubPermanentError()
 
     async def open_setup_pull_request(
         self,
