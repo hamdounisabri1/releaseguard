@@ -4,10 +4,12 @@ import uuid
 from datetime import datetime
 from typing import Any
 
+from sqlalchemy import select
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.orm import Session
 
 from app.models import Job
+from app.models.enums import JobStatus
 
 
 def add(
@@ -37,3 +39,22 @@ def add(
         .returning(Job.id)
     )
     return db.scalar(statement)
+
+
+def has_pending(db: Session, workspace_id: uuid.UUID, kind: str, dedupe_prefix: str) -> bool:
+    """Whether a not-yet-started job of ``kind`` whose dedupe key starts with ``dedupe_prefix``
+    exists for the workspace (a job that is running already read its input, so it doesn't count).
+    """
+    return (
+        db.scalar(
+            select(Job.id)
+            .where(
+                Job.workspace_id == workspace_id,
+                Job.kind == kind,
+                Job.status == JobStatus.PENDING.value,
+                Job.dedupe_key.startswith(dedupe_prefix, autoescape=True),
+            )
+            .limit(1)
+        )
+        is not None
+    )
