@@ -73,7 +73,7 @@ This project uses [Claude Code](https://claude.com/claude-code) with project-sco
 - **Plugins:** `github`, `context7`, `security-guidance`, `commit-commands`, `claude-md-management`
 - **MCP servers:** `jira` (`mcp-atlassian`, Jira project `SCRUM`)
 - **Skills:** `ui-ux-pro-max`, `webapp-testing`, `postgresql-table-design`, `postgresql-optimization`, `fastapi-templates`, `typescript-advanced-types`, `github-actions-hardening`, `multi-stage-dockerfile`, `jira-integration`, `to-tickets`, `system-design`, `architecture`, `project-progress` (own: full project status report), `graphify` (code knowledge graph, deferred to Sprint 4)
-- **Hooks:** secret-file guard + gitleaks on commit, auto-format/lint after edits
+- **Hooks:** secret-file guard + gitleaks on commit, auto-format/lint after edits, a read/edit token budget for builder agents
 - **Agents and commands:** `release-safety-reviewer`, `task-builder`, `/sprint-status`, `/sprint-plan`, `/new-adr`, `/lesson`, `/dod-check`, `/bulk`
 - **Scripts:** `.claude/scripts/jira.py` (bulk Jira reads and transitions, many tickets per call; `tick` for plan checkboxes) `.claude/scripts/task.py` (start and finish a Task in one call each; refuses open blockers; saves and tracks the read-only `/bulk` plan) and `.claude/scripts/check.py` (the local gate, the review tier and the mechanical Definition of Done, one call each)
 

@@ -75,6 +75,12 @@
         "hooks": [
           { "type": "command", "command": "python \"$CLAUDE_PROJECT_DIR/.claude/hooks/pre_bash.py\"", "timeout": 90 }
         ]
+      },
+      {
+        "matcher": "Read|Bash",
+        "hooks": [
+          { "type": "command", "command": "python \"$CLAUDE_PROJECT_DIR/.claude/hooks/builder_guard.py\"", "timeout": 15 }
+        ]
       }
     ],
     "PostToolUse": [

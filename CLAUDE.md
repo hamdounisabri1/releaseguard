@@ -57,7 +57,7 @@ graphify update . && graphify path "<A>" "<B>"                # (Sprint 4+ only,
 
 # Task lifecycle (git-workflow.md); Jira creds from JIRA_URL/JIRA_EMAIL/JIRA_API_TOKEN; writes take --dry-run
 py -3 .claude/scripts/jira.py brief <keys> | --open --short | --last N   # status, plan estimate, blockers, acceptance criteria
-py -3 .claude/scripts/task.py start <keys> --branch <b> --comment "<plan>" # refuse open blockers, pull main, branch, commit Today edit, In Progress (bulk: + --plan <file>)
+py -3 .claude/scripts/task.py start <keys> --branch <b> --comment "<plan>" # refuse open blockers, pull main, branch, commit Today edit, In Progress (bulk: + --plan <file>, linted: Reuse: line, ≤ 8 code files, no opus; [--allow-large] [--allow-opus])
 py -3 .claude/scripts/task.py status                                      # saved bulk plan: done | next | remaining (Bulk-Task trailers)
 py -3 .claude/scripts/check.py gate [--only backend,frontend,…]           # the checks above for the changed areas, in one call (one line per check)
 py -3 .claude/scripts/check.py tier                                       # review tier, reviews to run, /security-review yes|no

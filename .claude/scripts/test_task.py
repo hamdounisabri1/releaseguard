@@ -224,7 +224,14 @@ def test_finish_refuses_main(fake: Fake) -> None:
 
 # --- saved bulk plan (start --plan, status, finish cleanup) ---
 
-def _plan_file(tmp_path: Path, text: str = "# Plan\n\n| Task | files |\n") -> str:
+GOOD_PLAN = (
+    "# Plan\n\n| Task | Files | Tests | Docs | Model · effort |\n|---|---|---|---|---|\n"
+    "| **SCRUM-48** a | `a/x.py`, `a/y.py`. Reuse: `a/z.py:10-40` f() | t | d | sonnet · high |\n"
+    "| **SCRUM-49** b | `web/p.tsx`. Reuse: `web/q.ts:1-30` g() | t | d | sonnet · medium |\n"
+)
+
+
+def _plan_file(tmp_path: Path, text: str = GOOD_PLAN) -> str:
     src = tmp_path / "approved.md"
     src.write_text(text, encoding="utf-8")
     return str(src)
@@ -243,7 +250,7 @@ def test_start_saves_the_plan_read_only_with_header(fake: Fake, tmp_path: Path) 
     saved = _saved(fake)
     text = saved.read_text(encoding="utf-8")
     assert f"branch: {BRANCH}" in text and "keys: SCRUM-48 SCRUM-49" in text
-    assert text.endswith("# Plan\n\n| Task | files |\n")
+    assert text.endswith(GOOD_PLAN)
     assert not os.access(saved, os.W_OK)
     meta, intact = task.read_plan(saved)
     assert intact and meta["keys"] == "SCRUM-48 SCRUM-49"
@@ -305,3 +312,52 @@ def test_finish_deletes_the_saved_plan(fake: Fake, tmp_path: Path) -> None:
     assert _saved(fake).exists()
     assert task.main(["finish"]) == 0
     assert not _saved(fake).exists()
+
+
+# --- plan lint (builder token budget) ---
+
+def _row(key: str, files: int = 2, reuse: bool = True, model: str = "sonnet · medium") -> str:
+    names = ", ".join(f"`backend/app/m{i}.py`" for i in range(files))
+    return f"| **{key}** x | {names}.{' Reuse: `a.py:1-9` f()' if reuse else ''} | t | d | {model} |\n"
+
+
+@pytest.mark.parametrize(
+    ("rows", "flags", "expected"),
+    [
+        (_row("SCRUM-48") + _row("SCRUM-49"), (), []),
+        (_row("SCRUM-48", files=9) + _row("SCRUM-49"), (), ["SCRUM-48: 9 code files"]),
+        (_row("SCRUM-48", files=9) + _row("SCRUM-49"), ("large",), []),
+        (_row("SCRUM-48", reuse=False) + _row("SCRUM-49"), (), ["SCRUM-48: no `Reuse:`"]),
+        (_row("SCRUM-48", model="opus · high") + _row("SCRUM-49"), (), ["SCRUM-48: opus"]),
+        (_row("SCRUM-48", model="opus · high") + _row("SCRUM-49"), ("opus",), []),
+        (_row("SCRUM-48"), (), ["SCRUM-49: no plan table row"]),
+    ],
+)
+def test_lint_plan(rows: str, flags: tuple[str, ...], expected: list[str]) -> None:
+    problems = task.lint_plan("| Task | Files |\n|---|---|\n" + rows, ["SCRUM-48", "SCRUM-49"],
+                              allow_large="large" in flags, allow_opus="opus" in flags)
+    assert len(problems) == len(expected)
+    for got, want in zip(problems, expected):
+        assert got.startswith(want)
+
+
+def test_a_file_named_twice_counts_once() -> None:
+    row = "| SCRUM-48 | " + " ".join(["`a/b.py`"] * 12) + " Reuse: `x.py:1-2` | t | d | sonnet |"
+    assert task.lint_plan(row, ["SCRUM-48"]) == []
+
+
+def test_start_refuses_an_over_budget_plan_before_any_git_step(fake: Fake, tmp_path: Path,
+                                                              capsys: Any) -> None:
+    plan = _plan_file(tmp_path, "| Task |\n|---|\n" + _row("SCRUM-48", files=10) + _row("SCRUM-49"))
+    assert _start(fake, plan) == 1
+    assert "over the builder budget" in capsys.readouterr().err
+    assert not _saved(fake).exists()
+    assert fake.jira == [] and not any(c[1] == "switch" for c in fake.cmds)
+    assert _start(fake, plan, "--allow-large") == 0
+
+
+def test_escaped_pipes_stay_inside_the_files_cell() -> None:
+    files = " ".join(f"`m{i}.py`" for i in range(5))
+    row = (f"| SCRUM-48 | {files} status: done\|pending\|failed {files.replace('m', 'n')} "
+           "Reuse: `x.py:1-2` | t | d | sonnet |")
+    assert task.lint_plan(row, ["SCRUM-48"])[0].startswith("SCRUM-48: 10 code files")

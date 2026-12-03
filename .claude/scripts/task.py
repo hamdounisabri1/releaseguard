@@ -1,14 +1,17 @@
 """Start and finish a Task (or a bulk set) in one call each: git + gh + jira.py.
 
   py -3 .claude/scripts/task.py start SCRUM-48 SCRUM-49 --branch feat/SCRUM-48-49-releases-ui \
-      [--comment "plan, ≤5 lines"] [--plan <approved plan.md>] [--dry-run]
+      [--comment "plan, ≤5 lines"] [--plan <approved plan.md>] [--allow-large] [--allow-opus]
+      [--dry-run]
   py -3 .claude/scripts/task.py status
   py -3 .claude/scripts/task.py finish [--branch <name>] [--comment "..."] [--dry-run]
 
 start:  refuses when a blocker outside the key set isn't Done in Jira (--ignore-blockers
         overrides; Jira unreachable → warning only), refuses a dirty tree (except the
         uncommitted "Today" edit in docs/PROJECT_PLAN.md), pulls main, creates the branch, commits the Today edit as its first commit, then
-        `jira.py start` (In Progress + plan comment). With --plan, saves a read-only copy of the
+        `jira.py start` (In Progress + plan comment). With --plan, first lints it (`lint_plan`:
+        each key's row has a `Reuse:` line, at most 8 code files, no opus builder; refuses before
+        any git step), then saves a read-only copy of the
         approved plan in the git dir (`<git-dir>/rg-bulk/<branch>.md`, never committed) with a
         header (branch, ordered keys, date, sha256); it refuses to overwrite one, so the first
         approved plan of a bulk run is the one that stays.
@@ -173,6 +176,44 @@ def check_blockers(keys: list[str]) -> None:
         )
 
 
+CODE_FILE = re.compile(r"`([^`\s]+\.(?:py|ts|tsx))`")
+MAX_CODE_FILES = 8
+
+
+def lint_plan(body: str, keys: list[str], allow_large: bool = False,
+              allow_opus: bool = False) -> list[str]:
+    """Problems that make a bulk plan expensive to build (token budget, bulk.md § Plan phase).
+
+    Each key needs a table row `| KEY … | files | tests | docs | model · effort |` with a
+    `Reuse:` line (the code the builder calls or mirrors, as path:start-end), at most
+    MAX_CODE_FILES distinct code files in its files cell, and no opus builder.
+    """
+    rows: dict[str, list[str]] = {}
+    for line in body.splitlines():
+        if not line.lstrip().startswith("|"):
+            continue
+        cells = [c.strip() for c in re.split(r"(?<!\\)\|", line.strip().strip("|"))]
+        found = [k for k in keys if re.search(rf"\b{re.escape(k)}\b", cells[0])]
+        if found and len(cells) >= 2:
+            rows.setdefault(found[0], cells)
+    problems = []
+    for key in keys:
+        cells = rows.get(key)
+        if cells is None:
+            problems.append(f"{key}: no plan table row")
+            continue
+        row = " | ".join(cells)
+        if "Reuse:" not in row:
+            problems.append(f"{key}: no `Reuse:` line (path:start-end of the code to call)")
+        files = set(CODE_FILE.findall(cells[1]))
+        if len(files) > MAX_CODE_FILES and not allow_large:
+            problems.append(f"{key}: {len(files)} code files (max {MAX_CODE_FILES}): split the "
+                            "Task in Jira, or --allow-large with the reason in --comment")
+        if re.search(r"\bopus\b", cells[-1], re.I) and not allow_opus:
+            problems.append(f"{key}: opus builder: use sonnet, or --allow-opus if the user asked")
+    return problems
+
+
 def cmd_start(args: argparse.Namespace) -> int:
     keys = jira.keys_arg(args.keys)
     if not BRANCH.match(args.branch) or keys[0] not in args.branch:
@@ -190,6 +231,9 @@ def cmd_start(args: argparse.Namespace) -> int:
         dest = plan_path(args.branch)
         if dest.exists():
             raise TaskError(f"a plan is already saved for {args.branch} ({dest.as_posix()})")
+        problems = lint_plan(plan_body, keys, args.allow_large, args.allow_opus)
+        if problems:
+            raise TaskError("the plan is over the builder budget:\n  " + "\n  ".join(problems))
     others = [f for f in dirty_files() if f != PLAN_PATH]
     if others:
         raise TaskError(f"uncommitted changes besides the Today block: {', '.join(others)}")
@@ -319,6 +363,10 @@ def build_parser() -> argparse.ArgumentParser:
     s.add_argument("--plan", help="approved plan file to save read-only for the bulk run")
     s.add_argument("--ignore-blockers", action="store_true",
                    help="start even if a blocker outside the set isn't Done")
+    s.add_argument("--allow-large", action="store_true",
+                   help=f"accept a plan row with more than {MAX_CODE_FILES} code files")
+    s.add_argument("--allow-opus", action="store_true",
+                   help="accept an opus builder row (only when the user asked for it)")
     s.set_defaults(func=cmd_start)
     st = sub.add_parser("status", help="saved bulk plan: done | next | remaining (read-only)")
     st.set_defaults(func=cmd_status)

@@ -26,8 +26,10 @@ If `py -3 .claude/scripts/task.py status` finds a saved plan for the current bra
    - the rules files for the Tasks' `area:*` labels
    - the guide sections their acceptance criteria cite
    - the files you'll change
-3. One compact plan of about 40 lines. Each builder agent reads it cold, so every row must stand on its own:
-   - a table `Task | files | tests (incl. failure paths) | docs | model · effort`. **Effort by tier:** `high` for a tier-3 Task, `medium` otherwise; raise one to `high` for tricky logic. Model: `sonnet` unless the Task needs `opus`.
+3. One compact plan of about 60 lines. Each builder agent reads it cold, so every row must stand on its own. **The builder's cost is its turns times its context, so the row does the exploring for it:**
+   - a table `Task | files | tests (incl. failure paths) | docs | model · effort`. **Effort by tier:** `high` for a tier-3 Task, `medium` otherwise; raise one to `high` for tricky logic. Model: always `sonnet` (`opus` only when the user asks; `--allow-opus`).
+   - in each row's files cell, a **`Reuse:`** line: 3 to 6 entries `path:start-end symbol(signature)` for the code the builder calls or mirrors, taken from what you already read. The builder starts there instead of reading whole files.
+   - **at most 8 code files per row.** More means the Task is too big for one builder (SCRUM-119 touched 13 and cost 101 turns): propose splitting it in Jira before the plan. `task.py start --plan` refuses a row over 8 files, a row without `Reuse:`, or an opus row, unless `--allow-large` (reason in `--comment`) or `--allow-opus`.
    - the commit order (the keys in build order)
    - the branch `<type>/SCRUM-<first>[-<last>]-<desc>`
    - the expected review tier (`git-workflow.md`)
@@ -36,7 +38,8 @@ If `py -3 .claude/scripts/task.py status` finds a saved plan for the current bra
    Then ExitPlanMode. The user approves with **"clear context"** (`showClearContextOnPlanAccept`), so the build runs without the planning reads.
 
 ## Build loop (after approval, fully automatic)
-1. Run the start command from the plan's last line. It refuses when a blocker isn't Done: report that and stop. It saves the plan read-only in the git dir (never committed), with the key order and a sha256. **Never edit the saved plan.** A scope change needs the user's OK and goes in the PR body. If the context was not cleared on approval, say in one line that `/clear` then `/bulk` continues in a fresh context (optional).
+1. Run the start command from the plan's last line. It refuses when a blocker isn't Done, or when the plan is over the builder budget: report that and stop. It saves the plan read-only in the git dir (never committed), with the key order and a sha256. **Never edit the saved plan.** A scope change needs the user's OK and goes in the PR body.
+   **Then stop, unless this session started with `/bulk` and holds no planning reads** (approved with "clear context"). Tell the user in one line: run `/clear`, then `/bulk`. Builders and the Finish phase run only in a fresh session (the resume path below). An orchestrator that kept its planning context cost 8 to 17M tokens per run in Sprint 2.
 2. For each key, in order, **one at a time** (they share one branch):
    1. Spawn `Agent(subagent_type="task-builder", description="Build <key>", prompt="Build <key> of the bulk run on <branch>. Run every command in the foreground with a time limit; no background commands.", effort=<the row's effort>)`, adding `model` only when the row names one other than `sonnet`.
    2. Wait for its completion notification. Don't poll it, and don't read its files or the diff. Keep its reply: its DoD line is evidence for `/dod-check`, and its **Try it** lines go into the PR and the final message.
