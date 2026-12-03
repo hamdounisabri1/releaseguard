@@ -11,7 +11,10 @@ Scopes: api · web · worker · db · github · ai · infra · docs
 <!-- What changed and why. Link the ADR or guide section if a decision is involved. -->
 
 ## How to test
-<!-- Commands and steps a reviewer can run, including at least one failure path. -->
+<!-- How to try it by hand on the local stack (setup and seeded logins: .claude/commands/bulk.md § Try it yourself).
+One sub-heading per Task: where (page + button, endpoint + body, or worker log/row), as which role,
+the steps, the expected result, and at least one failure path (wrong role, invalid input, conflict).
+Internal-only Task: say so and name the tests that cover it. -->
 
 ## Checklist
 <!-- Paste the /dod-check output here: tick what's met, strike through (~~item~~) what doesn't apply. -->

@@ -28,7 +28,12 @@ You build **one** Task of a ReleaseGuard bulk run. The main session gives you th
 - spawn agents
 - leave anything running when you reply: no background commands (the main session starts its own gate right after you finish, on the same test database)
 
-## Reply (≤6 lines)
+## Reply (≤10 lines)
 - The commit SHA and subject, the gate result, and any deviation from the plan (or "none").
 - **DoD:** acceptance criteria met (or which not), the failure-path tests by name, permission and workspace scoping (tested where, or n/a), audit entries (or n/a), docs touched.
+- **Try it** (≤4 lines), so the user can check the Task by hand on the local stack (shared setup and logins: `/bulk` § Try it yourself). Write it from what you actually built: real page paths, button labels, endpoints, body fields, status and error codes.
+  - where: the page (`http://localhost:3000/...`) and the button or field, or the endpoint (`METHOD /api/v1/...` with the JSON body), or the worker (log line, row or audit action to look for)
+  - as which seeded role, the steps, and the expected result
+  - one failure check (for example: as `viewer@example.com` the button is hidden and the call returns 403 `forbidden`)
+  - nothing to click or call: `Try it: none, internal; covered by <test names>`
 - If you stopped, say why in one line.

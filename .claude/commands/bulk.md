@@ -39,7 +39,7 @@ If `py -3 .claude/scripts/task.py status` finds a saved plan for the current bra
 1. Run the start command from the plan's last line. It refuses when a blocker isn't Done: report that and stop. It saves the plan read-only in the git dir (never committed), with the key order and a sha256. **Never edit the saved plan.** A scope change needs the user's OK and goes in the PR body. If the context was not cleared on approval, say in one line that `/clear` then `/bulk` continues in a fresh context (optional).
 2. For each key, in order, **one at a time** (they share one branch):
    1. Spawn `Agent(subagent_type="task-builder", description="Build <key>", prompt="Build <key> of the bulk run on <branch>. Run every command in the foreground with a time limit; no background commands.", effort=<the row's effort>)`, adding `model` only when the row names one other than `sonnet`.
-   2. Wait for its completion notification. Don't poll it, and don't read its files or the diff. Keep its reply: its DoD line is evidence for `/dod-check`.
+   2. Wait for its completion notification. Don't poll it, and don't read its files or the diff. Keep its reply: its DoD line is evidence for `/dod-check`, and its **Try it** lines go into the PR and the final message.
    3. Check: `task.py status` shows the key as done **and** `git status --porcelain` is empty. If the reply says the agent is still "waiting on" background work, or the check fails because of it, don't go on: wait for it or stop it first (`TaskStop`). **Never run two test runs at once** (builders, the gate and reviewers share one test database), and start no gate while a builder's run is open.
    4. If the check fails: send **one** `SendMessage` to the same agent with the failure. If it still fails, stop and report to the user (what's done, what failed, the agent's reply).
 
@@ -49,5 +49,19 @@ If `py -3 .claude/scripts/task.py status` finds a saved plan for the current bra
 1. `py -3 .claude/scripts/check.py tier`: the tier, the reviews, and whether `/security-review` is needed.
 2. **In one message, in parallel:** `py -3 .claude/scripts/check.py gate` (Bash, `run_in_background`), the `release-safety-reviewer` agent (tier 3 only; it runs in the background) and `/code-review <the tier's level>`. Then `/security-review` if `tier` said yes. Review the combined diff, once.
 3. Fix findings as `--fixup` commits on their Task's commit, then autosquash (it keeps the `Bulk-Task` trailers). Re-run `check.py gate`; don't run a second full review. When a tier-3 finding was fixed, `SendMessage` the fix-up diff to the same safety reviewer.
-4. `/dod-check` (it starts from `check.py dod`), then **one push** and **one PR** from `.github/pull_request_template.md`, titled with every key. Run `gh pr checks <n> --watch` in the background, then say the PR is ready to merge (Claude never merges). The Tasks stay In Progress until `/bulk done`.
-5. While CI runs and the user reviews, the next run can be planned in a new session (plan mode is read-only); its start waits until this PR is merged and finished.
+4. `/dod-check` (it starts from `check.py dod`), then **one push** and **one PR** from `.github/pull_request_template.md`, titled with every key. Its **How to test** section has one sub-heading per Task, from the builders' Try-it lines (and any fix made in review). Run `gh pr checks <n> --watch` in the background, then say the PR is ready to merge (Claude never merges). The Tasks stay In Progress until `/bulk done`.
+5. **End that message with a "Try it yourself" block** (below): the setup in one line, then per Task where to go, as which role, the steps, the expected result and one failure check. A Task with nothing to click or call says so in one line, with the tests that cover it.
+6. While CI runs and the user reviews, the next run can be planned in a new session (plan mode is read-only); its start waits until this PR is merged and finished.
+
+## Try it yourself: the shared setup
+So the user can check each Task by hand, as a developer or as an end user, before merging. Per-Task steps refer to this instead of repeating it.
+- **Start the stack** on the PR branch: `docker compose -f infra/docker-compose.yml up -d --wait` (migrates and seeds). App: `http://localhost:3000`. API docs: `http://localhost:8000/docs`. Worker log: `docker compose -f infra/docker-compose.yml logs -f worker`.
+- **Seeded logins** (workspace `acme`, password `releaseguard-dev`): `admin@example.com`, `developer@example.com`, `reviewer@example.com`, `viewer@example.com`, one per role. Role checks are tried by logging in as a different one.
+- **Backend by curl.** Every unsafe method needs the session cookie **and** `Origin: http://localhost:3000` (`SITE_ORIGIN`), otherwise 403; Swagger's own origin is `:8000`, so use Swagger for GETs and curl for writes:
+  ```bash
+  curl -c rg.txt -H "Origin: http://localhost:3000" -H "Content-Type: application/json" \
+    -d '{"email":"admin@example.com","password":"releaseguard-dev"}' http://localhost:8000/api/v1/auth/login
+  curl -b rg.txt http://localhost:8000/api/v1/<path>
+  curl -b rg.txt -H "Origin: http://localhost:3000" -H "Content-Type: application/json" -d '{...}' http://localhost:8000/api/v1/<path>
+  ```
+- Something that needs GitHub (a real installation, a dispatch, a webhook) says what it needs (`docs/GITHUB_APP_SETUP.md`) and what can still be seen without it.
