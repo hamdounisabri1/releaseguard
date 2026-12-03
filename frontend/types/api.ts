@@ -54,6 +54,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/applications/{application_id}/connection": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * The connection checklist: how far the application is from connected
+         * @description Six items in order (GitHub App, repository listed, repository id, setup pull request, first release, first successful deployment), each `done`, `pending` or `failed` with a `fix_hint` and a link into `docs/CONNECT_YOUR_REPOSITORY.md`. Built only from stored data (the worker keeps the setup pull request's merged state fresh), so it never calls GitHub.
+         */
+        get: operations["get_connection_api_v1_applications__application_id__connection_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/applications/{application_id}/environments": {
         parameters: {
             query?: never;
@@ -564,6 +584,55 @@ export interface components {
             repository_name?: string | null;
             /** Repository Owner */
             repository_owner?: string | null;
+        };
+        /**
+         * ConnectionItemKey
+         * @enum {string}
+         */
+        ConnectionItemKey: "github_app" | "repository_listed" | "repository_id" | "setup_pull_request" | "first_release" | "first_deployment";
+        /** ConnectionItemOut */
+        ConnectionItemOut: {
+            /**
+             * Detail
+             * @description One sentence on where this step stands.
+             */
+            detail: string;
+            /**
+             * Fix Hint
+             * @description What to do next. `null` when the step is done.
+             */
+            fix_hint: string | null;
+            /**
+             * Guide Url
+             * @description Repository-relative link to the step in `docs/CONNECT_YOUR_REPOSITORY.md`.
+             */
+            guide_url: string | null;
+            key: components["schemas"]["ConnectionItemKey"];
+            /** @description `done`; `pending` (not yet, or waiting for you or the worker); `failed` (something went wrong: `fix_hint` says what to do). */
+            status: components["schemas"]["ConnectionItemStatus"];
+        };
+        /**
+         * ConnectionItemStatus
+         * @enum {string}
+         */
+        ConnectionItemStatus: "done" | "pending" | "failed";
+        /** ConnectionOut */
+        ConnectionOut: {
+            /**
+             * Application Id
+             * Format: uuid
+             */
+            application_id: string;
+            /**
+             * Complete
+             * @description Every item is `done`.
+             */
+            complete: boolean;
+            /**
+             * Items
+             * @description In order: App, repository listed, repository id, setup pull request, first release, first deployment.
+             */
+            items: components["schemas"]["ConnectionItemOut"][];
         };
         /**
          * DeployMethod
@@ -1632,6 +1701,64 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ApplicationOut"];
+                };
+            };
+            /** @description Missing, invalid or expired session. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Forbidden (role, or foreign `Origin`). */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Not found (or in another workspace). */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Validation error. */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    get_connection_api_v1_applications__application_id__connection_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                application_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ConnectionOut"];
                 };
             };
             /** @description Missing, invalid or expired session. */

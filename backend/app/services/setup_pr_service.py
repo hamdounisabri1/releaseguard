@@ -15,6 +15,7 @@ Worker side (``prepare_open`` → GitHub → ``record_opened`` / ``record_needs_
 import uuid
 from collections.abc import Sequence
 from dataclasses import dataclass
+from datetime import datetime
 from typing import Any
 
 from sqlalchemy.orm import Session
@@ -24,7 +25,12 @@ from app.core.errors import ConflictError
 from app.core.permissions import Capability
 from app.models import Application, Environment, Integration, SetupPullRequest
 from app.models.applications import SETUP_BRANCH
-from app.models.enums import ApplicationStatus, DeployMethod, SetupPullRequestStatus
+from app.models.enums import (
+    ApplicationStatus,
+    DeployMethod,
+    PullRequestState,
+    SetupPullRequestStatus,
+)
 from app.repositories import applications as application_repository
 from app.repositories import environments as environment_repository
 from app.repositories import integrations as integration_repository
@@ -197,6 +203,8 @@ def request_setup_pr(
         row.request_count += 1
         row.permission_url = None
         row.error_code = None
+        row.pr_state = None  # the job that opens (or updates) the pull request sets it again
+        row.pr_checked_at = None
         row.requested_by = principal.user_id
         db.flush()
     enqueue(
@@ -354,7 +362,7 @@ def _finish(
             # any more, but the pull request exists on GitHub, so keep where it is.
             pull_request = {
                 field: changes[field]
-                for field in ("pr_number", "pr_url", "base_branch")
+                for field in ("pr_number", "pr_url", "base_branch", "pr_state", "pr_checked_at")
                 if field in changes
             }
             changes = {
@@ -403,6 +411,8 @@ def record_opened(
             "pr_number": number,
             "pr_url": url,
             "base_branch": base_branch,
+            "pr_state": PullRequestState.OPEN.value,
+            "pr_checked_at": None,
             "error_code": None,
             "permission_url": None,
         },
@@ -434,3 +444,113 @@ def record_failed(
         action="application.setup_pr_failed",
         changes={"status": S.FAILED.value, "error_code": code},
     )
+
+
+# --- pull request state refresh (SCRUM-120) ------------------------------------------------
+
+
+@dataclass(frozen=True, slots=True)
+class RefreshTarget:
+    """What the refresh job asks GitHub, built from stored rows only."""
+
+    setup_pull_request_id: uuid.UUID
+    installation_id: int
+    repository_id: int
+    pr_number: int
+
+
+def prepare_refresh(
+    db: Session, workspace_id: uuid.UUID, setup_id: uuid.UUID, pr_number: int
+) -> RefreshTarget | None:
+    """What to ask GitHub, or ``None`` when there is nothing to refresh: the row isn't an
+    ``opened`` pull request still last seen ``open`` with this number, the application is gone,
+    archived or unbound, or the workspace has no active installation of the repository's owner.
+    Never commits.
+    """
+    row = setup_repository.get(db, workspace_id, setup_id)
+    if (
+        row is None
+        or row.status != S.OPENED.value
+        or row.pr_state != PullRequestState.OPEN.value
+        or row.pr_number != pr_number
+    ):
+        return None
+    application = application_repository.get(db, workspace_id, row.application_id)
+    integration = integration_repository.get_active_github(db, workspace_id)
+    if (
+        application is None
+        or application.status == ApplicationStatus.ARCHIVED.value
+        or application.repository_id is None
+        or integration is None
+        or not _in_installation(integration, application)
+    ):
+        return None
+    return RefreshTarget(
+        setup_pull_request_id=row.id,
+        installation_id=integration.installation_id,
+        repository_id=application.repository_id,
+        pr_number=pr_number,
+    )
+
+
+def mark_checked(
+    db: Session, workspace_id: uuid.UUID, setup_id: uuid.UUID, pr_number: int, now: datetime
+) -> bool:
+    """Stamp ``pr_checked_at`` on a pull request still last seen ``open`` that the refresh
+    couldn't read (skipped, or refused by GitHub), leaving ``pr_state`` as it is, so the
+    sweep's oldest-check-first order moves on to the others. Never commits.
+    """
+    row = setup_repository.get_for_update(db, workspace_id, setup_id)
+    if (
+        row is None
+        or row.status != S.OPENED.value
+        or row.pr_state != PullRequestState.OPEN.value
+        or row.pr_number != pr_number
+    ):
+        return False
+    row.pr_checked_at = now
+    db.flush()
+    return True
+
+
+def record_pr_state(
+    db: Session,
+    workspace_id: uuid.UUID,
+    setup_id: uuid.UUID,
+    *,
+    pr_number: int,
+    installation_id: int,
+    state: PullRequestState,
+    now: datetime,
+) -> bool:
+    """Store what GitHub said about pull request ``pr_number``, if the row still is that
+    ``opened`` pull request and ``installation_id`` (the one the job used) is still the
+    workspace's active one. Audits a change of state. ``merged`` is final: a late ``open`` or
+    ``closed`` answer (a read that was in flight) writes nothing. ``False`` when nothing was
+    written. Never commits.
+    """
+    row = setup_repository.get_for_update(db, workspace_id, setup_id)
+    if row is None or row.status != S.OPENED.value or row.pr_number != pr_number:
+        return False
+    if row.pr_state == PullRequestState.MERGED.value and state != PullRequestState.MERGED:
+        return False
+    active = integration_repository.get_active_github(db, workspace_id)
+    if active is None or active.installation_id != installation_id:
+        return False
+    previous = row.pr_state
+    row.pr_state = state.value
+    row.pr_checked_at = now
+    db.flush()
+    if previous != state.value:
+        record_audit(
+            db,
+            Actor.system(workspace_id),
+            "application.setup_pr_state_changed",
+            _target(row),
+            {
+                "setup_pull_request_id": row.id,
+                "pr_number": pr_number,
+                "changes": {"pr_state": {"from": previous, "to": state.value}},
+            },
+        )
+    return True

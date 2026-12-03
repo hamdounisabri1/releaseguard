@@ -49,3 +49,15 @@ def list_page(
         .limit(limit)
     ).all()
     return items, total
+
+
+def exists_for_application(db: Session, workspace_id: uuid.UUID, application_id: uuid.UUID) -> bool:
+    """Whether the application has any release."""
+    return (
+        db.scalar(
+            select(Release.id)
+            .where(Release.workspace_id == workspace_id, Release.application_id == application_id)
+            .limit(1)
+        )
+        is not None
+    )

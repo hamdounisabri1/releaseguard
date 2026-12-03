@@ -1,4 +1,5 @@
-"""Lookups for tracking GitHub runs: webhook intake and the reconcile sweep.
+"""Lookups for tracking GitHub runs: webhook intake and the reconcile and setup pull request
+refresh sweeps.
 
 Not scoped to one workspace: a webhook delivery arrives before its workspace is known (the run's
 ``run-name`` names the deployment, and the deployment row names the workspace), and the reconcile
@@ -10,12 +11,26 @@ import uuid
 from collections.abc import Sequence
 from datetime import datetime
 
-from sqlalchemy import func, select
+from sqlalchemy import and_, exists, func, select
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.orm import Session
 
-from app.models import Deployment, DeploymentEvent, WebhookDelivery
-from app.models.enums import DeploymentStatus
+from app.models import (
+    Application,
+    Deployment,
+    DeploymentEvent,
+    Integration,
+    SetupPullRequest,
+    WebhookDelivery,
+)
+from app.models.enums import (
+    ApplicationStatus,
+    DeploymentStatus,
+    IntegrationProvider,
+    IntegrationStatus,
+    PullRequestState,
+    SetupPullRequestStatus,
+)
 
 
 def record_delivery(db: Session, delivery_id: str, event: str) -> bool:
@@ -78,5 +93,37 @@ def list_overdue_deploying(
             func.coalesce(Deployment.dispatched_at, Deployment.created_at) < dispatched_before,
         )
         .order_by(Deployment.dispatched_at)
+        .limit(limit)
+    ).all()
+
+
+def list_open_setup_pull_requests(db: Session, *, limit: int = 200) -> Sequence[SetupPullRequest]:
+    """Setup pull requests opened and last seen open, in a workspace with an active GitHub
+    installation, for an application that is not archived and has a ``repository_id``: the
+    refresh sweep asks GitHub whether they were merged or closed since. Oldest check first
+    (never checked: first). A row the job couldn't read is stamped ``pr_checked_at`` so it
+    falls behind the others instead of starving them.
+    """
+    return db.scalars(
+        select(SetupPullRequest)
+        .join(
+            Application,
+            and_(
+                Application.id == SetupPullRequest.application_id,
+                Application.workspace_id == SetupPullRequest.workspace_id,
+            ),
+        )
+        .where(
+            SetupPullRequest.status == SetupPullRequestStatus.OPENED.value,
+            SetupPullRequest.pr_state == PullRequestState.OPEN.value,
+            Application.status != ApplicationStatus.ARCHIVED.value,
+            Application.repository_id.is_not(None),
+            exists().where(
+                Integration.workspace_id == SetupPullRequest.workspace_id,
+                Integration.provider == IntegrationProvider.GITHUB.value,
+                Integration.status == IntegrationStatus.ACTIVE.value,
+            ),
+        )
+        .order_by(SetupPullRequest.pr_checked_at.asc().nulls_first(), SetupPullRequest.id)
         .limit(limit)
     ).all()

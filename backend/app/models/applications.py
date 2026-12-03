@@ -26,6 +26,7 @@ from app.models.enums import (
     DeployMethod,
     EnvironmentType,
     HealthStatus,
+    PullRequestState,
     SetupPullRequestStatus,
 )
 
@@ -143,6 +144,7 @@ class SetupPullRequest(Base):
         UniqueConstraint("application_id"),
         check_in("status", SetupPullRequestStatus),
         check_in("deploy_method", DeployMethod),
+        check_in("pr_state", PullRequestState),
         CheckConstraint("request_count >= 1", name="request_count"),
         CheckConstraint(f"head_branch = '{SETUP_BRANCH}'", name="head_branch"),
         CheckConstraint("pr_number IS NULL OR pr_number > 0", name="pr_number"),
@@ -159,6 +161,10 @@ class SetupPullRequest(Base):
     base_branch: Mapped[str | None] = mapped_column(String(255))
     pr_number: Mapped[int | None]
     pr_url: Mapped[str | None] = mapped_column(String(2048))
+    # The pull request's state on GitHub: ``open`` when opened, then refreshed by the worker
+    # (``github.refresh_setup_pr``), which is how "merged" is known without a webhook.
+    pr_state: Mapped[str | None] = mapped_column(String(10))
+    pr_checked_at: Mapped[Timestamp | None]
     # Where an Admin accepts the missing permissions (``needs_permission`` only).
     permission_url: Mapped[str | None] = mapped_column(String(2048))
     error_code: Mapped[str | None] = mapped_column(String(50))

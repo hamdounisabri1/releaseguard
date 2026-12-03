@@ -14,7 +14,7 @@ from app.services.github_client import GitHubAppClient
 from app.worker.handlers.deployments import dispatch_spec, reconcile_spec, verify_spec
 from app.worker.handlers.github_installation import verify_installation_spec
 from app.worker.handlers.github_repositories import sync_repositories_spec
-from app.worker.handlers.github_setup import open_setup_pr_spec
+from app.worker.handlers.github_setup import open_setup_pr_spec, refresh_setup_pr_spec
 from app.worker.runner import JobSpec
 
 logger = get_logger(__name__)
@@ -30,6 +30,7 @@ def build_registry(settings: Settings, github: GitHubAppClient | None) -> dict[s
                 JobKind.VERIFY_GITHUB_INSTALLATION,
                 JobKind.SYNC_GITHUB_REPOSITORIES,
                 JobKind.OPEN_SETUP_PR,
+                JobKind.REFRESH_SETUP_PR,
                 JobKind.DISPATCH_DEPLOYMENT,
                 JobKind.RECONCILE_RUN,
             ],
@@ -44,6 +45,7 @@ def build_registry(settings: Settings, github: GitHubAppClient | None) -> dict[s
         )
     jobs[JobKind.SYNC_GITHUB_REPOSITORIES] = sync_repositories_spec(github)
     jobs[JobKind.OPEN_SETUP_PR] = open_setup_pr_spec(github, settings)
+    jobs[JobKind.REFRESH_SETUP_PR] = refresh_setup_pr_spec(github)
     jobs[JobKind.DISPATCH_DEPLOYMENT] = dispatch_spec(github)
     jobs[JobKind.RECONCILE_RUN] = reconcile_spec(
         github, dispatch_timeout=timedelta(seconds=settings.dispatch_timeout_seconds)

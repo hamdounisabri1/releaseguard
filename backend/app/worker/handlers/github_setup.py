@@ -15,17 +15,23 @@ job's ``request_count``:
 - any other refusal: ``failed``, ``github_refused``;
 - a transient error is raised, so the runner retries it with backoff; once it is ``dead``,
   ``on_dead`` records ``failed``, ``github_error``.
+
+``github.refresh_setup_pr`` (SCRUM-120) reads the pull request's state (open, closed or merged)
+with a read-only token and stores it, so the connection checklist knows when it was merged
+without a webhook. A refusal (403/404) leaves the stored state unchanged and is logged.
 """
 
 import asyncio
 from collections.abc import Sequence
+from datetime import UTC, datetime
 from typing import Protocol
 
 from sqlalchemy.orm import Session
 
 from app.core.config import Settings
 from app.core.logging import get_logger
-from app.schemas.jobs import OpenSetupPullRequestPayload
+from app.models.enums import PullRequestState
+from app.schemas.jobs import OpenSetupPullRequestPayload, RefreshSetupPullRequestPayload
 from app.services import setup_pr_service
 from app.services.github_client import (
     GitHubNeedsPermissionError,
@@ -53,6 +59,16 @@ class SetupPullRequestOpener(Protocol):
         title: str,
         body: str,
     ) -> OpenedPullRequest: ...
+
+
+class PullRequestStateReader(Protocol):
+    async def get_pull_request_state(
+        self,
+        installation_id: int,
+        *,
+        repository_id: int,
+        number: int,
+    ) -> PullRequestState: ...
 
 
 def _payload(job: ClaimedJob) -> OpenSetupPullRequestPayload:
@@ -161,3 +177,68 @@ def open_setup_pr_spec(github: SetupPullRequestOpener, settings: Settings) -> Jo
         )
 
     return JobSpec(handler, on_dead)
+
+
+def refresh_setup_pr_spec(github: PullRequestStateReader) -> JobSpec:
+    async def handler(context: JobContext) -> None:
+        job = context.job
+        if job.workspace_id is None:
+            raise ValueError("refresh_setup_pr job without a workspace")
+        workspace_id = job.workspace_id
+        payload = RefreshSetupPullRequestPayload.model_validate(job.payload)
+        setup_id = payload.setup_pull_request_id
+
+        def read() -> setup_pr_service.RefreshTarget | None:
+            with context.session() as db:
+                try:
+                    return setup_pr_service.prepare_refresh(
+                        db, workspace_id, setup_id, payload.pr_number
+                    )
+                finally:
+                    db.commit()
+
+        def stamp() -> None:
+            # Unreadable now: move the row behind the others in the sweep's order.
+            with context.session() as db:
+                setup_pr_service.mark_checked(
+                    db, workspace_id, setup_id, payload.pr_number, datetime.now(UTC)
+                )
+                db.commit()
+
+        target = await asyncio.to_thread(read)
+        if target is None:
+            # merged meanwhile, replaced, disconnected or archived: nothing to refresh
+            await asyncio.to_thread(stamp)
+            return
+
+        # No transaction is open during the call.
+        try:
+            state = await github.get_pull_request_state(
+                target.installation_id,
+                repository_id=target.repository_id,
+                number=target.pr_number,
+            )
+        except GitHubPermanentError as exc:
+            # 403/404 (no access, deleted, renamed): the stored state stays as it was.
+            logger.warning("setup pull request state not readable", status=exc.status)
+            await asyncio.to_thread(stamp)
+            return
+
+        def write() -> bool:
+            with context.session() as db:
+                recorded = setup_pr_service.record_pr_state(
+                    db,
+                    workspace_id,
+                    setup_id,
+                    pr_number=target.pr_number,
+                    installation_id=target.installation_id,
+                    state=state,
+                    now=datetime.now(UTC),
+                )
+                db.commit()
+                return recorded
+
+        if await asyncio.to_thread(write):
+            logger.info("setup pull request state refreshed", pr_state=state.value)
+
+    return JobSpec(handler)

@@ -1,7 +1,7 @@
 """Periodic sweeps run by the worker loop (ADR-0004). Each one is idempotent.
 
-Sprint 2 ships ``retention``, ``reconcile_runs`` and ``deploy_timeouts``; ``expire_approvals`` and
-``health_checks_due`` join as their Tasks land.
+Sprint 2 ships ``retention``, ``reconcile_runs``, ``deploy_timeouts`` and
+``refresh_setup_prs``; ``expire_approvals`` and ``health_checks_due`` join as their Tasks land.
 """
 
 from datetime import datetime, timedelta
@@ -12,7 +12,7 @@ from sqlalchemy.orm import Session
 from app.core.config import Settings
 from app.core.logging import get_logger
 from app.repositories import job_queue, run_tracking
-from app.schemas.jobs import DeploymentJobPayload, JobKind
+from app.schemas.jobs import DeploymentJobPayload, JobKind, RefreshSetupPullRequestPayload
 from app.services import deployment_service
 from app.services.jobs import enqueue
 from app.worker.runner import Sweep
@@ -21,6 +21,7 @@ logger = get_logger(__name__)
 
 DONE_JOB_RETENTION = timedelta(days=7)
 RECONCILE_INTERVAL = timedelta(seconds=60)
+SETUP_PR_REFRESH_INTERVAL = timedelta(minutes=5)
 
 
 def retention(db: Session, now: datetime) -> None:
@@ -68,6 +69,31 @@ def deploy_timeouts(db: Session, now: datetime, *, deploy_timeout: timedelta) ->
     return failed
 
 
+def refresh_setup_prs(db: Session, now: datetime, *, interval: timedelta) -> int:
+    """Enqueue a ``github.refresh_setup_pr`` job for each setup pull request last seen open (it
+    may have been merged or closed since; no webhook tells us). One slot per ``interval``
+    window in the dedupe key, so a pull request is checked at most once per window. Returns how
+    many were enqueued.
+    """
+    window = int(now.timestamp() // interval.total_seconds())
+    enqueued = 0
+    for row in run_tracking.list_open_setup_pull_requests(db):
+        if row.pr_number is None:  # impossible for an opened row; nothing to ask about
+            continue
+        job_id = enqueue(
+            db,
+            row.workspace_id,
+            JobKind.REFRESH_SETUP_PR,
+            RefreshSetupPullRequestPayload(setup_pull_request_id=row.id, pr_number=row.pr_number),
+            dedupe_key=f"{JobKind.REFRESH_SETUP_PR}:{row.id}:{row.pr_number}:{window}",
+            max_attempts=3,
+        )
+        enqueued += job_id is not None
+    if enqueued:
+        logger.info("setup pull request refresh enqueued", count=enqueued)
+    return enqueued
+
+
 def default_sweeps(settings: Settings) -> list[Sweep]:
     quiet_after = timedelta(seconds=settings.reconcile_after_seconds)
     deploy_timeout = timedelta(seconds=settings.deploy_timeout_seconds)
@@ -82,5 +108,10 @@ def default_sweeps(settings: Settings) -> list[Sweep]:
             "reconcile_runs",
             RECONCILE_INTERVAL,
             partial(reconcile_runs, quiet_after=quiet_after),
+        ),
+        Sweep(
+            "refresh_setup_prs",
+            SETUP_PR_REFRESH_INTERVAL,
+            partial(refresh_setup_prs, interval=SETUP_PR_REFRESH_INTERVAL),
         ),
     ]

@@ -13,8 +13,10 @@ import pytest
 import respx
 
 from app.core.config import Settings
+from app.models.enums import PullRequestState
 from app.services.github_client import (
     API_VERSION,
+    PULL_REQUEST_READ_PERMISSIONS,
     SETUP_PR_PERMISSIONS,
     TOKEN_REFRESH_MARGIN_SECONDS,
     GitHubAmbiguousError,
@@ -543,6 +545,7 @@ def test_the_worker_runs_github_jobs_only_with_a_configured_app() -> None:
         JobKind.VERIFY_GITHUB_INSTALLATION,
         JobKind.SYNC_GITHUB_REPOSITORIES,
         JobKind.OPEN_SETUP_PR,
+        JobKind.REFRESH_SETUP_PR,
         JobKind.DISPATCH_DEPLOYMENT,
         JobKind.RECONCILE_RUN,
     }
@@ -1282,3 +1285,87 @@ async def test_a_token_refused_for_permissions_needs_permission(gh: respx.MockRo
 
     with pytest.raises(GitHubNeedsPermissionError):
         await _open_setup()
+
+
+# --- the setup pull request's state (SCRUM-120) -------------------------------------------
+
+
+def _pull_state(gh: respx.MockRouter, answer: httpx.Response) -> dict[str, respx.Route]:
+    return {
+        "token": token_route(gh, INSTALLATION),
+        "pull": gh.get(f"/repositories/{SETUP_REPO_ID}/pulls/12").mock(return_value=answer),
+    }
+
+
+async def _read_state() -> PullRequestState:
+    return await make_client().get_pull_request_state(
+        INSTALLATION, repository_id=SETUP_REPO_ID, number=12
+    )
+
+
+@pytest.mark.parametrize(
+    ("body", "expected"),
+    [
+        ({"state": "open", "merged": False}, PullRequestState.OPEN),
+        ({"state": "closed", "merged": False}, PullRequestState.CLOSED),
+        ({"state": "closed", "merged": True}, PullRequestState.MERGED),
+    ],
+)
+async def test_the_pull_request_state_is_open_closed_or_merged(
+    gh: respx.MockRouter, body: dict[str, object], expected: PullRequestState
+) -> None:
+    _pull_state(gh, httpx.Response(200, json=body))
+
+    assert await _read_state() == expected
+
+
+async def test_the_state_is_read_with_a_read_only_token_for_the_one_repository(
+    gh: respx.MockRouter,
+) -> None:
+    routes = _pull_state(gh, httpx.Response(200, json={"state": "open", "merged": False}))
+
+    await _read_state()
+
+    assert _token_bodies(routes["token"]) == [
+        {"permissions": dict(PULL_REQUEST_READ_PERMISSIONS), "repository_ids": [SETUP_REPO_ID]}
+    ]
+    assert dict(PULL_REQUEST_READ_PERMISSIONS) == {"pull_requests": "read", "metadata": "read"}
+    assert routes["pull"].call_count == 1
+
+
+@pytest.mark.parametrize("status", [401, 403, 404])
+async def test_a_refused_state_read_is_a_permanent_error(gh: respx.MockRouter, status: int) -> None:
+    _pull_state(gh, httpx.Response(status, json={"message": "no"}))
+
+    with pytest.raises(GitHubPermanentError) as caught:
+        await _read_state()
+
+    assert caught.value.status == status
+
+
+async def test_a_refused_token_for_the_state_read_is_a_permanent_error(
+    gh: respx.MockRouter,
+) -> None:
+    gh.post(f"/app/installations/{INSTALLATION}/access_tokens").mock(
+        return_value=httpx.Response(403, json={"message": "no"})
+    )
+
+    with pytest.raises(GitHubPermanentError):
+        await _read_state()
+
+
+async def test_a_server_error_on_the_state_read_is_transient(gh: respx.MockRouter) -> None:
+    _pull_state(gh, httpx.Response(503))
+
+    with pytest.raises(GitHubTransientError):
+        await _read_state()
+
+
+@pytest.mark.parametrize("body", [{}, {"state": "weird", "merged": False}, [1]])
+async def test_a_malformed_state_answer_is_a_permanent_error(
+    gh: respx.MockRouter, body: object
+) -> None:
+    _pull_state(gh, httpx.Response(200, json=body))
+
+    with pytest.raises(GitHubPermanentError):
+        await _read_state()

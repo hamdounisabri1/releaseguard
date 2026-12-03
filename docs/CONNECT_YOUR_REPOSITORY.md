@@ -25,6 +25,21 @@ The pull request adds `.github/workflows/deploy.yml`. Its body also holds the `r
 - for the SSH method, the environment variables `DEPLOY_HOST` and `DEPLOY_USER` and the secrets `DEPLOY_SSH_KEY` and `DEPLOY_KNOWN_HOSTS`; for the custom method, replacing the marked step (until then every run fails on purpose);
 - the branch ruleset and environment policy below.
 
+## The connection checklist
+
+`GET /applications/{id}/connection` tells you how far an application is from connected, from data ReleaseGuard already has (it never calls GitHub). Each item is `done`, `pending` or `failed`, and a pending or failed one carries a `fix_hint` and a link to the step below:
+
+| Item | Done when | Fix, if not |
+|---|---|---|
+| `github_app` | The integration is `active`. `failed` when it was disconnected or GitHub no longer knows the installation | [1. App installed](#1-app-installed) |
+| `repository_listed` | The repository is in the synced list (matched by its GitHub id once the application has one, so a rename doesn't hide it; else by owner and name). `failed` when the App is connected but doesn't list it | [1. App installed](#1-app-installed): grant the App access to the repository, then refresh the list |
+| `repository_id` | The application has its GitHub repository id | Pick the repository from the list when editing the application ([2](#2-ci-registers-every-release) binds CI tokens to it) |
+| `setup_pull_request` | The setup pull request is **merged**, or a deployment of the application already `succeeded` (a repository set up by hand has `deploy.yml` on its default branch). `pending` while it is being opened or still open; `failed` when it was closed without merging (request it again: a pull request reopened on GitHub isn't checked again), needs a permission, or couldn't be opened. The worker re-reads its state every 5 minutes | [What Connect does](#what-connect-does) |
+| `first_release` | Any release was registered | [2. CI registers every release](#2-ci-registers-every-release) |
+| `first_deployment` | Any deployment `succeeded`. A failed latest one is `failed`: `dispatch_failed` or `run_not_found` points to [3. `deploy.yml`](#3-deployyml), `run_failed` to [3](#3-deployyml) and [Manual steps](#manual-steps-releaseguard-never-does) | [3. `deploy.yml`](#3-deployyml) |
+
+The items for health URLs arrive with the health checks (Sprint 4).
+
 ## The contract
 
 ### 1. App installed
