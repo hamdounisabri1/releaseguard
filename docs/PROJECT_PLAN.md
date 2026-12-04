@@ -166,6 +166,7 @@ Each Task carries its size in hours next to its key, *(1 h)*. Each sprint headin
 - [x] SCRUM-123 *(1 h)* Integration: renderer refuses unsafe names, the setup job never pushes to the default branch, retry reuses the open pull request, missing permission, checklist states (GitHub mocked; the Playwright path is SCRUM-137)
 - [x] SCRUM-124 *(1 h)* `docs/CONNECT_YOUR_REPOSITORY.md`: the contract (App installed, CI registration, `deploy.yml` inputs and `run-name`, digest only, actor check, environments, health URLs), rendered from the same templates as the UI, with TaskFlow linked as one working example
 - [ ] SCRUM-125 *(2 h)* *dropped (ADR-0008: deploy keys stay manual)*. Was optional (`p2`), if ADR-0008 says so: deploy key generated in the browser (ed25519), the private key stored as the environment's secret by the worker, only the public key shown to paste on the server
+- [x] SCRUM-138 *(1 h)* Bug: Connect refused after a `.env` edit (Compose reads `env_file` only at container creation) and the compose worker can't read the App key (host path, no mount). The 409 names the missing settings (`details.missing`), the worker mounts the key folder, docs say recreate, never restart
 
 **Tests**
 - [x] SCRUM-51 *(15 min)* Unit: every allowed transition plus every forbidden pair
@@ -333,7 +334,7 @@ Jira project **`SCRUM`** is the only work tracker (one board sprint plus one Epi
 - **Now:** bulk SCRUM-116 → 120 → 123 (branch `feat/SCRUM-116-123-picker-connection-checklist`)
 - **Done since the last plan:** SCRUM-115, 119, 124 ([#42](https://github.com/hamdounisabri1/releaseguard/pull/42), merged 3 Dec) · SCRUM-117, 118, 114 ([#39](https://github.com/hamdounisabri1/releaseguard/pull/39))
 - **Today's Tasks (bulk):** SCRUM-116 repository picker in New application and the synced list on Settings → GitHub → SCRUM-120 connection checklist `GET /applications/{id}/connection` → SCRUM-123 setup pull request and checklist integration tests
-- **Done today:** none yet · SCRUM-116 · SCRUM-120 · SCRUM-123
+- **Done today:** none yet · SCRUM-116 · SCRUM-120 · SCRUM-123 · SCRUM-138
 - **Carried over:** SCRUM-121, 122, 125
 - **Blocked:** the GitHub App dev channel and webhook secret ([GITHUB_APP_SETUP.md](GITHUB_APP_SETUP.md)) are needed for the manual dispatch → webhook smoke test, not for the automated tests (GitHub is mocked)
 - **Next:** connect wizard SCRUM-121 → live checklist SCRUM-122 → SCRUM-125 → close → `v0.2.0`
