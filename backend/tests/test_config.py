@@ -2,7 +2,7 @@ from collections.abc import Iterator
 from pathlib import Path
 
 import pytest
-from pydantic import ValidationError
+from pydantic import SecretStr, ValidationError
 
 from app.core.config import Settings, get_settings
 from app.main import create_app
@@ -180,3 +180,35 @@ def test_a_malformed_github_app_slug_fails_fast(no_env_file: None, slug: str) ->
 def test_a_blank_github_app_slug_means_unset(no_env_file: None) -> None:
     settings = Settings(site_origin="http://localhost:3000", github_app_slug=" ")
     assert settings.github_app_slug is None
+
+
+def test_missing_github_connect_settings_names_only_the_unset_ones(
+    monkeypatch: pytest.MonkeyPatch, no_env_file: None
+) -> None:
+    for name in ("GITHUB_APP_SLUG", "GITHUB_APP_CLIENT_ID", "GITHUB_APP_CLIENT_SECRET"):
+        monkeypatch.delenv(name, raising=False)
+    complete = Settings(
+        site_origin="http://localhost:3000",
+        github_app_slug="releaseguard-dev",
+        github_app_client_id="Iv23example",
+        github_app_client_secret=SecretStr("client-secret"),
+    )
+    assert complete.missing_github_connect_settings == ()
+
+    # A blank value in .env counts as unset (`GITHUB_APP_CLIENT_SECRET=`), as it arrives there.
+    monkeypatch.setenv("SITE_ORIGIN", "http://localhost:3000")
+    monkeypatch.setenv("GITHUB_APP_SLUG", "releaseguard-dev")
+    monkeypatch.setenv("GITHUB_APP_CLIENT_ID", " ")
+    monkeypatch.setenv("GITHUB_APP_CLIENT_SECRET", "")
+    assert Settings().missing_github_connect_settings == (
+        "GITHUB_APP_CLIENT_ID",
+        "GITHUB_APP_CLIENT_SECRET",
+    )
+
+    for name in ("GITHUB_APP_SLUG", "GITHUB_APP_CLIENT_ID", "GITHUB_APP_CLIENT_SECRET"):
+        monkeypatch.delenv(name)
+    assert Settings(site_origin="http://localhost:3000").missing_github_connect_settings == (
+        "GITHUB_APP_SLUG",
+        "GITHUB_APP_CLIENT_ID",
+        "GITHUB_APP_CLIENT_SECRET",
+    )

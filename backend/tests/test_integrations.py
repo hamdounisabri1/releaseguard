@@ -363,16 +363,47 @@ async def test_connect_needs_the_slug_and_the_oauth_client(
     db_app: FastAPI, db_client: AsyncClient, db: Session, unset: str
 ) -> None:
     # Without the OAuth client the code would expire while its check waits in pending.
-    db_app.state.settings = db_app.state.settings.model_copy(update={unset: None})
+    settings = db_app.state.settings
+    kept = {
+        name: getattr(settings, name)
+        for name in ("github_app_slug", "github_app_client_id", "github_app_client_secret")
+        if name != unset
+    }
+    db_app.state.settings = settings.model_copy(update={unset: None})
     _as(db_client, db, Role.ADMIN)
     before = _counts(db)
 
     response = await db_client.post(INSTALL_STATE, headers=ORIGIN)
 
     assert response.status_code == 409
-    assert response.json()["error"]["code"] == "github_app_not_configured"
+    error = response.json()["error"]
+    assert error["code"] == "github_app_not_configured"
+    # SCRUM-138: the 409 names exactly the unset setting, so a stale container is obvious, and
+    # never echoes a configured value.
+    assert error["details"] == {"missing": [unset.upper()]}
+    assert unset.upper() in error["message"]
+    assert "recreate both containers" in error["message"]
+    for value in kept.values():
+        plain = value.get_secret_value() if hasattr(value, "get_secret_value") else value
+        assert str(plain) not in response.text
     assert _counts(db) == before
     assert not any(db.scalars(select(UserSession.github_install_state_hash)).all())
+
+
+async def test_connect_names_every_missing_setting_in_order(
+    db_app: FastAPI, db_client: AsyncClient, db: Session
+) -> None:
+    db_app.state.settings = db_app.state.settings.model_copy(
+        update={"github_app_client_id": None, "github_app_client_secret": None}
+    )
+    _as(db_client, db, Role.ADMIN)
+
+    response = await db_client.post(INSTALL_STATE, headers=ORIGIN)
+
+    assert response.status_code == 409
+    error = response.json()["error"]
+    assert error["details"] == {"missing": ["GITHUB_APP_CLIENT_ID", "GITHUB_APP_CLIENT_SECRET"]}
+    assert "GITHUB_APP_CLIENT_ID, GITHUB_APP_CLIENT_SECRET are empty" in error["message"]
 
 
 async def test_connect_is_audited_without_the_state(db_client: AsyncClient, db: Session) -> None:

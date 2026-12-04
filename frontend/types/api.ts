@@ -2777,7 +2777,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorResponse"];
                 };
             };
-            /** @description `GITHUB_APP_SLUG`, `GITHUB_APP_CLIENT_ID` or `GITHUB_APP_CLIENT_SECRET` isn't set (`github_app_not_configured`). */
+            /** @description `GITHUB_APP_SLUG`, `GITHUB_APP_CLIENT_ID` or `GITHUB_APP_CLIENT_SECRET` isn't set (`github_app_not_configured`; `details.missing` names the unset ones, never their values). */
             409: {
                 headers: {
                     [name: string]: unknown;
