@@ -175,6 +175,19 @@ class Settings(BaseSettings):
     def cors_enabled(self) -> bool:
         return self.env == "local" and bool(self.cors_origins)
 
+    @property
+    def missing_github_connect_settings(self) -> tuple[str, ...]:
+        """Env var **names** that Settings → GitHub → Connect needs and that are unset, in a
+        fixed order: the slug for the install link, the OAuth client for the worker's ownership
+        check (SCRUM-113). Names only, never values, so the 409 can say what to fix.
+        """
+        required = (
+            ("GITHUB_APP_SLUG", self.github_app_slug),
+            ("GITHUB_APP_CLIENT_ID", self.github_app_client_id),
+            ("GITHUB_APP_CLIENT_SECRET", self.github_app_client_secret),
+        )
+        return tuple(name for name, value in required if value is None)
+
 
 @lru_cache
 def get_settings() -> Settings:

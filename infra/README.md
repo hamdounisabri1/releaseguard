@@ -18,6 +18,8 @@ Docker Compose, the reverse proxy and operations scripts for running ReleaseGuar
 - **Localhost only.** Every published port binds to `127.0.0.1` (`DB_PORT`, `BACKEND_PORT`, `FRONTEND_PORT` change the host side; set them in the shell or `infra/.env`).
 - **Volumes:** `db-data` (Postgres), `backend-venv` and `uv-cache` (Linux venv, kept apart from a host `.venv`), `frontend-node-modules`, `frontend-next` and `pnpm-store` (kept out of the bind-mounted `frontend/`). `down -v` resets them all, including the database.
 - The backend runs `alembic upgrade head` and the idempotent seed on every start. `DATABASE_URL` exists only in its start command's shell, so restart the service (`docker compose -f infra/docker-compose.yml restart backend`) rather than running those through `exec`.
+- **After editing `.env`, recreate, don't restart:** `docker compose -f infra/docker-compose.yml up -d --force-recreate backend worker`. `env_file` is read when a container is created; `restart` keeps the old environment (SCRUM-138).
+- **GitHub App key (worker):** `GITHUB_APP_PRIVATE_KEY_PATH` in `.env` is a host path. The worker mounts its folder read-only at `/run/releaseguard` (`GITHUB_APP_KEY_DIR`, default `~/.releaseguard`; set it in the shell or `infra/.env`) and reads the same file name there. The backend needs no key (the API never calls GitHub). **On Linux, create the folder before the first `up`** (`mkdir -p ~/.releaseguard`): otherwise Docker creates it owned by root, and the key can't be moved in (`sudo chown "$USER" ~/.releaseguard` fixes it).
 - The production stack (Caddy, built images pinned by digest, worker) is SCRUM-93/94.
 
 ## GitHub repository settings

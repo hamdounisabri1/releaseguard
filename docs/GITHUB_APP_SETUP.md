@@ -71,7 +71,7 @@ Click **Create GitHub App**.
 
 ### 4. Note the App ID and generate the private key
 On the App's **General** page:
-1. Copy the **App ID** (a number). It goes in `.env` as `GITHUB_APP_ID`. It is not secret. Copy the **Client ID** too (`Iv23…`, also not secret): it goes in `.env` as `GITHUB_APP_CLIENT_ID`.
+1. Copy the **App ID** (a number). It goes in `.env` as `GITHUB_APP_ID`. It is not secret. Copy the **Client ID** too (`Iv23…`, also not secret): it goes in `.env` as `GITHUB_APP_CLIENT_ID`. Note the App's **URL name**, the `<slug>` in the page's public link `https://github.com/apps/<slug>`, for `GITHUB_APP_SLUG`.
 2. Under **Private keys**, click **Generate a private key**. The browser downloads `<app-name>.<date>.private-key.pem`.
 3. Move the file out of `Downloads` into a folder **outside any repository**, and make it readable only by you:
 
@@ -82,7 +82,7 @@ On the App's **General** page:
    icacls "$dir\github-app-dev.pem" /inheritance:r /grant:r "$($env:USERNAME):(R)"
    ```
 
-   On Linux or macOS: `~/.releaseguard/github-app-dev.pem` with `chmod 600`.
+   On Linux or macOS: `~/.releaseguard/github-app-dev.pem` with `chmod 600`. If the compose stack already ran, Docker may have created `~/.releaseguard` owned by root (Linux); `sudo chown "$USER" ~/.releaseguard` first.
 
 Never copy the key into the repository, a chat, a Jira comment or a screenshot. `.gitignore` ignores `*.pem` as a backstop, not as the plan.
 
@@ -101,10 +101,13 @@ GITHUB_APP_ID=<App ID from step 4>
 GITHUB_APP_PRIVATE_KEY_PATH=C:/Users/<you>/.releaseguard/github-app-dev.pem
 GITHUB_APP_CLIENT_ID=<Client ID from step 4>
 GITHUB_APP_CLIENT_SECRET=<client secret from step 4>
+GITHUB_APP_SLUG=<URL name from step 4>
 GITHUB_WEBHOOK_SECRET=<value from step 2>
 ```
 
-Use forward slashes in the path. Close the terminal from step 2.
+Use forward slashes in the path. Close the terminal from step 2. **Connect** needs all three of `GITHUB_APP_SLUG`, `GITHUB_APP_CLIENT_ID` and `GITHUB_APP_CLIENT_SECRET`.
+
+If you run the compose stack, recreate the services after every `.env` change: `docker compose -f infra/docker-compose.yml up -d --force-recreate backend worker`. Compose reads `.env` only when it creates a container, so `restart` keeps the old values. The compose worker mounts the key's folder (`~/.releaseguard`, or `GITHUB_APP_KEY_DIR` set in the shell or `infra/.env`) read-only and reads the key by its file name, so the host path in `.env` works unchanged.
 
 ## Verify
 
@@ -127,6 +130,14 @@ Use forward slashes in the path. Close the terminal from step 2.
 3. **Nothing leaked into the repo:** `git status` is clean apart from intended changes, `git ls-files '*.pem'` prints nothing, and the pre-commit gitleaks hook passes on every commit. For a full-history scan on demand, use a gitleaks binary: `gitleaks git --redact .`.
 4. **Connect proves ownership:** Settings → GitHub → **Connect GitHub** → install on `taskflow` → **Authorize**. The page shows "Checking with GitHub", then **Connected** with your account. Installing on an organization needs you to be an admin of every repository you select; otherwise it ends "Couldn't be verified". Opening `http://localhost:3000/settings/github?installation_id=1` by hand links nothing (the page says the link didn't come from a Connect started here). If GitHub returns without `state` or `code`, check that OAuth during installation is checked and that the Callback URL is the Settings page.
 5. **Webhook reaches your machine:** follow [Run the webhook tunnel → Verify](#verify-a-real-delivery). Note that **Recent deliveries** shows a green tick (smee.io answered 200) whether or not anything on your machine received the event; only the receiver's log proves it arrived.
+
+## Troubleshooting
+
+| Symptom | Cause and fix |
+|---|---|
+| Settings → GitHub: "The GitHub App isn't fully configured: `<NAME>` is empty…" (409 `github_app_not_configured`) | The named settings are empty **in the running backend**. Set them in `.env`. On the compose stack, recreate (`up -d --force-recreate backend worker`): a `restart` keeps the old environment. `details.missing` in the response lists the same names |
+| The page stays on "Checking with GitHub" | The worker isn't verifying. Its log shows `GitHub App private key unreadable` (on compose, the key isn't in `~/.releaseguard`: set `GITHUB_APP_KEY_DIR` to its folder and recreate the worker), or a warning that `github.verify_installation` isn't registered (the client ID or secret is empty in the worker) |
+| "Couldn't be verified" | The installing user doesn't control the installation (see [Verify](#verify) step 4), or the code expired (more than 10 minutes on GitHub). Connect again |
 
 ## Grant the setup pull request permissions (by hand until SCRUM-130)
 

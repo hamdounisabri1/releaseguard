@@ -79,11 +79,22 @@ class GitHubNotConnectedError(ConflictError):
 
 
 class GitHubAppNotConfiguredError(ConflictError):
+    """Connect needs the slug and the OAuth client. ``details.missing`` lists the unset env var
+    **names** (never values), so the Admin sees which one to set, and the message says to recreate
+    the containers: Compose reads ``.env`` only when it creates them (SCRUM-138).
+    """
+
     code = "github_app_not_configured"
-    message = (
-        "The GitHub App isn't fully configured "
-        "(GITHUB_APP_SLUG, GITHUB_APP_CLIENT_ID, GITHUB_APP_CLIENT_SECRET)."
-    )
+
+    def __init__(self, missing: Sequence[str]) -> None:
+        names = ", ".join(missing)
+        verb, pronoun = ("is", "it") if len(missing) == 1 else ("are", "them")
+        super().__init__(
+            f"The GitHub App isn't fully configured: {names} {verb} empty in the backend's "
+            f"environment. Set {pronoun} in the backend and worker environment (.env), then "
+            "recreate both containers: a restart keeps the old values.",
+            details={"missing": list(missing)},
+        )
 
 
 # How long a Connect may take on GitHub before its state is refused.
@@ -397,18 +408,19 @@ def github_install_url(principal: Principal, app_slug: str | None) -> str | None
 
 
 def start_github_install(
-    db: Session, principal: Principal, app_slug: str | None, *, oauth_configured: bool
+    db: Session, principal: Principal, app_slug: str | None, *, missing_settings: Sequence[str]
 ) -> tuple[str, datetime]:
     """**Connect**: a fresh random ``state`` on this session (replacing any earlier one) and the
     install link that carries it. GitHub echoes it back with the OAuth code, and
     ``connect_github`` accepts only that state, once, within ``INSTALL_STATE_TTL``.
 
-    Refused unless the App's OAuth client is configured too: otherwise the worker can't check
-    the code, which expires (10 minutes) while its job waits.
+    Refused while any of ``missing_settings`` (``Settings.missing_github_connect_settings``) is
+    unset: without the OAuth client the worker can't check the code, which expires (10 minutes)
+    while its job waits.
     """
     ensure_can(principal, Capability.MANAGE_GITHUB_INTEGRATION)
-    if not app_slug or not oauth_configured:
-        raise GitHubAppNotConfiguredError()
+    if missing_settings or not app_slug:
+        raise GitHubAppNotConfiguredError(missing_settings or ("GITHUB_APP_SLUG",))
     state = secrets.token_urlsafe(32)
     expires_at = datetime.now(UTC) + INSTALL_STATE_TTL
     identity_repository.set_github_install_state(

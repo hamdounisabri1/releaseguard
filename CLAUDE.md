@@ -29,6 +29,7 @@ pre-commit run --all-files                                    # every hook on th
 # Local stack (SCRUM-32; settings from the repo-root .env, which needs POSTGRES_PASSWORD; all ports on 127.0.0.1)
 docker compose -f infra/docker-compose.yml up -d db                # Postgres 17 only (creates releaseguard + releaseguard_test)
 docker compose -f infra/docker-compose.yml up -d --wait            # db + backend (migrates + seeds, :8000) + worker + frontend (:3000); hot reload except the worker
+docker compose -f infra/docker-compose.yml up -d --force-recreate backend worker   # after editing .env (restart keeps the old values)
 docker compose -f infra/docker-compose.yml down                    # stop (add -v to drop the data volumes)
 
 # Backend (Python 3.12+, uv). Run from backend/; `uv run` uses the project venv.

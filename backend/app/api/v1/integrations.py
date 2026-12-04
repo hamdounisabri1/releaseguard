@@ -95,7 +95,8 @@ def refresh_github_repositories(principal: Manager, db: DbSession) -> Repository
         409: {
             "model": ErrorResponse,
             "description": "`GITHUB_APP_SLUG`, `GITHUB_APP_CLIENT_ID` or "
-            "`GITHUB_APP_CLIENT_SECRET` isn't set (`github_app_not_configured`).",
+            "`GITHUB_APP_CLIENT_SECRET` isn't set (`github_app_not_configured`; "
+            "`details.missing` names the unset ones, never their values).",
         }
     },
     summary="Start Connect (Admin): the install link with a fresh single-use state for this "
@@ -109,7 +110,7 @@ def start_github_install(
         db,
         principal,
         settings.github_app_slug,
-        oauth_configured=bool(settings.github_app_client_id and settings.github_app_client_secret),
+        missing_settings=settings.missing_github_connect_settings,
     )
     return GitHubInstallStartOut(url=url, expires_at=expires_at)
 

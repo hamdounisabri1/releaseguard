@@ -319,8 +319,8 @@ function IntegrationCard({ integration }: { integration: Integration | undefined
           <>
             <p className="text-sm text-muted-foreground">
               Connect the GitHub App so ReleaseGuard can start your deploy workflows and follow
-              their runs. It asks only for Actions (read and write), Contents (read) and Metadata
-              (read).
+              their runs. It asks for Actions (read and write), Metadata (read), and Contents, Pull
+              requests and Workflows (read and write), which only the setup pull request uses.
             </p>
             <div>
               <ConnectButton label="Connect GitHub" />

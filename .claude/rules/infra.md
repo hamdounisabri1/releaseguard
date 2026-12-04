@@ -34,3 +34,6 @@ paths:
 - `infra/scripts/backup.sh`: nightly `pg_dump` (compressed), keeping 7 daily and 4 weekly copies, plus an **off-host** copy.
 - `infra/scripts/restore.sh`: restore into a scratch container, then `alembic current` and a row-count check.
 - A backup only counts once a restore has been tested. Do one restore test before v1.0.0.
+
+## Lessons learned
+- **After changing `.env`, recreate the compose services (`up -d --force-recreate`), never just `restart`; a host-path setting a container reads needs a mount plus an in-container path.** Why: `env_file` is read only at container creation, so Connect stayed refused with stale empty OAuth settings, and the worker got the Windows key path with no mount, so installation checks would have stayed `pending`. (2026-12-04, SCRUM-138)
