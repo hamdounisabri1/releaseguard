@@ -104,7 +104,12 @@ export function ApplicationDetails() {
           </p>
         </div>
         {canManage && app.status === "active" ? (
-          <ArchiveApplicationButton application={app} size="default" />
+          <div className="flex flex-wrap items-center gap-2">
+            <Button asChild variant="outline">
+              <Link href={`/applications/${app.id}/connect`}>Connect repository</Link>
+            </Button>
+            <ArchiveApplicationButton application={app} size="default" />
+          </div>
         ) : null}
       </section>
 
