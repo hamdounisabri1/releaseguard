@@ -6,6 +6,7 @@ import type { components } from "@/types/api";
 export type Application = components["schemas"]["ApplicationOut"];
 export type ApplicationCreate = components["schemas"]["ApplicationCreate"];
 export type ApplicationPage = components["schemas"]["Page_ApplicationOut_"];
+export type ApplicationUpdate = components["schemas"]["ApplicationUpdate"];
 export type Environment = components["schemas"]["EnvironmentOut"];
 
 /** The backend's largest page. Search filters this page in the browser (the API has no search). */
@@ -67,6 +68,23 @@ export function applicationEnvironmentsQueryOptions(applicationId: string) {
  */
 export function createApplication(body: ApplicationCreate): Promise<Application> {
   return unwrap(api.POST("/api/v1/applications", { body }));
+}
+
+/**
+ * Changes the application's fields; the wizard binds the repository (owner, name, id) with it.
+ * Fails with 403, 404, 409 (`github_not_connected`, `application_archived`) or 422
+ * (`repository_mismatch`, `validation_error`).
+ */
+export function updateApplication(
+  applicationId: string,
+  body: ApplicationUpdate,
+): Promise<Application> {
+  return unwrap(
+    api.PATCH("/api/v1/applications/{application_id}", {
+      params: { path: { application_id: applicationId } },
+      body,
+    }),
+  );
 }
 
 /** Archives an application (Admin, Developer). Fails with 403 for other roles, or 409. */

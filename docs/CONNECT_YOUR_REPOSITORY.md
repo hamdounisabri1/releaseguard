@@ -15,7 +15,7 @@ A working example is the sample app [**TaskFlow**](https://github.com/hamdounisa
 ## What Connect does
 
 1. **Install the GitHub App** (Settings, GitHub, **Connect GitHub**). The link becomes active only after the worker proves you control the installation ([GITHUB_APP_SETUP.md](GITHUB_APP_SETUP.md), [`security.md`](../.claude/rules/security.md#github-and-webhooks)). Choose the repositories on GitHub, never "All repositories".
-2. **Pick the repository** from the synced list when you create the application.
+2. **Pick the repository** from the synced list when you create the application, or later in the wizard (the application's **Connect repository** button). The wizard also walks through the environments, the deploy method and the setup pull request, and lists the manual steps with copy buttons (bash and PowerShell).
 3. **Request the setup pull request** (Admin or Developer). The worker opens one pull request from the `releaseguard/setup` branch, using a token limited to that repository. It never writes to the default branch ([ADR-0008](adr/0008-github-app-permissions-for-setup-pull-requests.md)). Asking again updates the same pull request: each request **force-updates `releaseguard/setup` from the default branch**, so commits you push to that branch are replaced. To change `deploy.yml`, merge the pull request first and edit it on the default branch.
 4. **If the App lacks the new permissions**, the request ends `needs_permission` and nothing is written. Accept them on GitHub (installation settings, **Review request**; steps in [GITHUB_APP_SETUP.md](GITHUB_APP_SETUP.md#grant-the-setup-pull-request-permissions-by-hand-until-scrum-130)) and request again.
 5. **You review and merge it.** ReleaseGuard never merges.
