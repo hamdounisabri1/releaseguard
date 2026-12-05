@@ -7,6 +7,7 @@ import { useParams } from "next/navigation";
 
 import { ApplicationStatusBadge } from "@/components/applications/application-status-badge";
 import { ArchiveApplicationButton } from "@/components/applications/archive-application-button";
+import { ConnectionChecklist } from "@/components/applications/connection-checklist";
 import { DeploymentsTab } from "@/components/deployments/deployments-tab";
 import { environmentLabel } from "@/components/environments/environment-labels";
 import { EnvironmentsTab } from "@/components/environments/environments-tab";
@@ -106,6 +107,8 @@ export function ApplicationDetails() {
           <ArchiveApplicationButton application={app} size="default" />
         ) : null}
       </section>
+
+      <ConnectionChecklist applicationId={app.id} />
 
       <Tabs defaultValue="environments">
         <TabsList>
