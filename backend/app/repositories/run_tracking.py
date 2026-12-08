@@ -1,10 +1,11 @@
-"""Lookups for tracking GitHub runs: webhook intake and the reconcile and setup pull request
-refresh sweeps.
+"""Lookups for tracking GitHub runs: webhook intake and the reconcile, approval expiry and setup
+pull request refresh sweeps.
 
 Not scoped to one workspace: a webhook delivery arrives before its workspace is known (the run's
 ``run-name`` names the deployment, and the deployment row names the workspace), and the reconcile
-sweep serves every workspace. ``tests/test_scoping.py`` lists the exemption. Every write after
-the lookup goes through the scoped repositories with the deployment's own ``workspace_id``.
+and expiry sweeps serve every workspace. ``tests/test_scoping.py`` lists the exemption. Every
+write after the lookup goes through the scoped repositories with the deployment's own
+``workspace_id``.
 """
 
 import uuid
@@ -93,6 +94,21 @@ def list_overdue_deploying(
             func.coalesce(Deployment.dispatched_at, Deployment.created_at) < dispatched_before,
         )
         .order_by(Deployment.dispatched_at)
+        .limit(limit)
+    ).all()
+
+
+def list_expired_approvals(db: Session, *, now: datetime, limit: int = 100) -> Sequence[Deployment]:
+    """Deployments Awaiting approval whose ``approval_expires_at`` has passed (the expiry sweep),
+    longest overdue first.
+    """
+    return db.scalars(
+        select(Deployment)
+        .where(
+            Deployment.status == DeploymentStatus.AWAITING_APPROVAL.value,
+            Deployment.approval_expires_at <= now,
+        )
+        .order_by(Deployment.approval_expires_at)
         .limit(limit)
     ).all()
 

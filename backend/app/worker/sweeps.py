@@ -1,7 +1,8 @@
 """Periodic sweeps run by the worker loop (ADR-0004). Each one is idempotent.
 
 Sprint 2 ships ``retention``, ``reconcile_runs``, ``deploy_timeouts`` and
-``refresh_setup_prs``; ``expire_approvals`` and ``health_checks_due`` join as their Tasks land.
+``refresh_setup_prs``; Sprint 3 adds ``expire_approvals`` (Awaiting approval past its
+``approval_expires_at`` → Expired); ``health_checks_due`` joins as its Task lands.
 """
 
 from datetime import datetime, timedelta
@@ -69,6 +70,18 @@ def deploy_timeouts(db: Session, now: datetime, *, deploy_timeout: timedelta) ->
     return failed
 
 
+def expire_approvals(db: Session, now: datetime) -> int:
+    """Expire each Awaiting approval deployment past its ``approval_expires_at``, in every
+    workspace. Returns how many expired.
+    """
+    expired = 0
+    for deployment in run_tracking.list_expired_approvals(db, now=now):
+        expired += deployment_service.expire_approval(
+            db, deployment.workspace_id, deployment.id, now=now
+        )
+    return expired
+
+
 def refresh_setup_prs(db: Session, now: datetime, *, interval: timedelta) -> int:
     """Enqueue a ``github.refresh_setup_pr`` job for each setup pull request last seen open (it
     may have been merged or closed since; no webhook tells us). One slot per ``interval``
@@ -99,6 +112,7 @@ def default_sweeps(settings: Settings) -> list[Sweep]:
     deploy_timeout = timedelta(seconds=settings.deploy_timeout_seconds)
     return [
         Sweep("retention", timedelta(days=1), retention),
+        Sweep("expire_approvals", timedelta(seconds=60), expire_approvals),
         Sweep(
             "deploy_timeouts",
             RECONCILE_INTERVAL,

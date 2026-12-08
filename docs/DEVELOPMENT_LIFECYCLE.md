@@ -790,7 +790,7 @@ stateDiagram-v2
 
 | State | Meaning | Owner that moves it on | Typical next state |
 |---|---|---|---|
-| **Awaiting approval** | The policy requires reviewers | Reviewers; expiry sweep | Queued, Rejected, Expired, Cancelled |
+| **Awaiting approval** | The policy requires reviewers | Reviewers; `expire_approvals` sweep (60 s) at `approval_expires_at` (the policy's `approval_ttl_hours`) | Queued, Rejected, Expired, Cancelled |
 | **Queued** | Authorized (by reviewers or by policy); dispatch job pending | Dispatch job | Deploying, Failed, Cancelled |
 | **Deploying** | Dispatched; the GitHub run is in progress | `workflow_run` webhook; reconcile sweep | Verifying, Failed |
 | **Verifying** | The run succeeded; the artifact is live and being checked | Verification job | Succeeded, Unhealthy |

@@ -18,8 +18,9 @@ UNSCOPED_REPOSITORIES = {
     # POST /releases/ci: a CI caller has no session; its verified token's repository_id names the
     # application (and so the workspace).
     "app.repositories.ci_identity",
-    # GitHub webhooks and the reconcile sweep: a run names its deployment (run-name), and the
-    # deployment row names the workspace; writes after the lookup use the scoped repositories.
+    # GitHub webhooks and the reconcile and approval expiry sweeps: a run names its deployment
+    # (run-name), and the deployment row names the workspace; the sweeps serve every workspace;
+    # writes after the lookup use the scoped repositories.
     "app.repositories.run_tracking",
 }
 

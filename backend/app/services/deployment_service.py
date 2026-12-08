@@ -726,6 +726,38 @@ def fail_overdue(
     return True
 
 
+def expire_approval(
+    db: Session, workspace_id: uuid.UUID, deployment_id: uuid.UUID, *, now: datetime
+) -> bool:
+    """Awaiting approval → Expired once ``approval_expires_at`` has passed: the owner of the
+    state's timeout (guide §8). ``False`` (and nothing written) when the deployment was decided,
+    cancelled or expired meanwhile, or isn't due yet, so a repeated sweep is harmless. Never
+    commits.
+    """
+    deployment = deployment_repository.get_for_update(db, workspace_id, deployment_id)
+    if (
+        deployment is None
+        or deployment.status != S.AWAITING_APPROVAL.value
+        or deployment.approval_expires_at is None
+        or deployment.approval_expires_at > now
+    ):
+        return False
+    transition(
+        db,
+        deployment,
+        S.EXPIRED,
+        actor=Actor.system(workspace_id),
+        source=EventSource.WORKER,
+        details={
+            "reason": "approval_ttl",
+            "approval_expires_at": deployment.approval_expires_at.isoformat(),
+        },
+        now=now,
+    )
+    logger.info("approval request expired", deployment_id=str(deployment_id))
+    return True
+
+
 # --- Reading (SCRUM-49): history, details and the timeline. Nothing here writes. ---
 
 # Where each status sits along the state machine; every transition moves to a higher rank, so
