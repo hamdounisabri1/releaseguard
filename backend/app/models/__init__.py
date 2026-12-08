@@ -2,7 +2,7 @@
 
 from app.models.applications import Application, Environment, SetupPullRequest
 from app.models.audit import AuditLog
-from app.models.deployments import Deployment, DeploymentEvent
+from app.models.deployments import ApprovalDecision, Deployment, DeploymentEvent
 from app.models.identity import LoginAttempt, User, UserSession, Workspace, WorkspaceMember
 from app.models.integrations import InstallationRepository, Integration, WebhookDelivery
 from app.models.jobs import Job
@@ -10,6 +10,7 @@ from app.models.releases import Release
 
 __all__ = [
     "Application",
+    "ApprovalDecision",
     "AuditLog",
     "Deployment",
     "DeploymentEvent",

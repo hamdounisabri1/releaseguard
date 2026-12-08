@@ -5,9 +5,17 @@
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
-from app.models import AuditLog, Deployment, DeploymentEvent, Job, Release, WebhookDelivery
+from app.models import (
+    ApprovalDecision,
+    AuditLog,
+    Deployment,
+    DeploymentEvent,
+    Job,
+    Release,
+    WebhookDelivery,
+)
 
-TABLES = (Release, Deployment, DeploymentEvent, AuditLog, Job, WebhookDelivery)
+TABLES = (Release, Deployment, DeploymentEvent, ApprovalDecision, AuditLog, Job, WebhookDelivery)
 
 
 def table_counts(db: Session) -> dict[str, int]:

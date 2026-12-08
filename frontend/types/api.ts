@@ -449,6 +449,43 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/workspace": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** The caller's workspace and its settings */
+        get: operations["get_workspace_api_v1_workspace_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/workspace/settings": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        /**
+         * Change workspace settings (Admin)
+         * @description Only the fields sent change. `block_self_approval` refuses an approval from the person who requested the deployment. An unknown field or a null is a 422. A change writes the audit entry `workspace.settings_updated`.
+         */
+        patch: operations["update_settings_api_v1_workspace_settings_patch"];
+        trace?: never;
+    };
     "/healthz": {
         parameters: {
             query?: never;
@@ -1404,6 +1441,19 @@ export interface components {
             /** Outcome */
             outcome: string;
         };
+        /** WorkspaceDetailOut */
+        WorkspaceDetailOut: {
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /** Name */
+            name: string;
+            settings: components["schemas"]["WorkspaceSettings"];
+            /** Slug */
+            slug: string;
+        };
         /** WorkspaceOut */
         WorkspaceOut: {
             /**
@@ -1415,6 +1465,26 @@ export interface components {
             name: string;
             /** Slug */
             slug: string;
+        };
+        /**
+         * WorkspaceSettings
+         * @description Stored as JSONB in ``workspaces.settings``. Unknown keys in the stored row are ignored.
+         */
+        WorkspaceSettings: {
+            /**
+             * Block Self Approval
+             * @description Refuse an approval from the person who requested the deployment.
+             * @default false
+             */
+            block_self_approval: boolean;
+        };
+        /**
+         * WorkspaceSettingsUpdate
+         * @description Only the fields sent change. Unknown fields and nulls are a 422.
+         */
+        WorkspaceSettingsUpdate: {
+            /** Block Self Approval */
+            block_self_approval?: boolean | null;
         };
     };
     responses: never;
@@ -3210,6 +3280,104 @@ export interface operations {
                 };
             };
             /** @description Validation error. */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    get_workspace_api_v1_workspace_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WorkspaceDetailOut"];
+                };
+            };
+            /** @description Missing, invalid or expired session. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Forbidden (role, or foreign `Origin`). */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Validation error. */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    update_settings_api_v1_workspace_settings_patch: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["WorkspaceSettingsUpdate"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WorkspaceDetailOut"];
+                };
+            };
+            /** @description Missing, invalid or expired session. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Only an Admin changes settings (`forbidden`). */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description A null or an unknown field. */
             422: {
                 headers: {
                     [name: string]: unknown;

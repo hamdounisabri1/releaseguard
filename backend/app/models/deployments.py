@@ -21,6 +21,7 @@ from app.db.base import Base, check_in, sql_values
 from app.models._columns import CreatedAt, Timestamp, UuidPk
 from app.models.enums import (
     ACTIVE_STATUSES,
+    ApprovalDecisionType,
     DeploymentErrorCode,
     DeploymentStatus,
     EventSource,
@@ -149,3 +150,32 @@ class DeploymentEvent(Base):
     source: Mapped[str] = mapped_column(String(20))
     details: Mapped[dict[str, Any]] = mapped_column(JSONB, server_default=text("'{}'::jsonb"))
     created_at: Mapped[CreatedAt]
+
+
+# The database's guarantee that a reviewer decides at most once per deployment (guide §7.3). A
+# violation maps to 409 ``already_decided``.
+ONE_DECISION_PER_REVIEWER = "uq_approval_decisions_deployment_id_reviewer_id"
+
+
+class ApprovalDecision(Base):
+    """One reviewer's approve or reject of one deployment. Append-only: a trigger refuses
+    UPDATE, DELETE and TRUNCATE (as on ``audit_logs``).
+    """
+
+    __tablename__ = "approval_decisions"
+    __table_args__ = (
+        ForeignKeyConstraint(
+            ["deployment_id", "workspace_id"],
+            ["deployments.id", "deployments.workspace_id"],
+        ),
+        UniqueConstraint("deployment_id", "reviewer_id", name=ONE_DECISION_PER_REVIEWER),
+        check_in("decision", ApprovalDecisionType),
+    )
+
+    id: Mapped[UuidPk]
+    workspace_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("workspaces.id"))
+    deployment_id: Mapped[uuid.UUID]
+    reviewer_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("users.id"))
+    decision: Mapped[str] = mapped_column(String(10))
+    comment: Mapped[str | None] = mapped_column(Text)
+    decided_at: Mapped[CreatedAt]

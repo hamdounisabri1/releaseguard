@@ -1,6 +1,7 @@
 """Schema integration tests against real Postgres: migrations, tenancy FKs, append-only audit."""
 
 import io
+import uuid
 
 import pytest
 from alembic import command
@@ -9,10 +10,20 @@ from sqlalchemy.exc import DBAPIError, IntegrityError
 from sqlalchemy.orm import Session
 
 from app.core.logging import configure_logging
-from app.models import AuditLog, Environment
-from app.models.enums import ActorType, EnvironmentType
+from app.core.permissions import Role
+from app.models import ApprovalDecision, AuditLog, Deployment, Environment, Workspace
+from app.models.deployments import ONE_DECISION_PER_REVIEWER
+from app.models.enums import ActorType, ApprovalDecisionType, DeploymentStatus, EnvironmentType
 from tests.conftest import alembic_config, build_app, client_for
-from tests.factories import make_application, make_environment, make_user, make_workspace
+from tests.factories import (
+    make_application,
+    make_deployment,
+    make_environment,
+    make_release,
+    make_user,
+    make_workspace,
+    make_workspace_user,
+)
 
 TABLES = {
     "users",
@@ -31,6 +42,7 @@ TABLES = {
     "jobs",
     "installation_repositories",
     "setup_pull_requests",
+    "approval_decisions",
 }
 
 
@@ -107,6 +119,92 @@ def test_audit_logs_refuse_truncate(db: Session) -> None:
 
     with pytest.raises(DBAPIError, match="audit_logs is append-only"):
         db.execute(text("TRUNCATE audit_logs"))
+
+
+def _decision(db: Session, deployment: Deployment, reviewer_id: uuid.UUID) -> ApprovalDecision:
+    row = ApprovalDecision(
+        workspace_id=deployment.workspace_id,
+        deployment_id=deployment.id,
+        reviewer_id=reviewer_id,
+        decision=ApprovalDecisionType.APPROVE.value,
+    )
+    db.add(row)
+    db.flush()
+    return row
+
+
+def _awaiting_deployment(db: Session) -> tuple[Workspace, Deployment]:
+    workspace = make_workspace(db)
+    application = make_application(db, workspace)
+    environment = make_environment(db, application, EnvironmentType.PRODUCTION)
+    deployment = make_deployment(
+        db, make_release(db, application), environment, DeploymentStatus.AWAITING_APPROVAL
+    )
+    return workspace, deployment
+
+
+def test_a_reviewer_decides_once_per_deployment(db: Session) -> None:
+    workspace, deployment = _awaiting_deployment(db)
+    reviewer = make_workspace_user(db, workspace, Role.REVIEWER)
+    _decision(db, deployment, reviewer.id)
+
+    with pytest.raises(IntegrityError, match=ONE_DECISION_PER_REVIEWER):
+        _decision(db, deployment, reviewer.id)
+
+
+def test_approval_decision_must_be_approve_or_reject(db: Session) -> None:
+    workspace, deployment = _awaiting_deployment(db)
+    reviewer = make_workspace_user(db, workspace, Role.REVIEWER)
+    db.add(
+        ApprovalDecision(
+            workspace_id=workspace.id,
+            deployment_id=deployment.id,
+            reviewer_id=reviewer.id,
+            decision="maybe",
+        )
+    )
+
+    with pytest.raises(IntegrityError, match="ck_approval_decisions_decision"):
+        db.flush()
+
+
+@pytest.mark.parametrize(
+    "statement",
+    [
+        "UPDATE approval_decisions SET decision = 'reject' WHERE id = :id",
+        "DELETE FROM approval_decisions WHERE id = :id",
+    ],
+)
+def test_approval_decisions_refuse_update_and_delete(db: Session, statement: str) -> None:
+    workspace, deployment = _awaiting_deployment(db)
+    row = _decision(db, deployment, make_workspace_user(db, workspace, Role.REVIEWER).id)
+
+    with pytest.raises(DBAPIError, match="approval_decisions is append-only"):
+        db.execute(text(statement), {"id": row.id})
+
+
+def test_approval_decisions_refuse_truncate(db: Session) -> None:
+    workspace, deployment = _awaiting_deployment(db)
+    _decision(db, deployment, make_workspace_user(db, workspace, Role.REVIEWER).id)
+
+    with pytest.raises(DBAPIError, match="approval_decisions is append-only"):
+        db.execute(text("TRUNCATE approval_decisions"))
+
+
+def test_approval_decision_cannot_point_at_a_deployment_in_another_workspace(db: Session) -> None:
+    workspace, deployment = _awaiting_deployment(db)
+    other = make_workspace(db)
+    db.add(
+        ApprovalDecision(
+            workspace_id=other.id,
+            deployment_id=deployment.id,
+            reviewer_id=make_workspace_user(db, workspace, Role.REVIEWER).id,
+            decision=ApprovalDecisionType.APPROVE.value,
+        )
+    )
+
+    with pytest.raises(IntegrityError, match="fk_approval_decisions_deployment_id_deployments"):
+        db.flush()
 
 
 def test_user_actor_must_name_the_user(db: Session) -> None:
