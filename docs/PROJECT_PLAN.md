@@ -188,7 +188,7 @@ Each Task carries its size in hours next to its key, *(1 h)*. Each sprint headin
   - [ ] decide: reviewer role, request unexpired and **not stale**, one decision per reviewer, self-approval rule, required comment
   - [ ] **one transaction:** record decision → (if `min_approvals` reached) transition to Queued → insert dispatch job
   - [ ] rejection → Rejected, no dispatch
-- [ ] SCRUM-56 *(30 min)* Expiry sweep → Expired
+- [x] SCRUM-56 *(30 min)* Expiry sweep → Expired
 - [ ] SCRUM-57 *(45 min)* `Idempotency-Key` on `POST /deployments`; `POST /deployments/{id}/cancel` (Awaiting approval and Queued only)
 - [ ] SCRUM-58 *(30 min)* Audit events: requested, approved, rejected, cancelled, expired, dispatched, finished
 
@@ -332,7 +332,7 @@ Jira project **`SCRUM`** is the only work tracker (one board sprint plus one Epi
 <!-- Claude rewrites this block in the first session of each day (jira-workflow.md §1), keys only, no prose. -->
 - **Date:** Tue 8 Dec 2026 (Sprint 3, started Tue 8 Dec)
 - **Today's Tasks:** SCRUM-54 → 55 → 56
-- **Done today:** none yet · SCRUM-54 · SCRUM-55
+- **Done today:** none yet · SCRUM-54 · SCRUM-55 · SCRUM-56
 - **Carried over:** none (Sprint 2 closed)
 - **Blocked:** none
 - **Next:** SCRUM-57 → 58 → 59 → web (60…63) → tests (64…66)
