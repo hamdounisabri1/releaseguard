@@ -129,6 +129,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/approvals": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Requests waiting for a decision, oldest first */
+        get: operations["list_approvals_api_v1_approvals_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/auth/login": {
         parameters: {
             query?: never;
@@ -193,7 +210,7 @@ export interface paths {
         /** Deployment history, newest first, with optional filters */
         get: operations["list_deployments_api_v1_deployments_get"];
         put?: never;
-        /** Request a deployment (Admin/Developer); queued, the worker dispatches deploy.yml */
+        /** Request a deployment (Admin/Developer): queued, or awaiting approval when the environment's policy asks for it */
         post: operations["request_deployment_api_v1_deployments_post"];
         delete?: never;
         options?: never;
@@ -212,6 +229,23 @@ export interface paths {
         get: operations["get_deployment_api_v1_deployments__deployment_id__get"];
         put?: never;
         post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/deployments/{deployment_id}/decisions": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Approve or reject a request awaiting approval (Admin/Reviewer) */
+        post: operations["decide_deployment_api_v1_deployments__deployment_id__decisions_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -622,6 +656,99 @@ export interface components {
             /** Repository Owner */
             repository_owner?: string | null;
         };
+        /** ApprovalDecisionOut */
+        ApprovalDecisionOut: {
+            /** Comment */
+            comment: string | null;
+            /**
+             * Decided At
+             * Format: date-time
+             */
+            decided_at: string;
+            decision: components["schemas"]["ApprovalDecisionType"];
+            /**
+             * Deployment Id
+             * Format: uuid
+             */
+            deployment_id: string;
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /**
+             * Reviewer Id
+             * Format: uuid
+             */
+            reviewer_id: string;
+        };
+        /**
+         * ApprovalDecisionType
+         * @enum {string}
+         */
+        ApprovalDecisionType: "approve" | "reject";
+        /**
+         * ApprovalItem
+         * @description One request waiting for a decision.
+         */
+        ApprovalItem: {
+            /**
+             * Application Id
+             * Format: uuid
+             */
+            application_id: string;
+            /** Application Name */
+            application_name: string;
+            /**
+             * Approval Expires At
+             * Format: date-time
+             */
+            approval_expires_at: string;
+            /** Approvals */
+            approvals: number;
+            /** Commit Sha */
+            commit_sha: string;
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+            /**
+             * Deployment Id
+             * Format: uuid
+             */
+            deployment_id: string;
+            /**
+             * Environment Id
+             * Format: uuid
+             */
+            environment_id: string;
+            environment_type: components["schemas"]["EnvironmentType"];
+            /** Image Digest */
+            image_digest: string;
+            /** Min Approvals */
+            min_approvals: number;
+            /** @description The Succeeded deployment in the environment the release promotes from. */
+            promotion: components["schemas"]["PromotionEvidence"] | null;
+            /** Reason */
+            reason: string | null;
+            /**
+             * Release Id
+             * Format: uuid
+             */
+            release_id: string;
+            /** Release Version */
+            release_version: string;
+            /** Requested By */
+            requested_by: string | null;
+            /** Requested By Name */
+            requested_by_name: string | null;
+        };
+        /**
+         * ApprovalStatusFilter
+         * @enum {string}
+         */
+        ApprovalStatusFilter: "pending";
         /**
          * ConnectionItemKey
          * @enum {string}
@@ -670,6 +797,24 @@ export interface components {
              * @description In order: App, repository listed, repository id, setup pull request, first release, first deployment.
              */
             items: components["schemas"]["ConnectionItemOut"][];
+        };
+        /** DecisionCreate */
+        DecisionCreate: {
+            /**
+             * Comment
+             * @description Required when the environment's policy says so.
+             */
+            comment?: string | null;
+            decision: components["schemas"]["ApprovalDecisionType"];
+        };
+        /**
+         * DecisionResult
+         * @description The recorded decision and the deployment as it is after it (Queued once the approvals
+         *     are reached, Rejected on a rejection, otherwise still Awaiting approval).
+         */
+        DecisionResult: {
+            decision: components["schemas"]["ApprovalDecisionOut"];
+            deployment: components["schemas"]["DeploymentOut"];
         };
         /**
          * DeployMethod
@@ -1175,6 +1320,20 @@ export interface components {
              */
             total: number;
         };
+        /** Page[ApprovalItem] */
+        Page_ApprovalItem_: {
+            /** Items */
+            items: components["schemas"]["ApprovalItem"][];
+            /** Page */
+            page: number;
+            /** Page Size */
+            page_size: number;
+            /**
+             * Total
+             * @description Matching items across all pages.
+             */
+            total: number;
+        };
         /** Page[DeploymentItem] */
         Page_DeploymentItem_: {
             /** Items */
@@ -1216,6 +1375,21 @@ export interface components {
              * @description Matching items across all pages.
              */
             total: number;
+        };
+        /** PromotionEvidence */
+        PromotionEvidence: {
+            /**
+             * Deployment Id
+             * Format: uuid
+             */
+            deployment_id: string;
+            /**
+             * Environment Id
+             * Format: uuid
+             */
+            environment_id: string;
+            /** Finished At */
+            finished_at: string | null;
         };
         /**
          * ReleaseCiCreate
@@ -2117,6 +2291,57 @@ export interface operations {
             };
         };
     };
+    list_approvals_api_v1_approvals_get: {
+        parameters: {
+            query?: {
+                status?: components["schemas"]["ApprovalStatusFilter"];
+                page?: number;
+                page_size?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Page_ApprovalItem_"];
+                };
+            };
+            /** @description Missing, invalid or expired session. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Forbidden (role, or foreign `Origin`). */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Validation error. */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
     login_api_v1_auth_login_post: {
         parameters: {
             query?: never;
@@ -2383,7 +2608,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorResponse"];
                 };
             };
-            /** @description Environment of another application (`environment_mismatch`), no succeeded deployment where it promotes from (`promotion_required`), or the environment needs approval (`approval_required`, until Sprint 3). */
+            /** @description Environment of another application (`environment_mismatch`), no succeeded deployment where it promotes from (`promotion_required`). */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -2442,6 +2667,77 @@ export interface operations {
                 };
             };
             /** @description Validation error. */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    decide_deployment_api_v1_deployments__deployment_id__decisions_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                deployment_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["DecisionCreate"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DecisionResult"];
+                };
+            };
+            /** @description Missing, invalid or expired session. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Role can't decide (`forbidden`), or approving your own request under `block_self_approval` (`self_approval_blocked`). */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Not found (or in another workspace). */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Expired (`approval_expired`), not awaiting approval (`not_awaiting_approval`), the application archived since the request (`application_archived`), the environment changed since the request (`approval_stale`), already decided by you (`already_decided`), or another deployment is active in the environment (`environment_busy`). */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description The policy requires a comment (`comment_required`). */
             422: {
                 headers: {
                     [name: string]: unknown;

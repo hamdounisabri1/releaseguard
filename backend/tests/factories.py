@@ -3,6 +3,7 @@
 import hashlib
 import uuid
 from dataclasses import dataclass
+from datetime import UTC, datetime, timedelta
 from functools import lru_cache
 
 from sqlalchemy.orm import Session
@@ -26,6 +27,7 @@ from app.models.enums import (
     OperationType,
     ReleaseSource,
 )
+from app.schemas.environments import EnvironmentPolicy
 
 DEFAULT_PASSWORD = "correct horse battery staple"  # noqa: S105 (test fixture)
 
@@ -140,6 +142,41 @@ def make_deployment(
         environment_id=environment.id,
         operation_type=OperationType.DEPLOY.value,
         status=status.value,
+    )
+    db.add(deployment)
+    db.flush()
+    return deployment
+
+
+def make_approval_request(
+    db: Session,
+    release: Release,
+    environment: Environment,
+    *,
+    requested_by: User | None = None,
+    min_approvals: int = 1,
+    require_comment: bool = False,
+    expires_at: datetime | None = None,
+    base_deployment_id: uuid.UUID | None = None,
+    promote_from: Environment | None = None,
+) -> Deployment:
+    """A deployment Awaiting approval, with the policy frozen onto it as the service does."""
+    policy = EnvironmentPolicy(
+        requires_approval=True,
+        min_approvals=min_approvals,
+        require_comment=require_comment,
+        promote_from_environment_id=promote_from.id if promote_from else None,
+    )
+    deployment = Deployment(
+        workspace_id=release.workspace_id,
+        release_id=release.id,
+        environment_id=environment.id,
+        operation_type=OperationType.DEPLOY.value,
+        status=DeploymentStatus.AWAITING_APPROVAL.value,
+        requested_by=requested_by.id if requested_by else None,
+        policy_snapshot=policy.model_dump(mode="json"),
+        approval_expires_at=expires_at or datetime.now(UTC) + timedelta(hours=24),
+        base_deployment_id=base_deployment_id,
     )
     db.add(deployment)
     db.flush()

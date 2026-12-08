@@ -4,7 +4,7 @@ environments, scoping and the one-active-deployment rule; plus the Sprint 2 veri
 
 import uuid
 from contextlib import nullcontext
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from typing import Any
 
 import pytest
@@ -159,19 +159,31 @@ async def test_staging_without_a_succeeded_development_deployment_is_refused(
     assert error["details"]["promote_from_environment_id"] == str(environments[E.DEVELOPMENT].id)
 
 
-async def test_production_needs_approval_which_opens_in_sprint_3(
+async def test_production_waits_for_approval_with_the_policy_frozen(
     db_client: AsyncClient, db: Session
 ) -> None:
     application, environments, release = _setup(db)
     _succeeded_in(db, release, environments[E.STAGING])
-    _as(db_client, db, application.workspace_id, Role.ADMIN)
+    user_id = _as(db_client, db, application.workspace_id, Role.ADMIN)
+    before = datetime.now(UTC)
 
     response = await db_client.post(
         URL, json=_body(release, environments[E.PRODUCTION]), headers=ORIGIN
     )
 
-    assert response.status_code == 422
-    assert response.json()["error"]["code"] == "approval_required"
+    assert response.status_code == 202, response.text
+    body = response.json()
+    assert body["status"] == "awaiting_approval"
+    deployment = db.get(Deployment, uuid.UUID(body["id"]))
+    assert deployment is not None
+    assert deployment.policy_snapshot["requires_approval"] is True
+    assert deployment.approval_expires_at is not None
+    ttl = timedelta(hours=deployment.policy_snapshot["approval_ttl_hours"])
+    assert abs(deployment.approval_expires_at - (before + ttl)) < timedelta(minutes=1)
+    # Nothing is dispatched until a reviewer approves.
+    assert db.scalars(select(Job).where(Job.dedupe_key.like("deployment.dispatch:%"))).all() == []
+    audit = db.scalars(select(AuditLog).where(AuditLog.target_id == deployment.id)).one()
+    assert (audit.action, audit.actor_id) == ("deployment.awaiting_approval", user_id)
 
 
 async def test_a_busy_environment_is_409(db_client: AsyncClient, db: Session) -> None:

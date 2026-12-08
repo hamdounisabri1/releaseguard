@@ -2,12 +2,15 @@
 pair, and the side effects of a transition (event, audit entry, follow-up job, timestamps).
 """
 
+from datetime import UTC, datetime, timedelta
+
 import pytest
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.models import AuditLog, Deployment, DeploymentEvent, Environment, Job
 from app.models.enums import DeploymentErrorCode, DeploymentStatus, EventSource
+from app.schemas.environments import EnvironmentPolicy
 from app.schemas.jobs import JobKind
 from app.services import deployment_service
 from app.services.audit import Actor
@@ -211,7 +214,10 @@ def test_create_writes_the_creation_event_and_freezes_the_policy(db: Session) ->
     )
 
     assert deployment.status == "queued"
-    assert deployment.policy_snapshot == {"auto_deploy_on_release": True}
+    # Frozen whole: the stored keys plus every default, so a later default changes nothing.
+    assert deployment.policy_snapshot == EnvironmentPolicy(auto_deploy_on_release=True).model_dump(
+        mode="json"
+    )
     assert deployment.requested_by is None
     [event] = _events(db, deployment)
     assert (event.from_status, event.to_status, event.source) == (None, "queued", "policy")
@@ -250,6 +256,7 @@ def test_awaiting_approval_does_not_count_as_active(db: Session) -> None:
         status=S.AWAITING_APPROVAL,
         actor=Actor.system(workspace.id),
         source=EventSource.POLICY,
+        approval_expires_at=datetime.now(UTC) + timedelta(hours=1),
     )
     assert deployment.status == "awaiting_approval"
     assert _jobs(db, deployment) == []
