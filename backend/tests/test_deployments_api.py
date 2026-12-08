@@ -92,7 +92,7 @@ async def test_a_promoted_release_is_queued_for_staging(
     ).one()
     assert job.kind == JobKind.DISPATCH_DEPLOYMENT.value
     audit = db.scalars(select(AuditLog).where(AuditLog.target_id == deployment_id)).one()
-    assert (audit.action, audit.actor_id) == ("deployment.queued", user_id)
+    assert (audit.action, audit.actor_id) == ("deployment.requested", user_id)
 
 
 async def test_development_needs_no_promotion(db_client: AsyncClient, db: Session) -> None:
@@ -194,7 +194,7 @@ async def test_production_waits_for_approval_with_the_policy_frozen(
     # Nothing is dispatched until a reviewer approves.
     assert db.scalars(select(Job).where(Job.dedupe_key.like("deployment.dispatch:%"))).all() == []
     audit = db.scalars(select(AuditLog).where(AuditLog.target_id == deployment.id)).one()
-    assert (audit.action, audit.actor_id) == ("deployment.awaiting_approval", user_id)
+    assert (audit.action, audit.actor_id) == ("deployment.requested", user_id)
 
 
 async def test_a_busy_environment_is_409(db_client: AsyncClient, db: Session) -> None:

@@ -10,6 +10,7 @@ from dataclasses import dataclass
 from typing import Any, Self
 
 from pydantic_core import to_jsonable_python
+from sqlalchemy import func
 from sqlalchemy.orm import Session
 
 from app.core.logging import redact
@@ -57,7 +58,9 @@ def record_audit(
     details: Mapping[str, Any] | None = None,
 ) -> AuditLog:
     """Add one audit row: actor, ``action`` (``<area>.<verb>``, e.g. ``application.created``),
-    target, details and the current request id. ``created_at`` is set by the database (UTC).
+    target, details and the current request id. ``created_at`` is set by the database (UTC)
+    with ``clock_timestamp()``, not the transaction's ``now()``, so entries written in one
+    transaction (a decision and the approval it causes) keep their order newest first.
 
     Sensitive keys in ``details`` (passwords, tokens, cookies, …) are redacted.
     """
@@ -70,5 +73,6 @@ def record_audit(
         target_id=target.id,
         details_json=to_jsonable_python(redact(dict(details or {}))),
         request_id=current_request_id(),
+        created_at=func.clock_timestamp(),
     )
     return audit_repository.add(db, actor.workspace_id, row)

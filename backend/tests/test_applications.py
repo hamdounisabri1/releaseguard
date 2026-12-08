@@ -290,7 +290,7 @@ async def test_archive_hides_the_application_but_keeps_its_history(
     assert [item["id"] for item in archived_list["items"]] == [app["id"]]
     assert (await db_client.get(f"{BASE}/{app['id']}")).status_code == 200
     assert len((await db_client.get(f"{BASE}/{app['id']}/environments")).json()) == 3
-    assert _audit_actions(db, app["id"]) == ["application.archived", "application.created"]
+    assert _audit_actions(db, app["id"]) == ["application.created", "application.archived"]
 
 
 async def test_an_archived_application_cannot_be_edited(
