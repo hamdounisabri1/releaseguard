@@ -2,13 +2,15 @@
 history, details and state timeline (SCRUM-49).
 
 Approval-gated environments create the deployment Awaiting approval; reviewers decide it with
-``POST /{id}/decisions`` (SCRUM-55). ``Idempotency-Key`` and cancel arrive with SCRUM-57.
+``POST /{id}/decisions`` (SCRUM-55). ``POST`` honors an ``Idempotency-Key`` header (a replay
+returns the original deployment), and ``POST /{id}/cancel`` withdraws a request before dispatch
+(SCRUM-57).
 """
 
 import uuid
 from typing import Annotated
 
-from fastapi import APIRouter, Depends, Query, status
+from fastapi import APIRouter, Depends, Header, Query, status
 
 from app.api.deps import DbSession, require_capability
 from app.core.permissions import Capability
@@ -46,16 +48,58 @@ Decider = Annotated[Principal, Depends(require_capability(Capability.DECIDE_APPR
         422: {
             "model": ErrorResponse,
             "description": "Environment of another application (`environment_mismatch`), no "
-            "succeeded deployment where it promotes from (`promotion_required`).",
+            "succeeded deployment where it promotes from (`promotion_required`), or the "
+            "`Idempotency-Key` was used for another request (`idempotency_key_reused`).",
         },
     },
     summary="Request a deployment (Admin/Developer): queued, or awaiting approval when the "
     "environment's policy asks for it",
 )
 def request_deployment(
-    body: DeploymentCreate, principal: Requester, db: DbSession
+    body: DeploymentCreate,
+    principal: Requester,
+    db: DbSession,
+    idempotency_key: Annotated[
+        str | None,
+        Header(
+            alias="Idempotency-Key",
+            min_length=1,
+            max_length=255,
+            pattern=r"^[\x21-\x7e]+$",
+            description="Visible ASCII, 1-255 characters. The same key with the same request "
+            "returns the deployment it created; with another one it is a 422.",
+        ),
+    ] = None,
 ) -> DeploymentOut:
-    return DeploymentOut.model_validate(deployment_service.request_deployment(db, principal, body))
+    return DeploymentOut.model_validate(
+        deployment_service.request_deployment(db, principal, body, idempotency_key=idempotency_key)
+    )
+
+
+@router.post(
+    "/{deployment_id}/cancel",
+    responses={
+        403: {
+            "model": ErrorResponse,
+            "description": "Role can't request deployments, or a Developer who isn't the "
+            "requester (`not_requester`).",
+        },
+        404: {"model": ErrorResponse, "description": "Not found (or in another workspace)."},
+        409: {
+            "model": ErrorResponse,
+            "description": "Not cancellable (`not_cancellable`): past Awaiting approval and "
+            "Queued, the approval already expired (`details.status` is `expired`), or the "
+            "dispatch job already started (`details.status` is `dispatch_started`).",
+        },
+    },
+    summary="Cancel a request that hasn't been dispatched (its requester or an Admin)",
+)
+def cancel_deployment(
+    deployment_id: uuid.UUID, principal: Requester, db: DbSession
+) -> DeploymentOut:
+    return DeploymentOut.model_validate(
+        deployment_service.cancel_deployment(db, principal, deployment_id)
+    )
 
 
 _NOT_FOUND: dict[int | str, dict[str, object]] = {

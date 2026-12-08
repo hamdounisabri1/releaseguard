@@ -22,7 +22,7 @@ paths:
 - A deployment is **created** in `awaiting_approval` or `queued`, decided by the environment policy in the same transaction. There is no `pending` state.
 - Follow-up jobs from `transition()`: `queued` → dispatch job; `verifying` → verification job and `environments.current_deployment_id = deployment.id`; `failed`/`unhealthy` → AI analysis job (if AI is enabled).
 - An invalid transition raises a domain error, which maps to **409**. Terminal states never change. A retry or rollback creates a **new** deployment.
-- Cancel is allowed only in `awaiting_approval` and `queued`.
+- Cancel is allowed only in `awaiting_approval` and `queued`. `POST /deployments/{id}/cancel` (`deployment_service.cancel_deployment`; the requester or an Admin, another Developer → 403 `not_requester`; an Awaiting approval past its TTL → 409 `not_cancellable`, `expired`, left to the sweep) locks the deployment, then its dispatch job with `NOWAIT` (`repositories/jobs.lock_dispatch_job`: the worker's give-up path locks the job first, so waiting could deadlock); a Queued deployment whose job is locked or no longer `pending` with 0 attempts → 409 `not_cancellable` (`details.status`).
 - **Code:** `app/services/deployment_service.py` (`ALLOWED_TRANSITIONS`, `transition()`, `create_deployment()`, which maps the index violation to 409 `environment_busy`); callers lock the row first with `repositories.deployments.get_for_update`. Follow-up jobs are deduped per deployment and kind (`deployment.dispatch:<id>`, `deployment.verify:<id>`).
 
 ## Approvals, concurrency and dispatch

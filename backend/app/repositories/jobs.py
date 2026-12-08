@@ -6,10 +6,12 @@ from typing import Any
 
 from sqlalchemy import select
 from sqlalchemy.dialects.postgresql import insert
+from sqlalchemy.exc import OperationalError
 from sqlalchemy.orm import Session
 
 from app.models import Job
 from app.models.enums import JobStatus
+from app.schemas.jobs import JobKind
 
 
 def add(
@@ -39,6 +41,40 @@ def add(
         .returning(Job.id)
     )
     return db.scalar(statement)
+
+
+LOCK_NOT_AVAILABLE = "55P03"
+
+
+class JobLockedError(Exception):
+    """Another transaction holds the job's row lock: a worker is claiming, running or giving up
+    on it."""
+
+
+def lock_dispatch_job(db: Session, workspace_id: uuid.UUID, deployment_id: uuid.UUID) -> Job | None:
+    """The deployment's dispatch job, row-locked until the transaction ends; ``None`` when there
+    is none. ``NOWAIT``: a job whose row another transaction holds raises ``JobLockedError``.
+
+    Waiting would deadlock: callers hold the deployment's lock, and the worker's give-up path
+    (``bury`` then ``on_dead`` → ``fail_dispatch``) locks the job first, then the deployment. Not
+    SKIP LOCKED either, which would read a held job as no job. The lock attempt runs in a
+    savepoint, so the caller's transaction stays usable after a refusal.
+    """
+    try:
+        with db.begin_nested():
+            return db.scalar(
+                select(Job)
+                .where(
+                    Job.workspace_id == workspace_id,
+                    Job.dedupe_key == f"{JobKind.DISPATCH_DEPLOYMENT}:{deployment_id}",
+                )
+                .with_for_update(nowait=True)
+                .execution_options(populate_existing=True)
+            )
+    except OperationalError as exc:
+        if getattr(exc.orig, "sqlstate", None) == LOCK_NOT_AVAILABLE:
+            raise JobLockedError() from None
+        raise
 
 
 def has_pending(db: Session, workspace_id: uuid.UUID, kind: str, dedupe_prefix: str) -> bool:

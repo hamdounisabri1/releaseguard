@@ -19,9 +19,9 @@ from typing import Any
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
-from app.core.errors import ConflictError, UnprocessableError
+from app.core.errors import ConflictError, ForbiddenError, UnprocessableError
 from app.core.logging import get_logger
-from app.core.permissions import Capability
+from app.core.permissions import Capability, Role
 from app.models import (
     Application,
     Deployment,
@@ -36,12 +36,14 @@ from app.models.enums import (
     DeploymentErrorCode,
     DeploymentStatus,
     EventSource,
+    JobStatus,
     OperationType,
 )
 from app.repositories import applications as application_repository
 from app.repositories import deployments as deployment_repository
 from app.repositories import environments as environment_repository
 from app.repositories import integrations as integration_repository
+from app.repositories import jobs as job_repository
 from app.repositories import releases as release_repository
 from app.repositories.deployments import DeploymentRow as DeploymentRow  # re-exported for routes
 from app.schemas.deployments import DeploymentCreate
@@ -96,6 +98,30 @@ class EnvironmentMismatchError(UnprocessableError):
 class PromotionRequiredError(UnprocessableError):
     code = "promotion_required"
     message = "The release needs a succeeded deployment in the environment it promotes from."
+
+
+class IdempotencyKeyReusedError(UnprocessableError):
+    code = "idempotency_key_reused"
+    message = "The Idempotency-Key was already used for a different request."
+
+
+class NotCancellableError(ConflictError):
+    code = "not_cancellable"
+    message = "The deployment can no longer be cancelled."
+
+
+class NotRequesterError(ForbiddenError):
+    """A Developer cancelling a request that isn't theirs: only the requester or an Admin may."""
+
+    code = "not_requester"
+    message = "Only the requester or an Admin can cancel this deployment."
+
+
+class _IdempotencyRaceError(Exception):
+    """Two first requests with one key met: the other one committed first (internal)."""
+
+
+IDEMPOTENCY_INDEX = "uq_deployments_workspace_id_idempotency_key"
 
 
 def _target(deployment: Deployment) -> AuditTarget:
@@ -220,13 +246,15 @@ def create_deployment(
     reason: str | None = None,
     details: Mapping[str, Any] | None = None,
     approval_expires_at: datetime | None = None,
+    idempotency_key: str | None = None,
 ) -> Deployment:
     """Insert a deployment born in ``status`` (Queued or Awaiting approval), with the
     environment's policy frozen onto it, its creation event, audit entry and follow-up job.
     ``approval_expires_at`` is required for Awaiting approval and refused for anything else.
 
     A second active deployment in the environment is refused by the partial unique index:
-    ``EnvironmentBusyError`` (409). Never commits.
+    ``EnvironmentBusyError`` (409); a key already stored for the workspace raises
+    ``_IdempotencyRaceError`` (the caller re-reads it). Never commits.
     """
     if status not in INITIAL_STATUSES:
         raise ValueError("a deployment starts in queued or awaiting_approval")
@@ -249,6 +277,7 @@ def create_deployment(
         base_deployment_id=environment.current_deployment_id,
         approval_expires_at=approval_expires_at,
         reason=reason,
+        idempotency_key=idempotency_key,
     )
     try:
         with db.begin_nested():
@@ -256,6 +285,8 @@ def create_deployment(
     except IntegrityError as exc:
         if ONE_ACTIVE_PER_ENVIRONMENT in str(exc.orig):
             raise EnvironmentBusyError() from None
+        if IDEMPOTENCY_INDEX in str(exc.orig):
+            raise _IdempotencyRaceError() from None
         raise
     _record(
         db,
@@ -577,7 +608,31 @@ def reconcile(
 # --- Requests and auto-deploy (SCRUM-46) -------------------------------------------------------
 
 
-def request_deployment(db: Session, principal: Principal, body: DeploymentCreate) -> Deployment:
+def _replay(
+    db: Session, principal: Principal, body: DeploymentCreate, key: str
+) -> Deployment | None:
+    """The deployment an ``Idempotency-Key`` already created in this workspace, if the new
+    request is the same one by the same caller; 422 ``idempotency_key_reused`` when it isn't."""
+    existing = deployment_repository.get_by_idempotency_key(db, principal.workspace_id, key)
+    if existing is None:
+        return None
+    if (
+        existing.release_id != body.release_id
+        or existing.environment_id != body.environment_id
+        or existing.reason != body.reason
+        or existing.requested_by != principal.user_id
+    ):
+        raise IdempotencyKeyReusedError()
+    return existing
+
+
+def request_deployment(
+    db: Session,
+    principal: Principal,
+    body: DeploymentCreate,
+    *,
+    idempotency_key: str | None = None,
+) -> Deployment:
     """``POST /deployments``: an Admin or Developer asks to deploy a release to an environment
     of its application. Created Queued (with its dispatch job) when the policy allows it now, or
     Awaiting approval (expiring after the policy's ``approval_ttl_hours``, no job) when the
@@ -586,9 +641,17 @@ def request_deployment(db: Session, principal: Principal, body: DeploymentCreate
     404 for another workspace's release or environment; 422 for an environment of another
     application or missing promotion evidence; 409 for an archived application or a busy
     environment.
+
+    With an ``idempotency_key`` the same request by the same caller returns the deployment it
+    created and writes nothing (also when two first requests race); the key with another
+    release, environment, reason or caller is 422 ``idempotency_key_reused``.
     """
     ensure_can(principal, Capability.REQUEST_DEPLOYMENTS)
     workspace_id = principal.workspace_id
+    if idempotency_key is not None:
+        replayed = _replay(db, principal, body, idempotency_key)
+        if replayed is not None:
+            return replayed
     release = found(release_repository.get(db, workspace_id, body.release_id))
     environment = found(environment_repository.get(db, workspace_id, body.environment_id))
     if environment.application_id != release.application_id:
@@ -603,18 +666,42 @@ def request_deployment(db: Session, principal: Principal, body: DeploymentCreate
     ):
         raise PromotionRequiredError(details={"promote_from_environment_id": str(promote_from)})
     gated = policy.requires_approval
-    deployment = create_deployment(
-        db,
-        release=release,
-        environment=environment,
-        status=S.AWAITING_APPROVAL if gated else S.QUEUED,
-        actor=principal.actor,
-        source=EventSource.USER,
-        reason=body.reason,
-        approval_expires_at=(
-            datetime.now(UTC) + timedelta(hours=policy.approval_ttl_hours) if gated else None
-        ),
-    )
+    try:
+        deployment = create_deployment(
+            db,
+            release=release,
+            environment=environment,
+            status=S.AWAITING_APPROVAL if gated else S.QUEUED,
+            actor=principal.actor,
+            source=EventSource.USER,
+            reason=body.reason,
+            approval_expires_at=(
+                datetime.now(UTC) + timedelta(hours=policy.approval_ttl_hours) if gated else None
+            ),
+            idempotency_key=idempotency_key,
+        )
+    except _IdempotencyRaceError:
+        # The other request with this key committed first (a unique violation waits for it, so
+        # the re-read sees it): answer with its deployment, or 422 when it was another request.
+        winner = (
+            _replay(db, principal, body, idempotency_key) if idempotency_key is not None else None
+        )
+        if winner is None:  # not reachable under READ COMMITTED; never a bare 500
+            raise IdempotencyKeyReusedError() from None
+        return winner
+    except EnvironmentBusyError:
+        # Postgres reports whichever unique index it checks first, and a racing winner with this
+        # key (same environment) usually trips the active-deployment index, so re-read by key.
+        # Anything but the same request is the busy environment it reported.
+        if idempotency_key is None:
+            raise
+        try:
+            winner = _replay(db, principal, body, idempotency_key)
+        except IdempotencyKeyReusedError:
+            winner = None
+        if winner is None:
+            raise
+        return winner
     db.commit()
     db.refresh(deployment)
     return deployment
@@ -756,6 +843,55 @@ def expire_approval(
     )
     logger.info("approval request expired", deployment_id=str(deployment_id))
     return True
+
+
+def cancel_deployment(
+    db: Session, principal: Principal, deployment_id: uuid.UUID, *, now: datetime | None = None
+) -> Deployment:
+    """``POST /deployments/{id}/cancel``: the requester or an Admin withdraws a request that
+    hasn't reached GitHub: Awaiting approval (before its TTL), or Queued while its dispatch job
+    hasn't started. Another Developer gets 403 ``not_requester`` (guide §8.1).
+
+    Locks the deployment, then its dispatch job without waiting (``NOWAIT``: the worker's
+    give-up path takes the two the other way round, so waiting could deadlock). A job that is
+    running, has been tried or is locked by a worker may already have dispatched, so it is 409
+    ``not_cancellable`` (``status`` ``dispatch_started``), as is any other status. 404 for
+    another workspace's deployment.
+    """
+    ensure_can(principal, Capability.REQUEST_DEPLOYMENTS)
+    workspace_id = principal.workspace_id
+    deployment = found(deployment_repository.get_for_update(db, workspace_id, deployment_id))
+    status = DeploymentStatus(deployment.status)
+    if status not in {S.AWAITING_APPROVAL, S.QUEUED}:
+        raise NotCancellableError(details={"status": status.value})
+    if principal.role != Role.ADMIN and deployment.requested_by != principal.user_id:
+        raise NotRequesterError()
+    now = now or datetime.now(UTC)
+    if (
+        status is S.AWAITING_APPROVAL
+        and deployment.approval_expires_at is not None
+        and deployment.approval_expires_at <= now
+    ):
+        # Past its TTL: the expiry sweep owns it (Expired), as `decide` treats it.
+        raise NotCancellableError(details={"status": S.EXPIRED.value})
+    if status is S.QUEUED:
+        try:
+            job = job_repository.lock_dispatch_job(db, workspace_id, deployment.id)
+        except job_repository.JobLockedError:
+            raise NotCancellableError(details={"status": "dispatch_started"}) from None
+        if job is not None and (job.status != JobStatus.PENDING.value or job.attempts > 0):
+            raise NotCancellableError(details={"status": "dispatch_started"})
+    transition(
+        db,
+        deployment,
+        S.CANCELLED,
+        actor=principal.actor,
+        source=EventSource.USER,
+        details={"cancelled_from": status.value},
+    )
+    db.commit()
+    db.refresh(deployment)
+    return deployment
 
 
 # --- Reading (SCRUM-49): history, details and the timeline. Nothing here writes. ---
