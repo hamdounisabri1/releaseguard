@@ -620,8 +620,8 @@ async def test_an_installation_the_admin_can_access_becomes_active(
     assert active.permissions_summary == {"actions": "write", "contents": "read"}
     assert active.connected_at is not None
     assert active.oauth_code is None  # used once, then gone
-    # Same transaction in tests, so the same created_at: compare as sorted lists.
-    assert _audit_actions(db, integration_id) == ["integration.connected", "integration.requested"]
+    # In write order: record_audit stamps clock_timestamp(), even inside one test transaction.
+    assert _audit_actions(db, integration_id) == ["integration.requested", "integration.connected"]
     listing = await db_client.get(BASE)
     assert listing.json()[0]["status"] == "active"
 

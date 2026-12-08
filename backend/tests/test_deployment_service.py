@@ -36,6 +36,21 @@ FORBIDDEN = [
 # The job each target state enqueues (backend.md); every other state enqueues none. Failed and
 # Unhealthy gain the AI analysis job in Sprint 5.
 FOLLOW_UP = {S.QUEUED: JobKind.DISPATCH_DEPLOYMENT, S.VERIFYING: JobKind.VERIFY_DEPLOYMENT}
+# The audit action of each allowed transition (SCRUM-58), written out so a change to
+# ``audit_action`` shows up here.
+EXPECTED_AUDIT_ACTION = {
+    (S.AWAITING_APPROVAL, S.QUEUED): "deployment.approved",
+    (S.AWAITING_APPROVAL, S.REJECTED): "deployment.rejected",
+    (S.AWAITING_APPROVAL, S.EXPIRED): "deployment.expired",
+    (S.AWAITING_APPROVAL, S.CANCELLED): "deployment.cancelled",
+    (S.QUEUED, S.DEPLOYING): "deployment.dispatched",
+    (S.QUEUED, S.FAILED): "deployment.finished",
+    (S.QUEUED, S.CANCELLED): "deployment.cancelled",
+    (S.DEPLOYING, S.VERIFYING): "deployment.verifying",
+    (S.DEPLOYING, S.FAILED): "deployment.finished",
+    (S.VERIFYING, S.SUCCEEDED): "deployment.finished",
+    (S.VERIFYING, S.UNHEALTHY): "deployment.finished",
+}
 
 
 def _deployment(db: Session, status: DeploymentStatus) -> Deployment:
@@ -102,7 +117,7 @@ def test_every_allowed_transition_moves_and_records_it(
         "worker",
     )
     [audit] = _audits(db, deployment)
-    assert audit.action == f"deployment.{to_status.value}"
+    assert audit.action == EXPECTED_AUDIT_ACTION[(from_status, to_status)]
     assert audit.actor_type == "system"
     expected = [FOLLOW_UP[to_status].value] if to_status in FOLLOW_UP else []
     jobs = _jobs(db, deployment)

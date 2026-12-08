@@ -154,6 +154,25 @@ def _follow_up(db: Session, deployment: Deployment, status: DeploymentStatus) ->
     # Failed / Unhealthy: the AI analysis job joins here once AIService exists (Sprint 5).
 
 
+_FINISHED = frozenset({S.SUCCEEDED, S.FAILED, S.UNHEALTHY})
+
+
+def audit_action(from_status: DeploymentStatus | None, to_status: DeploymentStatus) -> str:
+    """The audit action of a transition: the one place that maps states to lifecycle events
+    (requested, approved, rejected, cancelled, expired, dispatched, verifying, finished).
+    """
+    if from_status is None:
+        return "deployment.requested"
+    if to_status is S.QUEUED and from_status is S.AWAITING_APPROVAL:
+        return "deployment.approved"
+    if to_status is S.DEPLOYING:
+        return "deployment.dispatched"
+    if to_status in _FINISHED:
+        return "deployment.finished"
+    # rejected, cancelled, expired, verifying
+    return f"deployment.{to_status.value}"
+
+
 def _record(
     db: Session,
     deployment: Deployment,
@@ -180,7 +199,7 @@ def _record(
     record_audit(
         db,
         actor,
-        f"deployment.{to_status.value}",
+        audit_action(from_status, to_status),
         _target(deployment),
         {
             "from_status": from_status.value if from_status else None,

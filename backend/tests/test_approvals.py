@@ -128,7 +128,7 @@ async def test_a_reviewer_approval_queues_the_deployment(
     assert len(_dispatch_jobs(db, world.deployment)) == 1
     assert _audit_actions(db, world.deployment) == {
         "deployment.approval_decided",
-        "deployment.queued",
+        "deployment.approved",
     }
     event = db.scalars(
         select(DeploymentEvent).where(DeploymentEvent.deployment_id == world.deployment.id)
