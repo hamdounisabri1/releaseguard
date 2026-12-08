@@ -98,13 +98,6 @@ class PromotionRequiredError(UnprocessableError):
     message = "The release needs a succeeded deployment in the environment it promotes from."
 
 
-class ApprovalRequiredError(UnprocessableError):
-    """Sprint 3 (SCRUM-55) opens approval requests; until then such environments refuse."""
-
-    code = "approval_required"
-    message = "This environment requires approval; approval requests aren't available yet."
-
-
 def _target(deployment: Deployment) -> AuditTarget:
     return AuditTarget("deployment", deployment.id)
 
@@ -226,15 +219,19 @@ def create_deployment(
     source: EventSource,
     reason: str | None = None,
     details: Mapping[str, Any] | None = None,
+    approval_expires_at: datetime | None = None,
 ) -> Deployment:
     """Insert a deployment born in ``status`` (Queued or Awaiting approval), with the
     environment's policy frozen onto it, its creation event, audit entry and follow-up job.
+    ``approval_expires_at`` is required for Awaiting approval and refused for anything else.
 
     A second active deployment in the environment is refused by the partial unique index:
     ``EnvironmentBusyError`` (409). Never commits.
     """
     if status not in INITIAL_STATUSES:
         raise ValueError("a deployment starts in queued or awaiting_approval")
+    if (status is S.AWAITING_APPROVAL) != (approval_expires_at is not None):
+        raise ValueError("approval_expires_at is required for awaiting_approval and only for it")
     if release.workspace_id != environment.workspace_id:
         raise ValueError("release and environment are in different workspaces")
     deployment = Deployment(
@@ -245,8 +242,12 @@ def create_deployment(
         operation_type=OperationType.DEPLOY.value,
         status=status.value,
         requested_by=actor.user_id,
-        policy_snapshot=dict(environment.policy),
+        # Frozen whole, defaults included, so a later default can't change a pending request.
+        policy_snapshot=EnvironmentPolicy.model_validate(environment.policy).model_dump(
+            mode="json"
+        ),
         base_deployment_id=environment.current_deployment_id,
+        approval_expires_at=approval_expires_at,
         reason=reason,
     )
     try:
@@ -267,6 +268,11 @@ def create_deployment(
             "release_id": str(release.id),
             "version": release.version,
             "environment_id": str(environment.id),
+            **(
+                {"approval_expires_at": approval_expires_at.isoformat()}
+                if approval_expires_at
+                else {}
+            ),
             **(details or {}),
         },
     )
@@ -573,11 +579,13 @@ def reconcile(
 
 def request_deployment(db: Session, principal: Principal, body: DeploymentCreate) -> Deployment:
     """``POST /deployments``: an Admin or Developer asks to deploy a release to an environment
-    of its application. Created Queued (with its dispatch job) when the policy allows it now.
+    of its application. Created Queued (with its dispatch job) when the policy allows it now, or
+    Awaiting approval (expiring after the policy's ``approval_ttl_hours``, no job) when the
+    policy requires approval.
 
     404 for another workspace's release or environment; 422 for an environment of another
-    application, missing promotion evidence or an approval-gated environment; 409 for an
-    archived application or a busy environment.
+    application or missing promotion evidence; 409 for an archived application or a busy
+    environment.
     """
     ensure_can(principal, Capability.REQUEST_DEPLOYMENTS)
     workspace_id = principal.workspace_id
@@ -594,16 +602,18 @@ def request_deployment(db: Session, principal: Principal, body: DeploymentCreate
         db, workspace_id, release.id, promote_from
     ):
         raise PromotionRequiredError(details={"promote_from_environment_id": str(promote_from)})
-    if policy.requires_approval:
-        raise ApprovalRequiredError()
+    gated = policy.requires_approval
     deployment = create_deployment(
         db,
         release=release,
         environment=environment,
-        status=S.QUEUED,
+        status=S.AWAITING_APPROVAL if gated else S.QUEUED,
         actor=principal.actor,
         source=EventSource.USER,
         reason=body.reason,
+        approval_expires_at=(
+            datetime.now(UTC) + timedelta(hours=policy.approval_ttl_hours) if gated else None
+        ),
     )
     db.commit()
     db.refresh(deployment)

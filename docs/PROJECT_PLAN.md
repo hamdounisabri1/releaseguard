@@ -182,7 +182,7 @@ Each Task carries its size in hours next to its key, *(1 h)*. Each sprint headin
 
 **Backend**
 - [x] SCRUM-54 *(45 min)* Migration: `approval_decisions` (`UNIQUE (deployment_id, reviewer_id)`); workspace setting `block_self_approval`; environment policy validated by a Pydantic model (`requires_approval`, `min_approvals`, `approval_ttl_hours`, `require_comment`, `promote_from_environment_id`, `rollback_requires_approval`) and editable by Admins
-- [ ] SCRUM-55 *(2 h)* `approval_service`:
+- [x] SCRUM-55 *(2 h)* `approval_service`:
   - [ ] preconditions: release has a digest, a **Succeeded deployment in the `promote_from` environment**, requester role
   - [ ] request → Awaiting approval with `policy_snapshot`, `approval_expires_at` and `base_deployment_id`
   - [ ] decide: reviewer role, request unexpired and **not stale**, one decision per reviewer, self-approval rule, required comment
@@ -332,7 +332,7 @@ Jira project **`SCRUM`** is the only work tracker (one board sprint plus one Epi
 <!-- Claude rewrites this block in the first session of each day (jira-workflow.md §1), keys only, no prose. -->
 - **Date:** Tue 8 Dec 2026 (Sprint 3, started Tue 8 Dec)
 - **Today's Tasks:** SCRUM-54 → 55 → 56
-- **Done today:** none yet · SCRUM-54
+- **Done today:** none yet · SCRUM-54 · SCRUM-55
 - **Carried over:** none (Sprint 2 closed)
 - **Blocked:** none
 - **Next:** SCRUM-57 → 58 → 59 → web (60…63) → tests (64…66)
