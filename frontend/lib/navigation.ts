@@ -4,6 +4,7 @@ import {
   Layers,
   type LucideIcon,
   Package,
+  ScrollText,
   Settings,
 } from "lucide-react";
 
@@ -19,6 +20,7 @@ export const mainNav: readonly NavItem[] = [
   { title: "Applications", href: "/applications", icon: Package },
   { title: "Approvals", href: "/approvals", icon: CheckCircle2 },
   { title: "Environments", href: "/environments", icon: Layers },
+  { title: "Audit log", href: "/audit", icon: ScrollText },
   { title: "Settings", href: "/settings", icon: Settings },
 ];
 

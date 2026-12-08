@@ -199,7 +199,7 @@ Each Task carries its size in hours next to its key, *(1 h)*. Each sprint headin
 - [ ] SCRUM-60 *(45 min)* "Request deployment" with a confirmation dialog for production, showing promotion evidence
 - [ ] SCRUM-61 *(1 h)* **Approvals inbox:** pending list, release evidence (commit, digest, promotion result), approve and reject with comment
 - [ ] SCRUM-62 *(30 min)* Environment policy form (Admin)
-- [ ] SCRUM-63 *(45 min)* Approver identity and time on deployment details; audit log view
+- [x] SCRUM-63 *(45 min)* Approver identity and time on deployment details; audit log view
 
 **Tests**
 - [x] SCRUM-64 *(30 min)* Developer cannot approve; Reviewer from another workspace gets 404; self-approval blocked when enabled
@@ -332,10 +332,10 @@ Jira project **`SCRUM`** is the only work tracker (one board sprint plus one Epi
 <!-- Claude rewrites this block in the first session of each day (jira-workflow.md §1), keys only, no prose. -->
 - **Date:** Tue 8 Dec 2026 (Sprint 3, started Tue 8 Dec)
 - **Today's Tasks:** SCRUM-54 → 55 → 56
-- **Done today:** none yet · SCRUM-54 · SCRUM-55 · SCRUM-56 · SCRUM-64 · SCRUM-57 · SCRUM-58 · SCRUM-66 · SCRUM-65
+- **Done today:** SCRUM-54 · SCRUM-55 · SCRUM-56 · SCRUM-64 · SCRUM-57 · SCRUM-58 · SCRUM-66 · SCRUM-65 · SCRUM-63
 - **Carried over:** none (Sprint 2 closed)
 - **Blocked:** none
-- **Next:** SCRUM-57 → 58 → 59 → web (60…63) → tests (64…66)
+- **Next:** SCRUM-59 → web (60…62)
 
 ### Labels
 | Group | Labels |
