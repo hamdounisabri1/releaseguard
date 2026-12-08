@@ -5,6 +5,7 @@ import { ArrowLeft, ExternalLink } from "lucide-react";
 import Link from "next/link";
 import { useParams } from "next/navigation";
 
+import { DeploymentApprovals } from "@/components/deployments/deployment-approvals";
 import { DeploymentStatusBadge } from "@/components/deployments/deployment-status-badge";
 import { DeploymentTimeline } from "@/components/deployments/deployment-timeline";
 import { environmentLabel } from "@/components/environments/environment-labels";
@@ -79,6 +80,11 @@ export function DeploymentDetails() {
 
   const { deployment, events } = query.data;
   const environment = environmentLabel(deployment.environment_type);
+  const gated =
+    deployment.status === "awaiting_approval" ||
+    events.some(
+      (e) => e.from_status === "awaiting_approval" || e.to_status === "awaiting_approval",
+    );
   return (
     <>
       <div>
@@ -153,6 +159,11 @@ export function DeploymentDetails() {
             </dl>
           </CardContent>
         </Card>
+        <DeploymentApprovals
+          deploymentId={deployment.id}
+          gated={gated}
+          status={deployment.status}
+        />
         <Card>
           <CardHeader>
             <CardTitle>
@@ -163,6 +174,13 @@ export function DeploymentDetails() {
             <DeploymentTimeline events={events} />
           </CardContent>
         </Card>
+      </div>
+      <div>
+        <Button asChild variant="outline" size="sm">
+          <Link href={`/audit?target_type=deployment&target_id=${deployment.id}`}>
+            View audit log
+          </Link>
+        </Button>
       </div>
     </>
   );

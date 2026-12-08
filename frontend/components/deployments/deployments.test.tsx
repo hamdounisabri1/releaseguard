@@ -81,6 +81,10 @@ function walk(steps: Array<{ deployment: Partial<Deployment>; events: Deployment
       body: { ...DEPLOYMENT, ...at(detail++).deployment },
     }),
     [`GET /api/v1/deployments/${DID}/events`]: () => ({ status: 200, body: at(timeline++).events }),
+    "GET /api/v1/audit-logs": {
+      status: 200,
+      body: { items: [], total: 0, page: 1, page_size: 20 },
+    },
   });
 }
 
