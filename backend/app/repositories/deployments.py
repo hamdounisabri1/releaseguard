@@ -30,6 +30,14 @@ def get(db: Session, workspace_id: uuid.UUID, deployment_id: uuid.UUID) -> Deplo
     )
 
 
+def get_by_idempotency_key(db: Session, workspace_id: uuid.UUID, key: str) -> Deployment | None:
+    return db.scalar(
+        select(Deployment).where(
+            Deployment.workspace_id == workspace_id, Deployment.idempotency_key == key
+        )
+    )
+
+
 def get_for_update(
     db: Session, workspace_id: uuid.UUID, deployment_id: uuid.UUID
 ) -> Deployment | None:
