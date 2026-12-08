@@ -202,7 +202,7 @@ Each Task carries its size in hours next to its key, *(1 h)*. Each sprint headin
 - [ ] SCRUM-63 *(45 min)* Approver identity and time on deployment details; audit log view
 
 **Tests**
-- [ ] SCRUM-64 *(30 min)* Developer cannot approve; Reviewer from another workspace gets 404; self-approval blocked when enabled
+- [x] SCRUM-64 *(30 min)* Developer cannot approve; Reviewer from another workspace gets 404; self-approval blocked when enabled
 - [ ] SCRUM-65 *(45 min)* Expired and stale requests refused; a second decision by the same reviewer refused; approving while another deployment is active returns 409; `min_approvals = 2` needs two reviewers
 - [ ] SCRUM-66 *(30 min)* Same `Idempotency-Key` returns the same deployment; cancel after dispatch returns 409
 
@@ -332,7 +332,7 @@ Jira project **`SCRUM`** is the only work tracker (one board sprint plus one Epi
 <!-- Claude rewrites this block in the first session of each day (jira-workflow.md §1), keys only, no prose. -->
 - **Date:** Tue 8 Dec 2026 (Sprint 3, started Tue 8 Dec)
 - **Today's Tasks:** SCRUM-54 → 55 → 56
-- **Done today:** none yet · SCRUM-54 · SCRUM-55 · SCRUM-56
+- **Done today:** none yet · SCRUM-54 · SCRUM-55 · SCRUM-56 · SCRUM-64
 - **Carried over:** none (Sprint 2 closed)
 - **Blocked:** none
 - **Next:** SCRUM-57 → 58 → 59 → web (60…63) → tests (64…66)
