@@ -12,6 +12,7 @@ from app.api.v1 import (
     github,
     integrations,
     releases,
+    workspace,
 )
 
 api_router = APIRouter(prefix="/api/v1")
@@ -22,3 +23,4 @@ api_router.include_router(environments.router)
 api_router.include_router(github.router)
 api_router.include_router(integrations.router)
 api_router.include_router(releases.router)
+api_router.include_router(workspace.router)

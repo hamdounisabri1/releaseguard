@@ -70,6 +70,11 @@ ACTIVE_STATUSES: frozenset[DeploymentStatus] = frozenset(
 )
 
 
+class ApprovalDecisionType(StrEnum):
+    APPROVE = "approve"
+    REJECT = "reject"
+
+
 class DeploymentErrorCode(StrEnum):
     DISPATCH_FAILED = "dispatch_failed"
     RUN_FAILED = "run_failed"
