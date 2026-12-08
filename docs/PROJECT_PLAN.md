@@ -57,8 +57,8 @@ Only **real** dates are recorded: when a sprint starts and when it closes, from 
 |---|---|---|---|---|
 | 0 Setup | SCRUM-5 | Mon 23 Nov 2026 | Tue 24 Nov 2026 | none |
 | 1 Foundation | SCRUM-12 | Thu 26 Nov 2026 | Sat 28 Nov 2026 | `v0.1.0` |
-| 2 Releases and tracking | SCRUM-13 | Sat 28 Nov 2026 | open | `v0.2.0` |
-| 3 Approval engine | SCRUM-14 | not started | | `v0.3.0` |
+| 2 Releases and tracking | SCRUM-13 | Sat 28 Nov 2026 | Tue 8 Dec 2026 | `v0.2.0` |
+| 3 Approval engine | SCRUM-14 | Tue 8 Dec 2026 | open | `v0.3.0` |
 | 4 Health and rollback | SCRUM-15 | not started | | `v0.4.0` |
 | 5 AI assistant | SCRUM-16 | not started | | `v0.5.0` |
 | 6 DevOps delivery and polish | SCRUM-17 | not started | | `v1.0.0` |
@@ -126,7 +126,7 @@ Each Task carries its size in hours next to its key, *(1 h)*. Each sprint headin
 
 ---
 
-### Sprint 2: Releases and tracking (started Sat 28 Nov 2026) → `v0.2.0` · Epic SCRUM-13
+### Sprint 2: Releases and tracking (Sat 28 Nov – Tue 8 Dec 2026, closed) → `v0.2.0` · Epic SCRUM-13
 **Goal:** a real CI run in the TaskFlow repo registers a release, ReleaseGuard deploys it to dev automatically and to staging on request, and both deployments are tracked live. Any user can connect their own repository from the UI; ReleaseGuard writes to it only through a setup pull request that a person merges.
 
 **TaskFlow (sample app repo)**
@@ -165,7 +165,7 @@ Each Task carries its size in hours next to its key, *(1 h)*. Each sprint headin
 - [x] SCRUM-122 *(1 h)* The live checklist on the application page, green as each item happens, with the fix for each red item
 - [x] SCRUM-123 *(1 h)* Integration: renderer refuses unsafe names, the setup job never pushes to the default branch, retry reuses the open pull request, missing permission, checklist states (GitHub mocked; the Playwright path is SCRUM-137)
 - [x] SCRUM-124 *(1 h)* `docs/CONNECT_YOUR_REPOSITORY.md`: the contract (App installed, CI registration, `deploy.yml` inputs and `run-name`, digest only, actor check, environments, health URLs), rendered from the same templates as the UI, with TaskFlow linked as one working example
-- [ ] SCRUM-125 *(2 h)* *dropped (ADR-0008: deploy keys stay manual)*. Was optional (`p2`), if ADR-0008 says so: deploy key generated in the browser (ed25519), the private key stored as the environment's secret by the worker, only the public key shown to paste on the server
+- [ ] SCRUM-125 *(2 h)* *dropped (ADR-0008: deploy keys stay manual); closed in Jira as won't-do on 8 Dec*. Was optional (`p2`), if ADR-0008 says so: deploy key generated in the browser (ed25519), the private key stored as the environment's secret by the worker, only the public key shown to paste on the server
 - [x] SCRUM-138 *(1 h)* Bug: Connect refused after a `.env` edit (Compose reads `env_file` only at container creation) and the compose worker can't read the App key (host path, no mount). The 409 names the missing settings (`details.missing`), the worker mounts the key folder, docs say recreate, never restart
 
 **Tests**
@@ -177,7 +177,7 @@ Each Task carries its size in hours next to its key, *(1 h)*. Each sprint headin
 
 ---
 
-### Sprint 3: Approval engine (not started) → `v0.3.0` · Epic SCRUM-14
+### Sprint 3: Approval engine (started Tue 8 Dec 2026) → `v0.3.0` · Epic SCRUM-14
 **Goal:** a production deployment **cannot** proceed without the required approval.
 
 **Backend**
@@ -330,14 +330,12 @@ Jira project **`SCRUM`** is the only work tracker (one board sprint plus one Epi
 
 ### Today
 <!-- Claude rewrites this block in the first session of each day (jira-workflow.md §1), keys only, no prose. -->
-- **Date:** Thu 3 Dec 2026 (Sprint 2, started Sat 28 Nov)
-- **Now:** bulk SCRUM-116 → 120 → 123 (branch `feat/SCRUM-116-123-picker-connection-checklist`)
-- **Done since the last plan:** SCRUM-115, 119, 124 ([#42](https://github.com/hamdounisabri1/releaseguard/pull/42), merged 3 Dec) · SCRUM-117, 118, 114 ([#39](https://github.com/hamdounisabri1/releaseguard/pull/39))
-- **Today's Tasks (bulk):** SCRUM-116 repository picker in New application and the synced list on Settings → GitHub → SCRUM-120 connection checklist `GET /applications/{id}/connection` → SCRUM-123 setup pull request and checklist integration tests
-- **Done today:** none yet · SCRUM-116 · SCRUM-120 · SCRUM-123 · SCRUM-138 · SCRUM-122 · SCRUM-121
-- **Carried over:** SCRUM-121, 122, 125
-- **Blocked:** the GitHub App dev channel and webhook secret ([GITHUB_APP_SETUP.md](GITHUB_APP_SETUP.md)) are needed for the manual dispatch → webhook smoke test, not for the automated tests (GitHub is mocked)
-- **Next:** connect wizard SCRUM-121 → live checklist SCRUM-122 → SCRUM-125 → close → `v0.2.0`
+- **Date:** Tue 8 Dec 2026 (Sprint 3, started Tue 8 Dec)
+- **Today's Tasks:** SCRUM-54 → 55 → 56
+- **Done today:** none yet
+- **Carried over:** none (Sprint 2 closed)
+- **Blocked:** none
+- **Next:** SCRUM-57 → 58 → 59 → web (60…63) → tests (64…66)
 
 ### Labels
 | Group | Labels |
