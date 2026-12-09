@@ -178,10 +178,13 @@ async def test_the_audit_entry_never_stores_a_health_url_query_string(
 
     assert response.status_code == 200
     assert response.json()["health_url"] == "https://two.example.com:8443/h?key=other#frag"
-    entries = db.scalars(
-        select(AuditLog).where(AuditLog.action == "environment.updated").order_by(AuditLog.id)
-    ).all()
-    assert [e.details_json["changes"]["health_url"] for e in entries] == [
+    entries = db.scalars(select(AuditLog).where(AuditLog.action == "environment.updated")).all()
+    # The ids are random UUIDs and the rows share one transaction time: order by the chain.
+    changes = sorted(
+        (e.details_json["changes"]["health_url"] for e in entries),
+        key=lambda change: change["from"] is not None,
+    )
+    assert changes == [
         {"from": None, "to": "https://one.example.com/h"},
         {"from": "https://one.example.com/h", "to": "https://two.example.com:8443/h"},
     ]
@@ -318,6 +321,56 @@ async def test_explicit_nulls_are_422_not_500(
 
     assert response.status_code == 422
     assert response.json()["error"]["code"] == "validation_error"
+
+
+async def test_a_verify_window_too_short_for_the_checks_is_422_and_changes_nothing(
+    db_client: AsyncClient, db: Session
+) -> None:
+    _as(db_client, db, Role.ADMIN)
+    dev, _, _ = await _environments(db_client)  # stored: 3 successes, 5000 ms, 300 s
+    before = table_counts(db)
+
+    response = await _patch(db_client, dev["id"], {"verify_timeout_seconds": 10})
+
+    assert response.status_code == 422
+    error = response.json()["error"]
+    assert error["code"] == "verify_timeout_too_short"
+    assert error["details"] == {"minimum": 35}  # 2 gaps of 10 s + 3 probes of up to 5 s
+    assert table_counts(db) == before
+    assert db.scalars(select(AuditLog).where(AuditLog.action == "environment.updated")).all() == []
+    fetched = (await db_client.get(f"/api/v1/environments/{dev['id']}")).json()
+    assert fetched["verify_timeout_seconds"] == 300
+
+
+async def test_the_verify_window_check_merges_sent_values_with_stored_ones(
+    db_client: AsyncClient, db: Session
+) -> None:
+    _as(db_client, db, Role.ADMIN)
+    dev, _, _ = await _environments(db_client)
+    assert (await _patch(db_client, dev["id"], {"verify_successes": 20})).status_code == 200
+
+    # Only timeout_ms is sent: 19 gaps of 10 s + 20 probes of 6 s = 310 s > the stored 300 s.
+    response = await _patch(db_client, dev["id"], {"timeout_ms": 6000})
+
+    assert response.status_code == 422
+    assert response.json()["error"]["code"] == "verify_timeout_too_short"
+    assert response.json()["error"]["details"] == {"minimum": 310}
+    # Sending the window together with it makes the combination valid.
+    ok = await _patch(db_client, dev["id"], {"timeout_ms": 6000, "verify_timeout_seconds": 310})
+    assert ok.status_code == 200
+    assert ok.json()["verify_timeout_seconds"] == 310
+
+
+async def test_a_verify_window_exactly_at_the_minimum_is_accepted(
+    db_client: AsyncClient, db: Session
+) -> None:
+    _as(db_client, db, Role.ADMIN)
+    dev, _, _ = await _environments(db_client)
+
+    response = await _patch(db_client, dev["id"], {"verify_timeout_seconds": 35})
+
+    assert response.status_code == 200
+    assert response.json()["verify_timeout_seconds"] == 35
 
 
 async def test_promote_from_can_be_cleared(db_client: AsyncClient, db: Session) -> None:

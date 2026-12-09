@@ -1,5 +1,5 @@
 """Deployment jobs: ``deployment.dispatch`` (SCRUM-44), ``deployment.reconcile_run`` (SCRUM-47)
-and ``deployment.verify`` (SCRUM-46 placeholder).
+and ``deployment.verify`` (SCRUM-69: one health check per job, see ``verify_spec``).
 
 Dispatch: read what to dispatch in one short transaction → call GitHub with no transaction
 open → record the run and move Queued → Deploying in a new transaction (under the row lock).
@@ -10,13 +10,14 @@ the run up and never dispatch again, so a deployment never starts two runs.
 """
 
 import asyncio
-from datetime import datetime, timedelta
+from datetime import UTC, datetime, timedelta
 
 from sqlalchemy.orm import Session
 
 from app.core.logging import get_logger
-from app.schemas.jobs import DeploymentJobPayload
-from app.services import deployment_service
+from app.core.ssrf import Resolver, probe, system_resolver
+from app.schemas.jobs import DeploymentJobPayload, VerifyDeploymentPayload
+from app.services import deployment_service, health_check_service
 from app.services.deployment_service import DispatchImpossibleError, DispatchTarget, RunLookup
 from app.services.github_client import (
     DispatchedRun,
@@ -198,9 +199,15 @@ def reconcile_spec(github: GitHubAppClient, *, dispatch_timeout: timedelta) -> J
     return JobSpec(handler)
 
 
-def verify_spec() -> JobSpec:
-    """``deployment.verify``: Verifying → Succeeded at once. **Sprint 2 placeholder** until
-    health-check verification lands in Sprint 4 (it needs no GitHub, so it always runs).
+def verify_spec(*, allow_private: bool, resolver: Resolver = system_resolver) -> JobSpec:
+    """``deployment.verify`` (SCRUM-69): one health check of a Verifying deployment per job.
+
+    Read what to check in one short transaction → ``ssrf.probe`` with no transaction open → record
+    the result and decide in a new one (``health_check_service.record_verification_check``), which
+    queues the next check until the deployment is Succeeded or Unhealthy. The first job sets the
+    deadline (``verify_timeout_seconds`` after the deployment entered Verifying); the follow-ups
+    carry it. It needs no GitHub. When the
+    job dies (``on_dead``), the deployment goes Unhealthy (``verification_error``).
     """
 
     async def handler(context: JobContext) -> None:
@@ -208,15 +215,64 @@ def verify_spec() -> JobSpec:
         if job.workspace_id is None:
             raise ValueError("verify job without a workspace")
         workspace_id = job.workspace_id
-        deployment_id = _payload(job).deployment_id
+        payload = VerifyDeploymentPayload.model_validate(job.payload)
+        deployment_id = payload.deployment_id
 
-        def write() -> None:
+        def read() -> health_check_service.VerifyRequest | None:
             with context.session() as db:
-                deployment_service.complete_verification(
-                    db, workspace_id, deployment_id, now=context.now
+                request = health_check_service.prepare_verification(
+                    db,
+                    workspace_id,
+                    deployment_id,
+                    sequence=payload.sequence,
+                    deadline=payload.deadline,
+                    now=context.now,
                 )
                 db.commit()
+                return request
 
-        await asyncio.to_thread(write)
+        request = await asyncio.to_thread(read)
+        if request is None:
+            return
+        result = await probe(
+            request.url,
+            expected_status=request.expected_status,
+            timeout_ms=request.timeout_ms,
+            allow_private=allow_private,
+            resolver=resolver,
+        )
 
-    return JobSpec(handler)
+        def write() -> str | None:
+            with context.session() as db:
+                status = health_check_service.record_verification_check(
+                    db,
+                    workspace_id,
+                    deployment_id,
+                    url=request.url,
+                    result=result,
+                    deadline=request.deadline,
+                    sequence=payload.sequence,
+                    now=context.now,
+                )
+                db.commit()
+                return status
+
+        status = await asyncio.to_thread(write)
+        logger.info(
+            "verification check finished",
+            deployment_id=str(deployment_id),
+            outcome=result.outcome,
+            status=status,
+        )
+
+    def on_dead(db: Session, job: ClaimedJob) -> None:
+        if job.workspace_id is None:
+            return
+        deployment_service.fail_verification(
+            db,
+            job.workspace_id,
+            VerifyDeploymentPayload.model_validate(job.payload).deployment_id,
+            now=datetime.now(UTC),
+        )
+
+    return JobSpec(handler, on_dead)
