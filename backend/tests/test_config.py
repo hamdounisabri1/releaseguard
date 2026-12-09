@@ -89,6 +89,26 @@ def test_production_requires_https_site_origin() -> None:
         Settings(_env_file=None, env="production", site_origin="http://rg.example.com")
 
 
+def test_private_health_urls_are_refused_in_production() -> None:
+    with pytest.raises(ValidationError, match="HEALTH_CHECK_ALLOW_PRIVATE"):
+        Settings(
+            _env_file=None,
+            env="production",
+            site_origin="https://rg.example.com",
+            health_check_allow_private=True,
+        )
+
+
+def test_private_health_urls_are_allowed_locally_and_off_by_default() -> None:
+    local = Settings(
+        _env_file=None, env="local", site_origin="http://a.test", health_check_allow_private=True
+    )
+    default = Settings(_env_file=None, env="local", site_origin="http://a.test")
+
+    assert local.health_check_allow_private is True
+    assert default.health_check_allow_private is False
+
+
 def test_unknown_env_is_rejected() -> None:
     with pytest.raises(ValidationError):
         Settings(_env_file=None, env="staging", site_origin="https://rg.example.com")  # type: ignore[arg-type]

@@ -1050,6 +1050,12 @@ ReleaseGuard has authority over production release decisions, so security is par
 ### 13.4 Health-check SSRF guard
 Health URLs are fetched from inside the VPS, so a bad URL could reach Postgres or metadata endpoints. Allow only `http`/`https`, resolve the host and refuse private, loopback, link-local and multicast addresses (unless `HEALTH_CHECK_ALLOW_PRIVATE=true` for local dev), don't follow redirects, cap the response size, and re-check the resolved address on every request (DNS can change).
 
+One function, `check_health_url` in `app/core/ssrf.py` (SCRUM-67), serves both processes:
+- **On save** (`PATCH /environments/{id}`, API process): a static check with no DNS, because the API makes no outbound calls. It refuses a bad scheme, userinfo, no host, a bad port, `localhost`, numeric hosts (`2130706433`, `0x7f.1`) and a literal address that isn't public. Refusal is 422 `health_url_not_allowed` with `details.reason` (never the URL).
+- **Per request** (`probe`, worker): resolve the host, refuse the URL if **any** address isn't public (IPv4-mapped IPv6, NAT64 and 6to4 are unwrapped or refused), then connect to the checked address (Host header and TLS SNI keep the original host), so DNS can't change between the check and the request. Redirects are never followed (a 3xx other than the expected status fails with `redirect_refused`), proxy environment variables are ignored, and reading stops after 64 KiB. Outcomes carry reason codes only (`blocked`, `timeout`, `connection_error`, `unexpected_status`), never exception text or the URL.
+- The DNS lookup runs inside the probe's timeout (a timeout there is `blocked` / `unresolvable`), and a status outside 100..599 fails as `invalid_status`. The `environment.updated` audit entry stores a health URL as `scheme://host[:port]/path` only, because a query string can hold a token and `audit_logs` is append-only.
+- `HEALTH_CHECK_ALLOW_PRIVATE=true` also admits private, loopback and link-local addresses (multicast and unspecified never); the settings refuse it when `ENV=production`.
+
 ### 13.5 Reliability and operational controls
 - Bounded retries with **exponential backoff** for transient GitHub API failures (jobs table).
 - **Idempotent** webhook, CI and deployment-request handlers.
@@ -1160,7 +1166,7 @@ docker compose -f infra/docker-compose.yml up -d --wait   # db + backend (migrat
 | `WORKER_POLL_INTERVAL_SECONDS`, `WORKER_JOB_LEASE_SECONDS`, `WORKER_BACKOFF_BASE_SECONDS`, `WORKER_BACKOFF_MAX_SECONDS` | worker | Idle poll (1 s), job lease before another worker may re-run a crashed job (300 s), retry backoff base · 2^(attempt−1) capped (5 s, 600 s) |
 | `DEPLOY_TIMEOUT_SECONDS` | worker | The longest a deployment may stay Deploying after its dispatch before it fails (`run_failed`, reason `deploy_timeout`; default 3600) |
 | `DISPATCH_TIMEOUT_SECONDS`, `RECONCILE_AFTER_SECONDS` | worker | How long after the dispatch GitHub may still not know the run before `run_not_found` (default 600), and how long a Deploying deployment may go without an event before the reconcile sweep reads its run from the API (default 300) |
-| `HEALTH_CHECK_ALLOW_PRIVATE` | worker | `true` only in local dev, to allow health URLs on private addresses (default `false`) |
+| `HEALTH_CHECK_ALLOW_PRIVATE` | worker | `true` only in local dev, to allow health URLs on private addresses (default `false`; the API and worker refuse to start with it `true` when `ENV=production`) |
 | `AI_PROVIDER`, `AI_API_KEY`, `AI_MODEL` | worker | AI can be disabled by leaving the key empty |
 | `NEXT_PUBLIC_API_BASE_URL` | frontend | The only public variable (`/api/v1` behind Caddy) |
 | `LOGIN_MAX_FAILURES_PER_ACCOUNT`, `LOGIN_MAX_FAILURES_PER_IP`, `LOGIN_THROTTLE_WINDOW_SECONDS` | backend | Login throttling (defaults 5, 30, 900 s) |
