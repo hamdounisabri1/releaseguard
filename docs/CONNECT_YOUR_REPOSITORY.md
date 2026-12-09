@@ -68,6 +68,7 @@ The `register` job runs after the job that builds and pushes the image:
 Create the GitHub environments `development`, `staging` and `production` (the ones you configured in ReleaseGuard), and by hand:
 
 - a **deployment-branch policy** allowing only the default branch, so no other ref gets the environment's secrets;
+- **Allow administrators to bypass** turned off on `production`;
 - **no required reviewers**: ReleaseGuard is the approval gate, and waiting for a reviewer counts against the 30-minute age limit;
 - the deploy variables and secrets per environment.
 
