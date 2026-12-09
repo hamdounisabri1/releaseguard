@@ -63,13 +63,20 @@ function toValues(env: Environment): SettingsValues {
  * difference from a refetched environment: that would send back stale values for fields someone
  * else changed meanwhile and silently revert them. A PATCH changes only what it sends.
  */
+export function changedFields<T extends Record<string, unknown>>(
+  baseline: T,
+  values: T,
+): Partial<T> {
+  return Object.fromEntries(
+    Object.entries(values).filter(([key, value]) => baseline[key] !== value),
+  ) as Partial<T>;
+}
+
 export function changedSettings(
   baseline: SettingsValues,
   values: SettingsValues,
 ): Partial<SettingsValues> {
-  return Object.fromEntries(
-    Object.entries(values).filter(([key, value]) => baseline[key as SettingsField] !== value),
-  ) as Partial<SettingsValues>;
+  return changedFields(baseline, values);
 }
 
 export function saveErrorMessage(error: unknown, hasFieldErrors: boolean): string | null {

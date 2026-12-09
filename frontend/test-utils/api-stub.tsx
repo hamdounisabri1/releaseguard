@@ -55,6 +55,15 @@ export function meReply(role: components["schemas"]["Role"]): Reply {
   };
 }
 
+// jsdom has no ResizeObserver, which Radix Switch (inside a form) needs.
+if (typeof globalThis.ResizeObserver === "undefined") {
+  globalThis.ResizeObserver = class {
+    observe() {}
+    unobserve() {}
+    disconnect() {}
+  };
+}
+
 export function renderWithClient(ui: React.ReactNode) {
   return render(<QueryClientProvider client={makeQueryClient()}>{ui}</QueryClientProvider>);
 }
