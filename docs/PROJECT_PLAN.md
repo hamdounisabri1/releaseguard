@@ -58,8 +58,8 @@ Only **real** dates are recorded: when a sprint starts and when it closes, from 
 | 0 Setup | SCRUM-5 | Mon 23 Nov 2026 | Tue 24 Nov 2026 | none |
 | 1 Foundation | SCRUM-12 | Thu 26 Nov 2026 | Sat 28 Nov 2026 | `v0.1.0` |
 | 2 Releases and tracking | SCRUM-13 | Sat 28 Nov 2026 | Tue 8 Dec 2026 | `v0.2.0` |
-| 3 Approval engine | SCRUM-14 | Tue 8 Dec 2026 | open | `v0.3.0` |
-| 4 Health and rollback | SCRUM-15 | not started | | `v0.4.0` |
+| 3 Approval engine | SCRUM-14 | Tue 8 Dec 2026 | Wed 9 Dec 2026 | `v0.3.0` |
+| 4 Health and rollback | SCRUM-15 | Wed 9 Dec 2026 | open | `v0.4.0` |
 | 5 AI assistant | SCRUM-16 | not started | | `v0.5.0` |
 | 6 DevOps delivery and polish | SCRUM-17 | not started | | `v1.0.0` |
 
@@ -177,17 +177,17 @@ Each Task carries its size in hours next to its key, *(1 h)*. Each sprint headin
 
 ---
 
-### Sprint 3: Approval engine (started Tue 8 Dec 2026) → `v0.3.0` · Epic SCRUM-14
+### Sprint 3: Approval engine (Tue 8 Dec – Wed 9 Dec 2026, closed) → `v0.3.0` · Epic SCRUM-14
 **Goal:** a production deployment **cannot** proceed without the required approval.
 
 **Backend**
 - [x] SCRUM-54 *(45 min)* Migration: `approval_decisions` (`UNIQUE (deployment_id, reviewer_id)`); workspace setting `block_self_approval`; environment policy validated by a Pydantic model (`requires_approval`, `min_approvals`, `approval_ttl_hours`, `require_comment`, `promote_from_environment_id`, `rollback_requires_approval`) and editable by Admins
 - [x] SCRUM-55 *(2 h)* `approval_service`:
-  - [ ] preconditions: release has a digest, a **Succeeded deployment in the `promote_from` environment**, requester role
-  - [ ] request → Awaiting approval with `policy_snapshot`, `approval_expires_at` and `base_deployment_id`
-  - [ ] decide: reviewer role, request unexpired and **not stale**, one decision per reviewer, self-approval rule, required comment
-  - [ ] **one transaction:** record decision → (if `min_approvals` reached) transition to Queued → insert dispatch job
-  - [ ] rejection → Rejected, no dispatch
+  - [x] preconditions: release has a digest, a **Succeeded deployment in the `promote_from` environment**, requester role
+  - [x] request → Awaiting approval with `policy_snapshot`, `approval_expires_at` and `base_deployment_id`
+  - [x] decide: reviewer role, request unexpired and **not stale**, one decision per reviewer, self-approval rule, required comment
+  - [x] **one transaction:** record decision → (if `min_approvals` reached) transition to Queued → insert dispatch job
+  - [x] rejection → Rejected, no dispatch
 - [x] SCRUM-56 *(30 min)* Expiry sweep → Expired
 - [x] SCRUM-57 *(45 min)* `Idempotency-Key` on `POST /deployments`; `POST /deployments/{id}/cancel` (Awaiting approval and Queued only)
 - [x] SCRUM-58 *(30 min)* Audit events: requested, approved, rejected, cancelled, expired, dispatched, finished
@@ -210,7 +210,7 @@ Each Task carries its size in hours next to its key, *(1 h)*. Each sprint headin
 
 ---
 
-### Sprint 4: Health and rollback (not started) → `v0.4.0` · Epic SCRUM-15
+### Sprint 4: Health and rollback (started Wed 9 Dec 2026) → `v0.4.0` · Epic SCRUM-15
 **Goal:** a failed or unhealthy release can be replaced by an earlier known-good artifact.
 
 **Worker**
@@ -330,12 +330,12 @@ Jira project **`SCRUM`** is the only work tracker (one board sprint plus one Epi
 
 ### Today
 <!-- Claude rewrites this block in the first session of each day (jira-workflow.md §1), keys only, no prose. -->
-- **Date:** Tue 8 Dec 2026 (Sprint 3, started Tue 8 Dec)
-- **Today's Tasks:** SCRUM-54 → 55 → 56
-- **Done today:** SCRUM-54 · SCRUM-55 · SCRUM-56 · SCRUM-64 · SCRUM-57 · SCRUM-58 · SCRUM-66 · SCRUM-65 · SCRUM-63 · SCRUM-61 · SCRUM-60 · SCRUM-62 · SCRUM-59
-- **Carried over:** none (Sprint 2 closed)
+- **Date:** Wed 9 Dec 2026 (Sprint 4, started Wed 9 Dec)
+- **Today's Tasks:** SCRUM-67 → 68 → 69
+- **Done today:** none yet (Sprint 3 closed today: SCRUM-57 … 63, 65, 66)
+- **Carried over:** none (Sprint 3 closed)
 - **Blocked:** none
-- **Next:** SCRUM-59 → web (60…62)
+- **Next:** SCRUM-70 → 71 → 72 → 126 → TaskFlow 73 → web (74…76) → tests 77 → SCRUM-112
 
 ### Labels
 | Group | Labels |
