@@ -12,7 +12,7 @@ import uuid
 from collections.abc import Sequence
 from datetime import datetime
 
-from sqlalchemy import and_, exists, func, or_, select
+from sqlalchemy import and_, delete, exists, func, or_, select
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.orm import Session
 
@@ -21,6 +21,7 @@ from app.models import (
     Deployment,
     DeploymentEvent,
     Environment,
+    HealthCheck,
     Integration,
     Job,
     SetupPullRequest,
@@ -29,12 +30,27 @@ from app.models import (
 from app.models.enums import (
     ApplicationStatus,
     DeploymentStatus,
+    HealthCheckKind,
     IntegrationProvider,
     IntegrationStatus,
     JobStatus,
     PullRequestState,
     SetupPullRequestStatus,
 )
+
+
+def purge_scheduled_health_checks(db: Session, *, before: datetime) -> int:
+    """Delete scheduled health checks checked before ``before``, in every workspace; returns how
+    many. Verification rows are never touched (the evidence for a deployment's final status; a
+    trigger refuses to delete them too).
+    """
+    result = db.execute(
+        delete(HealthCheck).where(
+            HealthCheck.kind == HealthCheckKind.SCHEDULED.value,
+            HealthCheck.checked_at < before,
+        )
+    )
+    return int(result.rowcount)  # type: ignore[attr-defined]
 
 
 def record_delivery(db: Session, delivery_id: str, event: str) -> bool:

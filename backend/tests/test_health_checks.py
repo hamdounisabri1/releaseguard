@@ -27,8 +27,10 @@ from app.models.enums import (
 from app.repositories import health_checks as health_check_repository
 from app.schemas.jobs import HealthCheckPayload, JobKind
 from app.services import health_check_service
+from app.services.jobs import enqueue
 from app.worker.handlers.health import scheduled_check_spec
 from app.worker.runner import ClaimedJob, JobContext
+from app.worker.sweeps import retention
 from tests.factories import (
     make_application,
     make_deployment,
@@ -36,6 +38,7 @@ from tests.factories import (
     make_release,
     make_workspace,
 )
+from tests.snapshots import table_counts
 
 NOW = datetime(2026, 12, 9, 12, 0, 0, tzinfo=UTC)
 URL = "https://health.example.com/ready"
@@ -374,6 +377,87 @@ def _row(db: Session, environment: Environment, kind: HealthCheckKind) -> Health
             response_time_ms=12,
         ),
     )
+
+
+def _row_at(
+    db: Session, environment: Environment, kind: HealthCheckKind, age: timedelta
+) -> uuid.UUID:
+    row = HealthCheck(
+        workspace_id=environment.workspace_id,
+        environment_id=environment.id,
+        kind=kind.value,
+        outcome=HealthCheckOutcome.PASS.value,
+        checked_at=NOW - age,
+        http_status=200,
+        response_time_ms=12,
+    )
+    health_check_repository.add(db, environment.workspace_id, row)
+    return row.id
+
+
+def _exists(db: Session, row_id: uuid.UUID) -> bool:
+    return db.get(HealthCheck, row_id, populate_existing=True) is not None
+
+
+def test_retention_deletes_old_scheduled_checks_only(db: Session) -> None:
+    environment = _environment(db)
+    old = _row_at(db, environment, HealthCheckKind.SCHEDULED, timedelta(days=15))
+    recent = _row_at(db, environment, HealthCheckKind.SCHEDULED, timedelta(days=13))
+    old_verification = _row_at(db, environment, HealthCheckKind.VERIFICATION, timedelta(days=30))
+
+    retention(db, NOW)
+
+    assert not _exists(db, old)
+    assert _exists(db, recent)
+    assert _exists(db, old_verification)
+
+
+def test_retention_still_purges_old_done_jobs_and_keeps_dead_ones(db: Session) -> None:
+    environment = _environment(db)
+    ids = {}
+    for name in ("old_done", "new_done", "old_dead"):
+        ids[name] = enqueue(
+            db,
+            environment.workspace_id,
+            JobKind.HEALTH_CHECK,
+            HealthCheckPayload(environment_id=environment.id),
+            dedupe_key=f"retention:{name}",
+        )
+    for name, status, age in (
+        ("old_done", "done", timedelta(days=8)),
+        ("new_done", "done", timedelta(days=1)),
+        ("old_dead", "dead", timedelta(days=30)),
+    ):
+        db.execute(
+            text("UPDATE jobs SET status = :s, updated_at = :at WHERE id = :i"),
+            {"s": status, "i": ids[name], "at": NOW - age},
+        )
+
+    retention(db, NOW)
+
+    db.expire_all()
+    assert db.get(Job, ids["old_done"]) is None
+    assert db.get(Job, ids["new_done"]) is not None
+    assert db.get(Job, ids["old_dead"]) is not None
+
+
+def test_retention_never_touches_deployments_events_or_audit(db: Session) -> None:
+    environment = _environment(db)
+    application = db.get(Application, environment.application_id)
+    assert application is not None
+    release = make_release(db, application)
+    make_deployment(db, release, environment, status=DeploymentStatus.SUCCEEDED)
+    _row_at(db, environment, HealthCheckKind.SCHEDULED, timedelta(days=40))
+    _row_at(db, environment, HealthCheckKind.VERIFICATION, timedelta(days=40))
+    before = table_counts(db)
+    before.pop("jobs")
+
+    retention(db, NOW + timedelta(days=365))
+
+    after = table_counts(db)
+    after.pop("jobs")
+    assert after == before
+    assert before["deployments"] == 1
 
 
 def test_health_checks_refuse_update(db: Session) -> None:
