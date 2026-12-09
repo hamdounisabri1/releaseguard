@@ -22,16 +22,23 @@ from app.worker.runner import Sweep
 logger = get_logger(__name__)
 
 DONE_JOB_RETENTION = timedelta(days=7)
+SCHEDULED_CHECK_RETENTION = timedelta(days=14)
 RECONCILE_INTERVAL = timedelta(seconds=60)
 SETUP_PR_REFRESH_INTERVAL = timedelta(minutes=5)
 HEALTH_CHECKS_DUE_INTERVAL = timedelta(seconds=5)
 
 
 def retention(db: Session, now: datetime) -> None:
-    """Delete ``done`` jobs older than 7 days (dead jobs stay for inspection)."""
+    """Delete ``done`` jobs older than 7 days (dead jobs stay for inspection) and scheduled
+    health checks older than 14 days. Verification checks, deployment events and audit entries
+    are never deleted.
+    """
     purged = job_queue.purge_done(db, before=now - DONE_JOB_RETENTION)
     if purged:
         logger.info("retention purged done jobs", count=purged)
+    checks = run_tracking.purge_scheduled_health_checks(db, before=now - SCHEDULED_CHECK_RETENTION)
+    if checks:
+        logger.info("retention purged scheduled health checks", count=checks)
 
 
 def reconcile_runs(db: Session, now: datetime, *, quiet_after: timedelta) -> int:

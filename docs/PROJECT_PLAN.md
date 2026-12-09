@@ -217,7 +217,7 @@ Each Task carries its size in hours next to its key, *(1 h)*. Each sprint headin
 - [x] SCRUM-67 *(1 h)* **SSRF guard** for health URLs (scheme allowlist, private-address block unless `HEALTH_CHECK_ALLOW_PRIVATE`, no redirects), checked on save and before every request
 - [x] SCRUM-68 *(1 h)* Migration `health_checks` + scheduled checks via `environments.next_check_at`; write `health_checks` rows; update `health_status` and `consecutive_failures`
 - [x] SCRUM-69 *(1 h)* Verification job: `verify_successes` passes within `verify_timeout_seconds` → **Succeeded**; `failure_threshold` consecutive failures or the timeout → **Unhealthy**
-- [ ] SCRUM-70 *(30 min)* Retention sweep (scheduled checks 14 days, `done` jobs 7 days)
+- [x] SCRUM-70 *(30 min)* Retention sweep (scheduled checks 14 days, `done` jobs 7 days)
 
 **Backend**
 - [ ] SCRUM-71 *(1.5 h)* `rollback_service`: candidates (releases that **succeeded in this environment**, with a digest, not current), permission, eligibility, `rollback_requires_approval`, new deployment `operation_type=rollback` with `rollback_of_deployment_id` and `reason`, dispatched through the same `deploy.yml`; **never changes the original failed deployment**
@@ -332,7 +332,7 @@ Jira project **`SCRUM`** is the only work tracker (one board sprint plus one Epi
 <!-- Claude rewrites this block in the first session of each day (jira-workflow.md §1), keys only, no prose. -->
 - **Date:** Wed 9 Dec 2026 (Sprint 4, started Wed 9 Dec)
 - **Today's Tasks:** SCRUM-67 → 68 → 69
-- **Done today:** none yet (Sprint 3 closed today: SCRUM-57 … 63, 65, 66) · SCRUM-67 · SCRUM-68 · SCRUM-69
+- **Done today:** none yet (Sprint 3 closed today: SCRUM-57 … 63, 65, 66) · SCRUM-67 · SCRUM-68 · SCRUM-69 · SCRUM-70
 - **Carried over:** none (Sprint 3 closed)
 - **Blocked:** none
 - **Next:** SCRUM-70 → 71 → 72 → 126 → TaskFlow 73 → web (74…76) → tests 77 → SCRUM-112
