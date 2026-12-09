@@ -234,7 +234,7 @@ Every attempt gets a durable record, whether it succeeds, fails or is cancelled,
 A green CI job does not prove the application is healthy. ReleaseGuard runs a **small, predictable set of HTTP checks** after each deployment and on a schedule.
 - Per-environment endpoint (for example `/health`), expected status code, timeout, interval and consecutive-failure threshold.
 - **Verification** (right after a deploy): `verify_successes` consecutive passes (default 3) within `verify_timeout_seconds` (default 300) → **Succeeded**; `failure_threshold` consecutive failures, or the timeout → **Unhealthy**.
-- **Scheduled checks** (always): update `environments.health_status`. The environment turns **unhealthy** only after `failure_threshold` consecutive failures, so one transient failure changes nothing.
+- **Scheduled checks** (always): update `environments.health_status`. The environment turns **unhealthy** only after `failure_threshold` consecutive failures, so one transient failure changes nothing. The worker's `health_checks_due` sweep (every 5 s) claims environments with a URL and a due `next_check_at` (active applications only), moves `next_check_at` one `check_interval_seconds` on and enqueues one `health.check` job each, unless that environment's previous one is still pending or running (`max_attempts` 1: the next interval is the retry). The job reads, probes through the SSRF guard with no transaction open, then records the row and updates the environment under its row lock; a result for a URL that changed in the meantime is dropped. A guard refusal (`blocked`) counts as a failure. A change of `health_status` is audited as `environment.health_changed` (`{"from", "to"}`, system actor).
 - Each check records timestamp, kind (`verification` or `scheduled`), outcome, HTTP code and response time, and links to the environment's current deployment.
 - **SSRF guard:** only `http`/`https`, no redirects, and the resolved address must not be private, loopback or link-local (unless `HEALTH_CHECK_ALLOW_PRIVATE=true` in local dev). The URL is checked when saved and again before each request.
 - **Retention:** scheduled checks are kept for 14 days; verification checks are kept forever.
@@ -690,7 +690,7 @@ erDiagram
         string outcome "pass|fail|blocked"
         int http_status
         int response_time_ms
-        text error_message
+        string error_message "reason code only, 64 chars"
     }
     ai_failure_reports {
         uuid id PK
@@ -746,6 +746,7 @@ Two infrastructure tables sit outside the diagram:
 - **Single active deployment per environment:** `CREATE UNIQUE INDEX deployments_one_active_per_env ON deployments (environment_id) WHERE status IN ('queued','deploying','verifying')`. A unique violation maps to **409**.
 - **Indexes:** `deployment_events (deployment_id, created_at)`, `jobs (locked_until) WHERE status = 'running'` (lease recovery), `deployments (environment_id, created_at DESC)`, `deployments (workspace_id, status, created_at DESC)` (also serves the approvals inbox), `deployments (release_id)`, `health_checks (environment_id, checked_at DESC)`, `jobs (run_after) WHERE status = 'pending'`, `environments (next_check_at)`, `audit_logs (workspace_id, target_type, target_id, created_at DESC)`.
 - **Append-only history:** a trigger rejects `UPDATE`, `DELETE` and `TRUNCATE` on `audit_logs`, `deployment_events` and `approval_decisions`; `approval_decisions` is also unique on `(deployment_id, reviewer_id)`.
+- **`health_checks`** (SCRUM-68) is append-only too, with one exception: triggers always refuse `UPDATE` and `TRUNCATE`, and refuse `DELETE` of a `verification` row (kept forever), but allow `DELETE` of a `scheduled` row, which is what the retention sweep removes. `deployment_id` is the environment's current deployment when the check ran (null when none); the composite FKs include `workspace_id`; `error_message` holds a reason code (at most 64 characters), never a URL or an exception message. Indexes: `(environment_id, checked_at DESC)`, `(deployment_id, checked_at)` where `deployment_id` is set, and `(checked_at)` where `kind = 'scheduled'` (retention).
 - **Transactions** wrap "decision + transition + dispatch job" and every other state change with the jobs it implies.
 - **All timestamps are stored in UTC** (`timestamptz`) and rendered in the user's local timezone.
 - **Idempotency:** webhook deliveries by `delivery_id`; deployment requests by `Idempotency-Key`; jobs by `dedupe_key`; CI release registration by `(application_id, version)` (same digest → 200, different digest → 409).

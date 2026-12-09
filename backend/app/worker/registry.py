@@ -15,14 +15,21 @@ from app.worker.handlers.deployments import dispatch_spec, reconcile_spec, verif
 from app.worker.handlers.github_installation import verify_installation_spec
 from app.worker.handlers.github_repositories import sync_repositories_spec
 from app.worker.handlers.github_setup import open_setup_pr_spec, refresh_setup_pr_spec
+from app.worker.handlers.health import scheduled_check_spec
 from app.worker.runner import JobSpec
 
 logger = get_logger(__name__)
 
 
 def build_registry(settings: Settings, github: GitHubAppClient | None) -> dict[str, JobSpec]:
-    # No GitHub needed: moves Verifying on (a placeholder until health checks, Sprint 4).
-    jobs: dict[str, JobSpec] = {JobKind.VERIFY_DEPLOYMENT: verify_spec()}
+    # No GitHub needed: moves Verifying on (a placeholder until health checks, Sprint 4), and the
+    # scheduled health checks.
+    jobs: dict[str, JobSpec] = {
+        JobKind.VERIFY_DEPLOYMENT: verify_spec(),
+        JobKind.HEALTH_CHECK: scheduled_check_spec(
+            allow_private=settings.health_check_allow_private
+        ),
+    }
     if github is None:
         logger.warning(
             "GitHub App not configured: GitHub jobs wait in pending",
