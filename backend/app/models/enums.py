@@ -32,6 +32,17 @@ class HealthStatus(StrEnum):
     UNHEALTHY = "unhealthy"
 
 
+class HealthCheckKind(StrEnum):
+    VERIFICATION = "verification"
+    SCHEDULED = "scheduled"
+
+
+class HealthCheckOutcome(StrEnum):
+    PASS = "pass"  # noqa: S105 (an outcome, not a password)
+    FAIL = "fail"
+    BLOCKED = "blocked"  # the SSRF guard refused the URL: no request was sent
+
+
 class ActorType(StrEnum):
     USER = "user"
     SYSTEM = "system"

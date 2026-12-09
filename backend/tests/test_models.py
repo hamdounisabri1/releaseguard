@@ -43,6 +43,7 @@ TABLES = {
     "installation_repositories",
     "setup_pull_requests",
     "approval_decisions",
+    "health_checks",
 }
 
 

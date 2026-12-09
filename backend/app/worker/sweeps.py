@@ -2,7 +2,8 @@
 
 Sprint 2 ships ``retention``, ``reconcile_runs``, ``deploy_timeouts`` and
 ``refresh_setup_prs``; Sprint 3 adds ``expire_approvals`` (Awaiting approval past its
-``approval_expires_at`` → Expired); ``health_checks_due`` joins as its Task lands.
+``approval_expires_at`` → Expired); Sprint 4 adds ``health_checks_due`` (an environment whose
+``next_check_at`` has passed gets a ``health.check`` job, SCRUM-68).
 """
 
 from datetime import datetime, timedelta
@@ -14,7 +15,7 @@ from app.core.config import Settings
 from app.core.logging import get_logger
 from app.repositories import job_queue, run_tracking
 from app.schemas.jobs import DeploymentJobPayload, JobKind, RefreshSetupPullRequestPayload
-from app.services import deployment_service
+from app.services import deployment_service, health_check_service
 from app.services.jobs import enqueue
 from app.worker.runner import Sweep
 
@@ -23,6 +24,7 @@ logger = get_logger(__name__)
 DONE_JOB_RETENTION = timedelta(days=7)
 RECONCILE_INTERVAL = timedelta(seconds=60)
 SETUP_PR_REFRESH_INTERVAL = timedelta(minutes=5)
+HEALTH_CHECKS_DUE_INTERVAL = timedelta(seconds=5)
 
 
 def retention(db: Session, now: datetime) -> None:
@@ -122,6 +124,11 @@ def default_sweeps(settings: Settings) -> list[Sweep]:
             "reconcile_runs",
             RECONCILE_INTERVAL,
             partial(reconcile_runs, quiet_after=quiet_after),
+        ),
+        Sweep(
+            "health_checks_due",
+            HEALTH_CHECKS_DUE_INTERVAL,
+            health_check_service.schedule_due_checks,
         ),
         Sweep(
             "refresh_setup_prs",

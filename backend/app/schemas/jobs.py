@@ -24,6 +24,8 @@ class JobKind(StrEnum):
     OPEN_SETUP_PR = "github.open_setup_pr"
     # Enqueued by the ``refresh_setup_prs`` sweep for a setup pull request still open (SCRUM-120).
     REFRESH_SETUP_PR = "github.refresh_setup_pr"
+    # Enqueued by the ``health_checks_due`` sweep for an environment whose check is due (SCRUM-68).
+    HEALTH_CHECK = "health.check"
 
 
 class JobPayload(BaseModel):
@@ -48,6 +50,10 @@ class RefreshSetupPullRequestPayload(JobPayload):
     setup_pull_request_id: uuid.UUID
     # The pull request this job checks: a request that opened another one makes it stale.
     pr_number: int
+
+
+class HealthCheckPayload(JobPayload):
+    environment_id: uuid.UUID
 
 
 class DeploymentJobPayload(JobPayload):

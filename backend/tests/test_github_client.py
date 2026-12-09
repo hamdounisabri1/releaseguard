@@ -535,13 +535,18 @@ def test_the_worker_runs_github_jobs_only_with_a_configured_app() -> None:
     from app.worker.registry import build_registry
 
     settings = Settings(site_origin="http://testserver", database_url="postgresql://x")
-    assert set(build_registry(settings, None)) == {JobKind.VERIFY_DEPLOYMENT}
+    # Jobs that need no GitHub access (verification, scheduled health checks) always run.
+    assert set(build_registry(settings, None)) == {
+        JobKind.VERIFY_DEPLOYMENT,
+        JobKind.HEALTH_CHECK,
+    }
     # Without the OAuth client, installation checks wait (they can't prove ownership).
     assert JobKind.VERIFY_GITHUB_INSTALLATION not in build_registry(
         settings, make_client(client_secret=None)
     )
     assert set(build_registry(settings, make_client())) == {
         JobKind.VERIFY_DEPLOYMENT,
+        JobKind.HEALTH_CHECK,
         JobKind.VERIFY_GITHUB_INSTALLATION,
         JobKind.SYNC_GITHUB_REPOSITORIES,
         JobKind.OPEN_SETUP_PR,

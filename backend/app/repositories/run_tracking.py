@@ -1,5 +1,5 @@
-"""Lookups for tracking GitHub runs: webhook intake and the reconcile, approval expiry and setup
-pull request refresh sweeps.
+"""Lookups for tracking GitHub runs: webhook intake and the reconcile, approval expiry, setup
+pull request refresh and due health check sweeps.
 
 Not scoped to one workspace: a webhook delivery arrives before its workspace is known (the run's
 ``run-name`` names the deployment, and the deployment row names the workspace), and the reconcile
@@ -12,7 +12,7 @@ import uuid
 from collections.abc import Sequence
 from datetime import datetime
 
-from sqlalchemy import and_, exists, func, select
+from sqlalchemy import and_, exists, func, or_, select
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.orm import Session
 
@@ -20,7 +20,9 @@ from app.models import (
     Application,
     Deployment,
     DeploymentEvent,
+    Environment,
     Integration,
+    Job,
     SetupPullRequest,
     WebhookDelivery,
 )
@@ -29,6 +31,7 @@ from app.models.enums import (
     DeploymentStatus,
     IntegrationProvider,
     IntegrationStatus,
+    JobStatus,
     PullRequestState,
     SetupPullRequestStatus,
 )
@@ -111,6 +114,53 @@ def list_expired_approvals(db: Session, *, now: datetime, limit: int = 100) -> S
         .order_by(Deployment.approval_expires_at)
         .limit(limit)
     ).all()
+
+
+def claim_due_environments(
+    db: Session, *, now: datetime, limit: int = 100
+) -> Sequence[Environment]:
+    """Environments of an active application with a health URL whose scheduled check is due
+    (``next_check_at`` unset or passed), oldest first, locked ``SKIP LOCKED`` so overlapping
+    sweeps never take the same row. The caller moves ``next_check_at`` forward.
+    """
+    return db.scalars(
+        select(Environment)
+        .join(
+            Application,
+            and_(
+                Application.id == Environment.application_id,
+                Application.workspace_id == Environment.workspace_id,
+            ),
+        )
+        .where(
+            Environment.health_url.is_not(None),
+            or_(Environment.next_check_at.is_(None), Environment.next_check_at <= now),
+            Application.status == ApplicationStatus.ACTIVE.value,
+        )
+        .order_by(Environment.next_check_at.asc().nulls_first(), Environment.id)
+        .limit(limit)
+        .with_for_update(of=Environment, skip_locked=True)
+        .execution_options(populate_existing=True)
+    ).all()
+
+
+def environments_with_open_health_check(
+    db: Session, environment_ids: Sequence[uuid.UUID]
+) -> set[uuid.UUID]:
+    """The ids among ``environment_ids`` that still have a ``health.check`` job pending or
+    running, so the sweep doesn't queue another behind a probe that is slow or hanging.
+    """
+    if not environment_ids:
+        return set()
+    target = Job.payload["environment_id"].astext
+    rows = db.scalars(
+        select(target).where(
+            Job.kind == "health.check",
+            Job.status.in_([JobStatus.PENDING.value, JobStatus.RUNNING.value]),
+            target.in_([str(i) for i in environment_ids]),
+        )
+    )
+    return {uuid.UUID(row) for row in rows}
 
 
 def list_open_setup_pull_requests(db: Session, *, limit: int = 200) -> Sequence[SetupPullRequest]:
