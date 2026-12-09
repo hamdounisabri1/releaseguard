@@ -104,6 +104,9 @@ class Settings(BaseSettings):
     deploy_timeout_seconds: int = Field(default=3600, ge=300, le=86_400)
     # HMAC secret of the App's webhook (API). Unset: every delivery is refused (fails closed).
     github_webhook_secret: SecretStr | None = None
+    # Health URLs may point at private, loopback and link-local addresses (SSRF guard,
+    # app/core/ssrf.py). Local development only: refused when ENV=production.
+    health_check_allow_private: bool = False
 
     @field_validator("site_origin")
     @classmethod
@@ -162,6 +165,12 @@ class Settings(BaseSettings):
     def _require_https_in_production(self) -> Self:
         if self.env == "production" and not self.site_origin.startswith("https://"):
             raise ValueError("SITE_ORIGIN must use https when ENV=production")
+        return self
+
+    @model_validator(mode="after")
+    def _refuse_private_health_urls_in_production(self) -> Self:
+        if self.env == "production" and self.health_check_allow_private:
+            raise ValueError("HEALTH_CHECK_ALLOW_PRIVATE must be false when ENV=production")
         return self
 
     @property

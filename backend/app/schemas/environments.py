@@ -62,17 +62,18 @@ class EnvironmentPolicyUpdate(BaseModel):
 
 
 class EnvironmentUpdate(BaseModel):
-    """Health-check timing and policy. The health URL is set in Sprint 4, behind the SSRF guard,
-    so ``health_url`` is not accepted here yet.
+    """Health URL, health-check timing and policy. Only ``health_url`` may be null (clears it);
+    the service checks a non-null one with the SSRF guard (422 ``health_url_not_allowed``).
     """
 
     model_config = ConfigDict(extra="forbid")
 
     @model_validator(mode="after")
     def _no_nulls(self) -> Self:
-        _reject_nulls(self)
+        _reject_nulls(self, frozenset({"health_url"}))
         return self
 
+    health_url: Annotated[str, Field(min_length=1, max_length=2048)] | None = None
     expected_status: Annotated[int, Field(ge=100, le=599)] | None = None
     check_interval_seconds: Annotated[int, Field(ge=10, le=86_400)] | None = None
     timeout_ms: Annotated[int, Field(ge=100, le=60_000)] | None = None

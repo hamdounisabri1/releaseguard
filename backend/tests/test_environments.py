@@ -1,6 +1,7 @@
 """Environment read and update: Admin-only edits, policy validation, cross-workspace 404."""
 
 import uuid
+from datetime import UTC, datetime
 from typing import Any
 
 import pytest
@@ -9,9 +10,11 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.core.permissions import Role
-from app.models import AuditLog, Workspace
+from app.models import AuditLog, Environment, Workspace
+from app.models.enums import HealthStatus
 from tests.conftest import SITE_ORIGIN, sign_in
 from tests.factories import make_workspace, make_workspace_user
+from tests.snapshots import table_counts
 
 ORIGIN = {"Origin": SITE_ORIGIN}
 
@@ -119,8 +122,10 @@ async def test_another_workspaces_environment_is_404(db_client: AsyncClient, db:
 @pytest.mark.parametrize(
     "body",
     [
-        {"health_url": "http://169.254.169.254/"},  # arrives in S4 with the SSRF guard
+        {"health_url": ""},
+        {"health_url": "x" * 2049},
         {"failure_threshold": 0},
+        {"failure_threshold": None},
         {"timeout_ms": 99},
         {"expected_status": 600},
         {"policy": {"min_approvals": 0}},
@@ -139,6 +144,117 @@ async def test_invalid_input_is_422(
 
     assert response.status_code == 422
     assert response.json()["error"]["code"] == "validation_error"
+
+
+async def test_admin_saves_a_health_url_and_the_check_state_restarts(
+    db_client: AsyncClient, db: Session
+) -> None:
+    _as(db_client, db, Role.ADMIN)
+    dev, _, _ = await _environments(db_client)
+
+    response = await _patch(db_client, dev["id"], {"health_url": "https://taskflow.example.com/h"})
+
+    assert response.status_code == 200
+    body = response.json()
+    assert body["health_url"] == "https://taskflow.example.com/h"
+    assert (body["health_status"], body["consecutive_failures"]) == ("unknown", 0)
+    assert body["next_check_at"] is None
+    (entry,) = db.scalars(select(AuditLog).where(AuditLog.action == "environment.updated")).all()
+    assert entry.details_json["changes"] == {
+        "health_url": {"from": None, "to": "https://taskflow.example.com/h"}
+    }
+
+
+async def test_the_audit_entry_never_stores_a_health_url_query_string(
+    db_client: AsyncClient, db: Session
+) -> None:
+    _as(db_client, db, Role.ADMIN)
+    dev, _, _ = await _environments(db_client)
+    await _patch(db_client, dev["id"], {"health_url": "https://one.example.com/h?key=secret"})
+
+    response = await _patch(
+        db_client, dev["id"], {"health_url": "https://two.example.com:8443/h?key=other#frag"}
+    )
+
+    assert response.status_code == 200
+    assert response.json()["health_url"] == "https://two.example.com:8443/h?key=other#frag"
+    entries = db.scalars(
+        select(AuditLog).where(AuditLog.action == "environment.updated").order_by(AuditLog.id)
+    ).all()
+    assert [e.details_json["changes"]["health_url"] for e in entries] == [
+        {"from": None, "to": "https://one.example.com/h"},
+        {"from": "https://one.example.com/h", "to": "https://two.example.com:8443/h"},
+    ]
+    assert all("secret" not in str(e.details_json) for e in entries)
+
+
+async def test_changing_the_health_url_resets_a_running_check(
+    db_client: AsyncClient, db: Session
+) -> None:
+    _as(db_client, db, Role.ADMIN)
+    dev, _, _ = await _environments(db_client)
+    await _patch(db_client, dev["id"], {"health_url": "https://one.example.com/h"})
+    environment = db.get(Environment, uuid.UUID(dev["id"]))
+    assert environment is not None
+    environment.health_status = HealthStatus.UNHEALTHY
+    environment.consecutive_failures = 3
+    environment.next_check_at = datetime(2030, 1, 1, tzinfo=UTC)
+    db.commit()
+
+    response = await _patch(db_client, dev["id"], {"health_url": "https://two.example.com/h"})
+
+    body = response.json()
+    assert (body["health_status"], body["consecutive_failures"]) == ("unknown", 0)
+    assert body["next_check_at"] is None
+
+
+@pytest.mark.parametrize(
+    ("url", "reason"),
+    [
+        ("http://169.254.169.254/", "address_not_allowed"),
+        ("http://localhost:8000/healthz", "address_not_allowed"),
+        ("file:///etc/passwd", "scheme_not_allowed"),
+        ("https://user:hunter2@example.com/", "userinfo_not_allowed"),
+    ],
+)
+async def test_a_blocked_health_url_is_422_and_changes_nothing(
+    db_client: AsyncClient, db: Session, url: str, reason: str
+) -> None:
+    _as(db_client, db, Role.ADMIN)
+    dev, _, _ = await _environments(db_client)
+    before = table_counts(db)
+
+    response = await _patch(db_client, dev["id"], {"health_url": url})
+
+    assert response.status_code == 422
+    error = response.json()["error"]
+    assert error["code"] == "health_url_not_allowed"
+    assert error["details"] == {"reason": reason}
+    assert url not in response.text and "hunter2" not in response.text
+    assert table_counts(db) == before
+    assert (await db_client.get(f"/api/v1/environments/{dev['id']}")).json()["health_url"] is None
+
+
+async def test_null_clears_the_health_url(db_client: AsyncClient, db: Session) -> None:
+    _as(db_client, db, Role.ADMIN)
+    dev, _, _ = await _environments(db_client)
+    await _patch(db_client, dev["id"], {"health_url": "https://taskflow.example.com/h"})
+
+    response = await _patch(db_client, dev["id"], {"health_url": None})
+
+    assert response.status_code == 200
+    assert response.json()["health_url"] is None
+
+
+async def test_a_developer_cannot_set_a_health_url(db_client: AsyncClient, db: Session) -> None:
+    workspace = _as(db_client, db, Role.ADMIN)
+    dev, _, _ = await _environments(db_client)
+    _as(db_client, db, Role.DEVELOPER, workspace)
+
+    response = await _patch(db_client, dev["id"], {"health_url": "https://taskflow.example.com/h"})
+
+    assert response.status_code == 403
+    assert (await db_client.get(f"/api/v1/environments/{dev['id']}")).json()["health_url"] is None
 
 
 async def test_promote_from_must_be_a_sibling_environment(

@@ -8,8 +8,9 @@ from sqlalchemy.orm import Session
 
 from app.core.errors import UnprocessableError
 from app.core.permissions import Capability
+from app.core.ssrf import HealthUrlRefusedError, check_health_url, redact_health_url
 from app.models import Environment
-from app.models.enums import ApplicationStatus
+from app.models.enums import ApplicationStatus, HealthStatus
 from app.repositories import applications as application_repository
 from app.repositories import environments as environment_repository
 from app.schemas.environments import EnvironmentPolicy, EnvironmentUpdate
@@ -21,6 +22,13 @@ from app.services.authz import ensure_can, found
 
 class InvalidPolicyError(UnprocessableError):
     code = "invalid_policy"
+
+
+class HealthUrlNotAllowedError(UnprocessableError):
+    """The message never contains the URL; ``details["reason"]`` is the guard's reason code."""
+
+    code = "health_url_not_allowed"
+    message = "This health URL is not allowed."
 
 
 def list_environments(
@@ -60,9 +68,21 @@ def _check_promotion(
 
 
 def update_environment(
-    db: Session, principal: Principal, environment_id: uuid.UUID, data: EnvironmentUpdate
+    db: Session,
+    principal: Principal,
+    environment_id: uuid.UUID,
+    data: EnvironmentUpdate,
+    *,
+    allow_private_health_urls: bool,
 ) -> Environment:
     ensure_can(principal, Capability.CONFIGURE_ENVIRONMENTS)
+    if data.health_url is not None:
+        # Static check only: the API makes no DNS lookups. The worker resolves, checks every
+        # address and pins it before each request (app/core/ssrf.py).
+        try:
+            check_health_url(data.health_url, allow_private=allow_private_health_urls)
+        except HealthUrlRefusedError as refused:
+            raise HealthUrlNotAllowedError(details={"reason": refused.reason}) from None
     environment = found(environment_repository.get(db, principal.workspace_id, environment_id))
     # Lock the application row: edits to its environments are serialized, so two concurrent
     # policy changes can't each pass the cycle check and together create a promotion cycle.
@@ -100,12 +120,24 @@ def update_environment(
     for field, change in changes.items():
         if field != "policy":
             setattr(environment, field, change["to"])
+    if "health_url" in changes:
+        # A new URL starts from scratch; NULL `next_check_at` means due now for the sweep.
+        environment.health_status = HealthStatus.UNKNOWN
+        environment.consecutive_failures = 0
+        environment.next_check_at = None
+    audited = dict(changes)
+    if "health_url" in audited:
+        # audit_logs is append-only: a query string can hold a token, so keep only the address.
+        audited["health_url"] = {
+            side: None if url is None else redact_health_url(url)
+            for side, url in audited["health_url"].items()
+        }
     record_audit(
         db,
         principal.actor,
         "environment.updated",
         AuditTarget("environment", environment.id),
-        {"changes": changes},
+        {"changes": audited},
     )
     db.commit()
     return environment

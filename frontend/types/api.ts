@@ -318,8 +318,8 @@ export interface paths {
         options?: never;
         head?: never;
         /**
-         * Edit health-check timing and policy (Admin)
-         * @description Only the fields sent change; `policy` is merged field by field. `promote_from_environment_id` must be another environment of the same application and must not create a cycle (422 `invalid_policy`). The health URL arrives in Sprint 4.
+         * Edit health URL, health-check timing and policy (Admin)
+         * @description Only the fields sent change; `policy` is merged field by field. `promote_from_environment_id` must be another environment of the same application and must not create a cycle (422 `invalid_policy`). `health_url` (`null` clears it) must be an http or https URL that passes the SSRF guard (no credentials, no localhost, no private, loopback, link-local or multicast address, unless the server allows private health URLs for local development); otherwise 422 `health_url_not_allowed` with `details.reason`. Changing it resets the health status to `unknown`; the worker resolves the host again before every request.
          */
         patch: operations["update_environment_api_v1_environments__environment_id__patch"];
         trace?: never;
@@ -1174,8 +1174,8 @@ export interface components {
         EnvironmentType: "development" | "staging" | "production";
         /**
          * EnvironmentUpdate
-         * @description Health-check timing and policy. The health URL is set in Sprint 4, behind the SSRF guard,
-         *     so ``health_url`` is not accepted here yet.
+         * @description Health URL, health-check timing and policy. Only ``health_url`` may be null (clears it);
+         *     the service checks a non-null one with the SSRF guard (422 ``health_url_not_allowed``).
          */
         EnvironmentUpdate: {
             /** Check Interval Seconds */
@@ -1184,6 +1184,8 @@ export interface components {
             expected_status?: number | null;
             /** Failure Threshold */
             failure_threshold?: number | null;
+            /** Health Url */
+            health_url?: string | null;
             policy?: components["schemas"]["EnvironmentPolicyUpdate"] | null;
             /** Timeout Ms */
             timeout_ms?: number | null;

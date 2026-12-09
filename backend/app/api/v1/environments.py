@@ -3,7 +3,7 @@
 import uuid
 from typing import Annotated
 
-from fastapi import APIRouter, Depends
+from fastapi import APIRouter, Depends, Request
 
 from app.api.deps import DbSession, require_capability
 from app.core.permissions import Capability
@@ -34,15 +34,27 @@ def get_environment(environment_id: uuid.UUID, principal: Viewer, db: DbSession)
 
 @router.patch(
     "/{environment_id}",
-    summary="Edit health-check timing and policy (Admin)",
+    summary="Edit health URL, health-check timing and policy (Admin)",
     description="Only the fields sent change; `policy` is merged field by field. "
     "`promote_from_environment_id` must be another environment of the same application and "
-    "must not create a cycle (422 `invalid_policy`). The health URL arrives in Sprint 4.",
+    "must not create a cycle (422 `invalid_policy`). `health_url` (`null` clears it) must be "
+    "an http or https URL that passes the SSRF guard (no credentials, no localhost, no "
+    "private, loopback, link-local or multicast address, unless the server allows private "
+    "health URLs for local development); otherwise 422 `health_url_not_allowed` with "
+    "`details.reason`. Changing it resets the health status to `unknown`; the worker resolves "
+    "the host again before every request.",
     responses={409: {"model": ErrorResponse, "description": "The application is archived."}},
 )
 def update_environment(
-    environment_id: uuid.UUID, body: EnvironmentUpdate, principal: Configurer, db: DbSession
+    environment_id: uuid.UUID,
+    body: EnvironmentUpdate,
+    principal: Configurer,
+    db: DbSession,
+    request: Request,
 ) -> EnvironmentOut:
+    allow_private = request.app.state.settings.health_check_allow_private
     return EnvironmentOut.model_validate(
-        environment_service.update_environment(db, principal, environment_id, body)
+        environment_service.update_environment(
+            db, principal, environment_id, body, allow_private_health_urls=allow_private
+        )
     )
