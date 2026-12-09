@@ -9,6 +9,7 @@ from sqlalchemy.orm import Session
 from app.core.errors import UnprocessableError
 from app.core.permissions import Capability
 from app.core.ssrf import HealthUrlRefusedError, check_health_url, redact_health_url
+from app.core.verification import minimum_verify_timeout_seconds
 from app.models import Environment
 from app.models.enums import ApplicationStatus, HealthStatus
 from app.repositories import applications as application_repository
@@ -29,6 +30,13 @@ class HealthUrlNotAllowedError(UnprocessableError):
 
     code = "health_url_not_allowed"
     message = "This health URL is not allowed."
+
+
+class VerifyTimeoutTooShortError(UnprocessableError):
+    """``details["minimum"]`` is the shortest ``verify_timeout_seconds`` that fits the checks."""
+
+    code = "verify_timeout_too_short"
+    message = "verify_timeout_seconds is too short for verify_successes checks."
 
 
 def list_environments(
@@ -67,6 +75,23 @@ def _check_promotion(
         ).promote_from_environment_id
 
 
+def _check_verify_window(environment: Environment, data: EnvironmentUpdate) -> None:
+    """Refuse a combination (sent values over stored ones) whose verification can't finish:
+    ``verify_successes`` passes need checks ``VERIFY_CHECK_INTERVAL_SECONDS`` apart plus each
+    probe's ``timeout_ms``, all within ``verify_timeout_seconds``. Only when one of the three
+    is sent. Writes nothing.
+    """
+    if not {"verify_successes", "verify_timeout_seconds", "timeout_ms"} & data.model_fields_set:
+        return
+    sent = data.model_dump(exclude_unset=True, exclude_none=True)
+    successes = sent.get("verify_successes", environment.verify_successes)
+    timeout_seconds = sent.get("verify_timeout_seconds", environment.verify_timeout_seconds)
+    timeout_ms = sent.get("timeout_ms", environment.timeout_ms)
+    minimum = minimum_verify_timeout_seconds(successes, timeout_ms)
+    if timeout_seconds < minimum:
+        raise VerifyTimeoutTooShortError(details={"minimum": minimum})
+
+
 def update_environment(
     db: Session,
     principal: Principal,
@@ -99,6 +124,7 @@ def update_environment(
     for field, value in data.model_dump(exclude_unset=True, exclude={"policy"}).items():
         if getattr(environment, field) != value:
             changes[field] = {"from": getattr(environment, field), "to": value}
+    _check_verify_window(environment, data)
 
     if data.policy is not None:
         current = EnvironmentPolicy.model_validate(environment.policy)

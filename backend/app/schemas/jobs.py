@@ -6,6 +6,7 @@ runs.
 """
 
 import uuid
+from datetime import datetime
 from enum import StrEnum
 
 from pydantic import BaseModel, ConfigDict
@@ -58,3 +59,12 @@ class HealthCheckPayload(JobPayload):
 
 class DeploymentJobPayload(JobPayload):
     deployment_id: uuid.UUID
+
+
+class VerifyDeploymentPayload(DeploymentJobPayload):
+    """The job ``transition()`` enqueues carries only ``deployment_id``: its first check sets the
+    deadline. Each follow-up check repeats it and counts on from ``sequence``.
+    """
+
+    deadline: datetime | None = None
+    sequence: int = 0

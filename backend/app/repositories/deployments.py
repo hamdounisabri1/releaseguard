@@ -6,6 +6,7 @@ Only ``deployment_service`` writes here: it alone changes ``deployments.status``
 import uuid
 from collections.abc import Sequence
 from dataclasses import dataclass
+from datetime import datetime
 
 from sqlalchemy import Row, Select, func, select
 from sqlalchemy.orm import Session
@@ -201,6 +202,19 @@ def list_page(
         query.order_by(Deployment.created_at.desc(), Deployment.id).offset(offset).limit(limit)
     ).all()
     return [_row(row) for row in rows], total
+
+
+def last_entered_at(
+    db: Session, workspace_id: uuid.UUID, deployment_id: uuid.UUID, status: DeploymentStatus
+) -> datetime | None:
+    """When the deployment last moved into ``status`` (its newest such event), or ``None``."""
+    return db.scalar(
+        select(func.max(DeploymentEvent.created_at)).where(
+            DeploymentEvent.workspace_id == workspace_id,
+            DeploymentEvent.deployment_id == deployment_id,
+            DeploymentEvent.to_status == status.value,
+        )
+    )
 
 
 def list_events(

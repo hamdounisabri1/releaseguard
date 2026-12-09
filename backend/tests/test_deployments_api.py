@@ -244,10 +244,12 @@ async def test_a_request_cannot_carry_more_than_its_fields(
     assert response.status_code == 422
 
 
-# --- Verification placeholder (until Sprint 4) ----------------------------------------------
+# --- Verification without a health URL (the rest is in test_verification.py) ----------------
 
 
-async def test_verifying_moves_to_succeeded_until_health_checks_exist(db: Session) -> None:
+async def test_verifying_succeeds_at_once_when_the_environment_has_no_health_url(
+    db: Session,
+) -> None:
     application, environments, release = _setup(db)
     deployment = make_deployment(
         db, release, environments[E.DEVELOPMENT], DeploymentStatus.DEPLOYING
@@ -262,7 +264,7 @@ async def test_verifying_moves_to_succeeded_until_health_checks_exist(db: Sessio
     db.commit()
     worker = Worker(
         session=lambda: nullcontext(db),
-        jobs={JobKind.VERIFY_DEPLOYMENT.value: verify_spec()},
+        jobs={JobKind.VERIFY_DEPLOYMENT.value: verify_spec(allow_private=False)},
         config=WorkerConfig(),
         clock=lambda: datetime.now(UTC),
     )

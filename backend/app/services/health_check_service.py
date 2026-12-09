@@ -8,6 +8,7 @@ environment. A ``blocked`` result (the SSRF guard refused the URL) counts as a f
 """
 
 import uuid
+from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 
@@ -15,18 +16,22 @@ from sqlalchemy.orm import Session
 
 from app.core.logging import get_logger
 from app.core.ssrf import ProbeResult
+from app.core.verification import VERIFY_CHECK_INTERVAL
 from app.models import Environment, HealthCheck
 from app.models.enums import (
     ApplicationStatus,
+    DeploymentStatus,
     HealthCheckKind,
     HealthCheckOutcome,
     HealthStatus,
 )
 from app.repositories import applications as application_repository
+from app.repositories import deployments as deployment_repository
 from app.repositories import environments as environment_repository
 from app.repositories import health_checks as health_check_repository
 from app.repositories import run_tracking
-from app.schemas.jobs import HealthCheckPayload, JobKind
+from app.schemas.jobs import HealthCheckPayload, JobKind, VerifyDeploymentPayload
+from app.services import deployment_service
 from app.services.audit import Actor, AuditTarget, record_audit
 from app.services.jobs import enqueue
 
@@ -141,12 +146,198 @@ def record_scheduled_check(
         ),
     )
     previous = apply_result(environment, result.outcome == HealthCheckOutcome.PASS.value, now)
+    _audit_health_change(db, environment, previous)
+    return True
+
+
+def _audit_health_change(db: Session, environment: Environment, previous: str) -> None:
     if environment.health_status != previous:
         record_audit(
             db,
-            Actor.system(workspace_id),
+            Actor.system(environment.workspace_id),
             "environment.health_changed",
             AuditTarget("environment", environment.id),
             {"from": previous, "to": environment.health_status},
         )
-    return True
+
+
+# --- Verification (SCRUM-69) ----------------------------------------------------------------
+
+
+@dataclass(frozen=True, slots=True)
+class VerifyRequest:
+    """What one verification check needs (read before the request). ``deadline`` is when the
+    whole verification ends: the follow-up jobs carry it.
+    """
+
+    url: str
+    expected_status: int
+    timeout_ms: int
+    deadline: datetime
+
+
+def prepare_verification(
+    db: Session,
+    workspace_id: uuid.UUID,
+    deployment_id: uuid.UUID,
+    *,
+    sequence: int,
+    deadline: datetime | None,
+    now: datetime,
+) -> VerifyRequest | None:
+    """The request to make, or ``None`` when there is nothing to verify. Never commits.
+
+    - The deployment isn't Verifying any more: nothing.
+    - No health URL on the **first** job (sequence 0, no verification check yet): Succeeded at
+      once with ``{"verification": "no_health_url"}`` (nothing could be checked, and the event
+      says so).
+    - No health URL on a later job: the URL was cleared while verifying, which must not pass a
+      failing verification → Unhealthy ``health_url_removed`` (environment ``unhealthy``).
+    - ``deadline`` (from the job) is ``None`` on the first job: it is
+      ``verify_timeout_seconds`` after the deployment entered Verifying (its newest such event;
+      now if there is none), so a delayed job doesn't stretch the window.
+    """
+    deployment = deployment_repository.get_for_update(db, workspace_id, deployment_id)
+    if deployment is None or deployment.status != DeploymentStatus.VERIFYING.value:
+        return None
+    environment = environment_repository.get(db, workspace_id, deployment.environment_id)
+    if environment is None:
+        return None
+    if environment.health_url is None:
+        first = sequence == 0 and not health_check_repository.list_for_deployment(
+            db, workspace_id, deployment.id, kind=HealthCheckKind.VERIFICATION.value
+        )
+        if first:
+            deployment_service.finish_verification(
+                db, deployment, healthy=True, details={"verification": "no_health_url"}, now=now
+            )
+        else:
+            db.refresh(environment, with_for_update=True)
+            previous = environment.health_status
+            environment.health_status = HealthStatus.UNHEALTHY.value
+            deployment_service.finish_verification(
+                db, deployment, healthy=False, details={"reason": "health_url_removed"}, now=now
+            )
+            _audit_health_change(db, environment, previous)
+        return None
+    if deadline is None:
+        entered = deployment_repository.last_entered_at(
+            db, workspace_id, deployment.id, DeploymentStatus.VERIFYING
+        )
+        deadline = min(entered or now, now) + timedelta(seconds=environment.verify_timeout_seconds)
+    return VerifyRequest(
+        url=environment.health_url,
+        expected_status=environment.expected_status,
+        timeout_ms=environment.timeout_ms,
+        deadline=deadline,
+    )
+
+
+def _trailing(rows: Sequence[HealthCheck], *, passed: bool) -> int:
+    """How many of the newest rows, without a break, are passes (or non-passes)."""
+    count = 0
+    for row in rows:
+        if (row.outcome == HealthCheckOutcome.PASS.value) is not passed:
+            break
+        count += 1
+    return count
+
+
+def record_verification_check(
+    db: Session,
+    workspace_id: uuid.UUID,
+    deployment_id: uuid.UUID,
+    *,
+    url: str,
+    result: ProbeResult,
+    deadline: datetime,
+    sequence: int,
+    now: datetime,
+) -> str | None:
+    """Store the result and decide. When the environment's URL is no longer ``url`` (it changed
+    during the request), the result describes the old URL: nothing is recorded or decided and
+    only the next check is queued (same ``deadline``). ``verify_successes`` consecutive passes
+    → Succeeded;
+    ``failure_threshold`` consecutive failures (a ``blocked`` result counts) → Unhealthy; past
+    ``deadline`` without either → Unhealthy (``verify_timeout``); otherwise the next check is
+    queued ``VERIFY_CHECK_INTERVAL`` later. Returns the deployment's new status (the current
+    one while it goes on), or ``None`` when it isn't Verifying any more and nothing was
+    recorded. Locks deployment, then environment. Never commits.
+    """
+    deployment = deployment_repository.get_for_update(db, workspace_id, deployment_id)
+    if deployment is None or deployment.status != DeploymentStatus.VERIFYING.value:
+        return None
+    environment = environment_repository.get(db, workspace_id, deployment.environment_id)
+    if environment is None:
+        return None
+    db.refresh(environment, with_for_update=True)
+    if environment.health_url != url:
+        _enqueue_next_check(db, deployment.id, workspace_id, deadline, sequence, now)
+        return deployment.status
+    health_check_repository.add(
+        db,
+        workspace_id,
+        HealthCheck(
+            workspace_id=workspace_id,
+            environment_id=environment.id,
+            deployment_id=deployment.id,
+            kind=HealthCheckKind.VERIFICATION.value,
+            outcome=result.outcome,
+            checked_at=now,
+            http_status=result.http_status,
+            response_time_ms=result.response_time_ms,
+            error_message=result.error,
+        ),
+    )
+    rows = health_check_repository.list_for_deployment(
+        db, workspace_id, deployment.id, kind=HealthCheckKind.VERIFICATION.value
+    )
+    passes = _trailing(rows, passed=True)
+    failures = _trailing(rows, passed=False)
+    previous = environment.health_status
+    environment.last_checked_at = now
+
+    if passes >= environment.verify_successes:
+        environment.consecutive_failures = 0
+        environment.health_status = HealthStatus.HEALTHY.value
+        deployment_service.finish_verification(
+            db,
+            deployment,
+            healthy=True,
+            details={"verification": "passed", "checks": len(rows)},
+            now=now,
+        )
+    elif failures >= environment.failure_threshold or now >= deadline:
+        reason = (
+            "failure_threshold" if failures >= environment.failure_threshold else "verify_timeout"
+        )
+        # Scheduled checks carry on from the same count (it is 0 after a trailing pass).
+        environment.consecutive_failures = failures
+        environment.health_status = HealthStatus.UNHEALTHY.value
+        deployment_service.finish_verification(
+            db, deployment, healthy=False, details={"reason": reason, "checks": len(rows)}, now=now
+        )
+    else:
+        _enqueue_next_check(db, deployment.id, workspace_id, deadline, sequence, now)
+    _audit_health_change(db, environment, previous)
+    return deployment.status
+
+
+def _enqueue_next_check(
+    db: Session,
+    deployment_id: uuid.UUID,
+    workspace_id: uuid.UUID,
+    deadline: datetime,
+    sequence: int,
+    now: datetime,
+) -> None:
+    enqueue(
+        db,
+        workspace_id,
+        JobKind.VERIFY_DEPLOYMENT,
+        VerifyDeploymentPayload(
+            deployment_id=deployment_id, deadline=deadline, sequence=sequence + 1
+        ),
+        dedupe_key=f"{JobKind.VERIFY_DEPLOYMENT}:{deployment_id}:{sequence + 1}",
+        run_after=now + VERIFY_CHECK_INTERVAL,
+    )

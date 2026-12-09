@@ -22,10 +22,9 @@ logger = get_logger(__name__)
 
 
 def build_registry(settings: Settings, github: GitHubAppClient | None) -> dict[str, JobSpec]:
-    # No GitHub needed: moves Verifying on (a placeholder until health checks, Sprint 4), and the
-    # scheduled health checks.
+    # No GitHub needed: the verification of a Verifying deployment and the scheduled health checks.
     jobs: dict[str, JobSpec] = {
-        JobKind.VERIFY_DEPLOYMENT: verify_spec(),
+        JobKind.VERIFY_DEPLOYMENT: verify_spec(allow_private=settings.health_check_allow_private),
         JobKind.HEALTH_CHECK: scheduled_check_spec(
             allow_private=settings.health_check_allow_private
         ),

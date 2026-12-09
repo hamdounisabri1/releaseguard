@@ -776,24 +776,40 @@ def auto_deploy_for_release(db: Session, release: Release) -> list[Deployment]:
     return created
 
 
-def complete_verification(
+def finish_verification(
+    db: Session,
+    deployment: Deployment,
+    *,
+    healthy: bool,
+    details: Mapping[str, Any],
+    now: datetime,
+) -> None:
+    """Verifying → Succeeded (``healthy``) or Unhealthy. The caller holds the deployment's row
+    lock and has checked it is Verifying (``transition`` refuses anything else). Never commits.
+    """
+    transition(
+        db,
+        deployment,
+        S.SUCCEEDED if healthy else S.UNHEALTHY,
+        actor=Actor.system(deployment.workspace_id),
+        source=EventSource.WORKER,
+        details=details,
+        now=now,
+    )
+
+
+def fail_verification(
     db: Session, workspace_id: uuid.UUID, deployment_id: uuid.UUID, *, now: datetime
 ) -> bool:
-    """Verifying → Succeeded right away. **Sprint 2 placeholder:** Sprint 4 replaces it with
-    health-check verification (``verify_successes`` passes within ``verify_timeout_seconds``,
-    else Unhealthy). ``False`` when the deployment isn't Verifying. Never commits.
+    """Verifying → Unhealthy (``verification_error``): the dead hook of the verify job, so a
+    verification that can't run never leaves the environment's deployment Verifying for good.
+    ``False`` when the deployment isn't Verifying any more. Never commits.
     """
     deployment = deployment_repository.get_for_update(db, workspace_id, deployment_id)
     if deployment is None or deployment.status != S.VERIFYING.value:
         return False
-    transition(
-        db,
-        deployment,
-        S.SUCCEEDED,
-        actor=Actor.system(workspace_id),
-        source=EventSource.WORKER,
-        details={"verification": "skipped_until_health_checks"},
-        now=now,
+    finish_verification(
+        db, deployment, healthy=False, details={"reason": "verification_error"}, now=now
     )
     return True
 
