@@ -44,6 +44,33 @@ export function deploymentsQueryOptions(filters: DeploymentFilters) {
   });
 }
 
+export type DeploymentCreate = components["schemas"]["DeploymentCreate"];
+
+/** One deployment, without its timeline (the "current version" of an environment). */
+export function fetchDeployment(deploymentId: string): Promise<Deployment> {
+  return unwrap(
+    api.GET("/api/v1/deployments/{deployment_id}", {
+      params: { path: { deployment_id: deploymentId } },
+    }),
+  );
+}
+
+/**
+ * Requests a deployment (Admin, Developer). The Idempotency-Key makes a retry of the same
+ * request return the same deployment instead of a second one.
+ */
+export function requestDeployment(
+  body: DeploymentCreate,
+  idempotencyKey: string,
+): Promise<components["schemas"]["DeploymentOut"]> {
+  return unwrap(
+    api.POST("/api/v1/deployments", {
+      params: { header: { "Idempotency-Key": idempotencyKey } },
+      body,
+    }),
+  );
+}
+
 export type DeploymentWithEvents = { deployment: Deployment; events: DeploymentEvent[] };
 
 /** One deployment and its timeline, fetched together so they never disagree. */

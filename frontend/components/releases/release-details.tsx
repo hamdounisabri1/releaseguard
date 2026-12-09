@@ -5,6 +5,7 @@ import { ArrowLeft, ExternalLink } from "lucide-react";
 import Link from "next/link";
 import { useParams } from "next/navigation";
 
+import { RequestDeploymentDialog } from "@/components/deployments/request-deployment-dialog";
 import { DeploymentsTable } from "@/components/deployments/deployments-table";
 import { ReleaseSourceBadge } from "@/components/releases/release-source-badge";
 import { ApiErrorState } from "@/components/states/api-error-state";
@@ -13,7 +14,9 @@ import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { formatDateTime } from "@/lib/format";
 import { isUuid } from "@/lib/ids";
+import { can } from "@/lib/permissions";
 import { ApiError } from "@/services/api";
+import { meQueryOptions } from "@/services/auth";
 import { type Release, releaseQueryOptions } from "@/services/releases";
 
 function Field({ label, children }: { label: string; children: React.ReactNode }) {
@@ -85,6 +88,13 @@ function BuildCard({ release }: { release: Release }) {
   );
 }
 
+/** The request button, for roles that may request (the API still answers 403 otherwise). */
+function RequestAction({ release }: { release: Release }) {
+  const { data: me } = useQuery(meQueryOptions);
+  if (!me || !can(me.role, "request_deployments")) return null;
+  return <RequestDeploymentDialog release={release} />;
+}
+
 const NOT_FOUND = new ApiError(404, "not_found", "This release doesn't exist.");
 
 /** One release: version, commit, digest, source, the CI run that built it and its deployments. */
@@ -113,14 +123,18 @@ export function ReleaseDetails() {
           </Link>
         </Button>
       </div>
-      <section className="flex flex-col gap-1">
-        <h1 className="flex flex-wrap items-center gap-2 text-2xl font-semibold tracking-tight">
-          <span className="break-words">Release {release.version}</span>
-          <ReleaseSourceBadge source={release.source} />
-        </h1>
-        <p className="text-sm text-muted-foreground">
-          Registered <time dateTime={release.created_at}>{formatDateTime(release.created_at)}</time>
-        </p>
+      <section className="flex flex-wrap items-start justify-between gap-3">
+        <div className="flex flex-col gap-1">
+          <h1 className="flex flex-wrap items-center gap-2 text-2xl font-semibold tracking-tight">
+            <span className="break-words">Release {release.version}</span>
+            <ReleaseSourceBadge source={release.source} />
+          </h1>
+          <p className="text-sm text-muted-foreground">
+            Registered{" "}
+            <time dateTime={release.created_at}>{formatDateTime(release.created_at)}</time>
+          </p>
+        </div>
+        <RequestAction release={release} />
       </section>
       <BuildCard release={release} />
       {release.release_notes ? (
