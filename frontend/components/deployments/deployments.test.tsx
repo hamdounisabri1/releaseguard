@@ -34,6 +34,7 @@ const DEPLOYMENT: Deployment = {
   release_id: "r1",
   environment_id: "e-staging",
   operation_type: "deploy",
+  rollback_of_deployment_id: null,
   status: "queued",
   requested_by: "u1",
   reason: null,

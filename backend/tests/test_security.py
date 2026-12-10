@@ -101,6 +101,11 @@ BODIES: dict[tuple[str, str], dict[str, Any] | None] = {
     },
     ("POST", "/api/v1/deployments/{deployment_id}/decisions"): {"decision": "approve"},
     ("POST", "/api/v1/deployments/{deployment_id}/cancel"): None,
+    ("POST", "/api/v1/rollbacks"): {
+        "release_id": str(uuid.uuid4()),
+        "environment_id": str(uuid.uuid4()),
+        "reason": "Back to the last good build",
+    },
     ("PATCH", "/api/v1/workspace/settings"): {"block_self_approval": True},
     # Unsigned: the sweep checks a session or cookie is no substitute for the signature.
     ("POST", "/api/v1/github/webhooks"): {

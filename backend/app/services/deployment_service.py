@@ -100,6 +100,21 @@ class PromotionRequiredError(UnprocessableError):
     message = "The release needs a succeeded deployment in the environment it promotes from."
 
 
+class NothingToRollBackError(UnprocessableError):
+    code = "nothing_to_roll_back"
+    message = "The environment has no current deployment to roll back."
+
+
+class RollbackPendingError(ConflictError):
+    code = "rollback_pending"
+    message = "A rollback of this environment is already waiting for approval."
+
+
+class RollbackTargetIneligibleError(UnprocessableError):
+    code = "rollback_target_ineligible"
+    message = "The release can't be rolled back to in this environment."
+
+
 class IdempotencyKeyReusedError(UnprocessableError):
     code = "idempotency_key_reused"
     message = "The Idempotency-Key was already used for a different request."
@@ -235,6 +250,10 @@ def transition(
     if (to_status is S.FAILED) != (error_code is not None):
         raise ValueError("error_code is required for failed and only for failed")
 
+    if to_status is S.VERIFYING:
+        # Lock the environment before the status change reaches the active-deployment index:
+        # a rollback locks the environment and then inserts, so the other order could deadlock.
+        environment_repository.lock(db, deployment.workspace_id, deployment.environment_id)
     now = now or datetime.now(UTC)
     deployment.status = to_status.value
     if to_status is S.DEPLOYING:
@@ -266,10 +285,14 @@ def create_deployment(
     details: Mapping[str, Any] | None = None,
     approval_expires_at: datetime | None = None,
     idempotency_key: str | None = None,
+    operation_type: OperationType = OperationType.DEPLOY,
+    rollback_of_deployment_id: uuid.UUID | None = None,
 ) -> Deployment:
     """Insert a deployment born in ``status`` (Queued or Awaiting approval), with the
     environment's policy frozen onto it, its creation event, audit entry and follow-up job.
     ``approval_expires_at`` is required for Awaiting approval and refused for anything else.
+    A rollback (``operation_type`` rollback) names the deployment it replaces and a deploy never
+    does (the database CHECK, stated here as a ``ValueError``).
 
     A second active deployment in the environment is refused by the partial unique index:
     ``EnvironmentBusyError`` (409); a key already stored for the workspace raises
@@ -281,12 +304,15 @@ def create_deployment(
         raise ValueError("approval_expires_at is required for awaiting_approval and only for it")
     if release.workspace_id != environment.workspace_id:
         raise ValueError("release and environment are in different workspaces")
+    if (operation_type is OperationType.ROLLBACK) != (rollback_of_deployment_id is not None):
+        raise ValueError("rollback_of_deployment_id is required for a rollback and only for it")
     deployment = Deployment(
         id=uuid.uuid4(),
         workspace_id=release.workspace_id,
         release_id=release.id,
         environment_id=environment.id,
-        operation_type=OperationType.DEPLOY.value,
+        operation_type=operation_type.value,
+        rollback_of_deployment_id=rollback_of_deployment_id,
         status=status.value,
         requested_by=actor.user_id,
         # Frozen whole, defaults included, so a later default can't change a pending request.
@@ -321,6 +347,14 @@ def create_deployment(
             **(
                 {"approval_expires_at": approval_expires_at.isoformat()}
                 if approval_expires_at
+                else {}
+            ),
+            **(
+                {
+                    "operation_type": operation_type.value,
+                    "rollback_of_deployment_id": str(rollback_of_deployment_id),
+                }
+                if rollback_of_deployment_id is not None
                 else {}
             ),
             **(details or {}),

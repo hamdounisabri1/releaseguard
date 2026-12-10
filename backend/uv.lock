@@ -1216,7 +1216,7 @@ requires-dist = [
     { name = "psycopg", extras = ["binary"], specifier = ">=3.2" },
     { name = "pydantic-settings", specifier = ">=2.16.3" },
     { name = "pyjwt", extras = ["crypto"], specifier = ">=2.10" },
-    { name = "sqlalchemy", specifier = ">=2.0.36" },
+    { name = "sqlalchemy", specifier = ">=2.1" },
     { name = "structlog", specifier = ">=25.1" },
     { name = "tenacity", specifier = ">=9.1" },
     { name = "uvicorn", extras = ["standard"], specifier = ">=0.54.0" },

@@ -23,6 +23,7 @@ from app.models.enums import (
     DeploymentStatus,
     EnvironmentType,
     EventSource,
+    OperationType,
 )
 from app.repositories import applications as application_repository
 from app.repositories import approvals as approval_repository
@@ -178,7 +179,11 @@ def _item(db: Session, workspace_id: uuid.UUID, row: PendingRow) -> ApprovalItem
     deployment = row.deployment
     policy = EnvironmentPolicy.model_validate(deployment.policy_snapshot)
     promotion = None
-    if policy.promote_from_environment_id is not None:
+    # Promotion doesn't apply to a rollback (its snapshot still carries the policy's field).
+    if (
+        policy.promote_from_environment_id is not None
+        and deployment.operation_type != OperationType.ROLLBACK.value
+    ):
         evidence = approval_repository.promotion_evidence(
             db, workspace_id, deployment.release_id, policy.promote_from_environment_id
         )

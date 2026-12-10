@@ -324,6 +324,26 @@ export interface paths {
         patch: operations["update_environment_api_v1_environments__environment_id__patch"];
         trace?: never;
     };
+    "/api/v1/environments/{environment_id}/rollback-candidates": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Releases an environment can be rolled back to
+         * @description Releases with a succeeded deployment in this environment, except the current one, newest success first (at most 50). `current` is the environment's current deployment (null when it has none). An empty list is a normal answer.
+         */
+        get: operations["list_rollback_candidates_api_v1_environments__environment_id__rollback_candidates_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/github/webhooks": {
         parameters: {
             query?: never;
@@ -511,6 +531,26 @@ export interface paths {
         get: operations["get_release_api_v1_releases__release_id__get"];
         put?: never;
         post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/rollbacks": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Roll an environment back to an earlier release (Admin/Developer)
+         * @description Creates a new deployment (`operation_type` `rollback`, `rollback_of_deployment_id` the environment's current deployment): queued, or awaiting approval when the environment's policy has `rollback_requires_approval`. The deployment it replaces is never modified. `reason` is required.
+         */
+        post: operations["request_rollback_api_v1_rollbacks_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -1006,6 +1046,11 @@ export interface components {
              * @description Null when the policy started it.
              */
             requested_by: string | null;
+            /**
+             * Rollback Of Deployment Id
+             * @description For a rollback, the deployment it replaces (the environment's current one when it was requested); null for a deploy.
+             */
+            rollback_of_deployment_id: string | null;
             status: components["schemas"]["DeploymentStatus"];
             /** Workflow Run Id */
             workflow_run_id: number | null;
@@ -1049,6 +1094,11 @@ export interface components {
              * @description Null when the policy started it.
              */
             requested_by: string | null;
+            /**
+             * Rollback Of Deployment Id
+             * @description For a rollback, the deployment it replaces (the environment's current one when it was requested); null for a deploy.
+             */
+            rollback_of_deployment_id: string | null;
             status: components["schemas"]["DeploymentStatus"];
             /** Workflow Run Id */
             workflow_run_id: number | null;
@@ -1614,6 +1664,84 @@ export interface components {
          * @enum {string}
          */
         Role: "admin" | "developer" | "reviewer" | "viewer";
+        /** RollbackCandidateOut */
+        RollbackCandidateOut: {
+            /** Commit Sha */
+            commit_sha: string;
+            /**
+             * Deployment Id
+             * Format: uuid
+             * @description That succeeded deployment.
+             */
+            deployment_id: string;
+            /** Image Digest */
+            image_digest: string;
+            /**
+             * Last Succeeded At
+             * Format: date-time
+             * @description When the release last succeeded in this environment.
+             */
+            last_succeeded_at: string;
+            /**
+             * Release Id
+             * Format: uuid
+             */
+            release_id: string;
+            /** Version */
+            version: string;
+        };
+        /** RollbackCandidatesOut */
+        RollbackCandidatesOut: {
+            /** @description Null when the environment has no current deployment (nothing to roll back). */
+            current: components["schemas"]["RollbackCurrentOut"] | null;
+            /**
+             * Environment Id
+             * Format: uuid
+             */
+            environment_id: string;
+            /**
+             * Items
+             * @description Releases that succeeded in this environment, except the current one, newest success first, at most 50.
+             */
+            items: components["schemas"]["RollbackCandidateOut"][];
+        };
+        /** RollbackCreate */
+        RollbackCreate: {
+            /**
+             * Environment Id
+             * Format: uuid
+             */
+            environment_id: string;
+            /** Reason */
+            reason: string;
+            /**
+             * Release Id
+             * Format: uuid
+             * @description The earlier release to put back: it must have a succeeded deployment in this environment and not be the current one.
+             */
+            release_id: string;
+        };
+        /**
+         * RollbackCurrentOut
+         * @description The environment's current deployment, which a rollback would replace.
+         */
+        RollbackCurrentOut: {
+            /**
+             * Deployment Id
+             * Format: uuid
+             */
+            deployment_id: string;
+            /** Image Digest */
+            image_digest: string;
+            /**
+             * Release Id
+             * Format: uuid
+             */
+            release_id: string;
+            status: components["schemas"]["DeploymentStatus"];
+            /** Version */
+            version: string;
+        };
         /** SetupPullRequestCreate */
         SetupPullRequestCreate: {
             /**
@@ -3153,6 +3281,64 @@ export interface operations {
             };
         };
     };
+    list_rollback_candidates_api_v1_environments__environment_id__rollback_candidates_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                environment_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RollbackCandidatesOut"];
+                };
+            };
+            /** @description Missing, invalid or expired session. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Forbidden (role, or foreign `Origin`). */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Not found (or in another workspace). */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Validation error. */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
     github_webhook_api_v1_github_webhooks_post: {
         parameters: {
             query?: never;
@@ -3794,6 +3980,75 @@ export interface operations {
                 };
             };
             /** @description Validation error. */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    request_rollback_api_v1_rollbacks_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["RollbackCreate"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DeploymentOut"];
+                };
+            };
+            /** @description Missing, invalid or expired session. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Role can't initiate rollbacks. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Release or environment not found. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Another deployment is active in the environment (`environment_busy`), the application is archived (`application_archived`), or a rollback of the environment already awaits approval (`rollback_pending`). */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Environment of another application (`environment_mismatch`), no current deployment (`nothing_to_roll_back`), or a release that isn't the current one and has no succeeded deployment here (`rollback_target_ineligible`, `details.reason` is `current` or `not_succeeded_here`). */
             422: {
                 headers: {
                     [name: string]: unknown;
