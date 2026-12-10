@@ -83,6 +83,12 @@ class EnvironmentUpdate(BaseModel):
     policy: EnvironmentPolicyUpdate | None = None
 
 
+class HealthCheckQueuedOut(BaseModel):
+    queued: bool = Field(
+        description="True when a health check was queued; false when one is already waiting."
+    )
+
+
 class EnvironmentOut(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 

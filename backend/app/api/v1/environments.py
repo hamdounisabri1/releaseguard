@@ -3,13 +3,13 @@
 import uuid
 from typing import Annotated
 
-from fastapi import APIRouter, Depends, Request
+from fastapi import APIRouter, Depends, Request, status
 
 from app.api.deps import DbSession, require_capability
 from app.core.permissions import Capability
-from app.schemas.environments import EnvironmentOut, EnvironmentUpdate
+from app.schemas.environments import EnvironmentOut, EnvironmentUpdate, HealthCheckQueuedOut
 from app.schemas.errors import UNAUTHORIZED_RESPONSE, ErrorResponse
-from app.services import environment_service
+from app.services import environment_service, health_check_service
 from app.services.auth_service import Principal
 
 router = APIRouter(
@@ -29,6 +29,24 @@ Configurer = Annotated[Principal, Depends(require_capability(Capability.CONFIGUR
 def get_environment(environment_id: uuid.UUID, principal: Viewer, db: DbSession) -> EnvironmentOut:
     return EnvironmentOut.model_validate(
         environment_service.get_environment(db, principal, environment_id)
+    )
+
+
+@router.post(
+    "/{environment_id}/health/check-now",
+    status_code=status.HTTP_202_ACCEPTED,
+    summary="Check the health URL now (Admin)",
+    description="Queues one `health.check` job and returns at once; the worker's result is a "
+    "new row in the environment's check history. A call while one is already waiting queues "
+    "nothing (`queued: false`). 409 `health_url_missing` without a health URL, "
+    "409 `application_archived`.",
+    responses={409: {"model": ErrorResponse, "description": "No health URL, or archived."}},
+)
+def check_environment_now(
+    environment_id: uuid.UUID, principal: Configurer, db: DbSession
+) -> HealthCheckQueuedOut:
+    return HealthCheckQueuedOut(
+        queued=health_check_service.request_check_now(db, principal, environment_id)
     )
 
 
