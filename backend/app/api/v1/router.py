@@ -14,6 +14,7 @@ from app.api.v1 import (
     github,
     integrations,
     releases,
+    rollbacks,
     workspace,
 )
 
@@ -27,4 +28,5 @@ api_router.include_router(environments.router)
 api_router.include_router(github.router)
 api_router.include_router(integrations.router)
 api_router.include_router(releases.router)
+api_router.include_router(rollbacks.router)
 api_router.include_router(workspace.router)

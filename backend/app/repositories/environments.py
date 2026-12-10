@@ -34,6 +34,15 @@ def get(db: Session, workspace_id: uuid.UUID, environment_id: uuid.UUID) -> Envi
     )
 
 
+def lock(db: Session, workspace_id: uuid.UUID, environment_id: uuid.UUID) -> None:
+    """Take the environment row's ``FOR UPDATE`` lock without loading it into the session."""
+    db.execute(
+        select(Environment.id)
+        .where(Environment.workspace_id == workspace_id, Environment.id == environment_id)
+        .with_for_update()
+    )
+
+
 def list_for_application(
     db: Session, workspace_id: uuid.UUID, application_id: uuid.UUID
 ) -> Sequence[Environment]:

@@ -9,10 +9,11 @@ from dataclasses import dataclass
 from datetime import datetime
 
 from sqlalchemy import Row, Select, func, select
+from sqlalchemy.dialects.postgresql import distinct_on
 from sqlalchemy.orm import Session
 
 from app.models import Application, Deployment, DeploymentEvent, Environment, Release, User
-from app.models.enums import DeploymentStatus
+from app.models.enums import DeploymentStatus, OperationType
 
 
 def add(db: Session, workspace_id: uuid.UUID, deployment: Deployment) -> Deployment:
@@ -77,6 +78,77 @@ def has_succeeded(
             .limit(1)
         )
         is not None
+    )
+
+
+@dataclass(frozen=True, slots=True)
+class RollbackCandidateRow:
+    """A release that succeeded in an environment, with its newest such deployment."""
+
+    release: Release
+    last_succeeded_at: datetime
+    deployment_id: uuid.UUID
+
+
+def rollback_candidates(
+    db: Session,
+    workspace_id: uuid.UUID,
+    environment_id: uuid.UUID,
+    exclude_release_id: uuid.UUID | None,
+    limit: int,
+) -> list[RollbackCandidateRow]:
+    """Releases with a Succeeded deployment in the environment (except ``exclude_release_id``),
+    each with its newest success, newest success first, at most ``limit``.
+    """
+    succeeded_at = func.coalesce(Deployment.finished_at, Deployment.created_at)
+    newest = (
+        select(
+            Deployment.release_id.label("release_id"),
+            Deployment.id.label("deployment_id"),
+            succeeded_at.label("succeeded_at"),
+        )
+        .where(
+            Deployment.workspace_id == workspace_id,
+            Deployment.environment_id == environment_id,
+            Deployment.status == DeploymentStatus.SUCCEEDED.value,
+        )
+        .ext(distinct_on(Deployment.release_id))
+        .order_by(Deployment.release_id, succeeded_at.desc(), Deployment.id)
+        .subquery()
+    )
+    query = (
+        select(Release, newest.c.succeeded_at, newest.c.deployment_id)
+        .join(newest, newest.c.release_id == Release.id)
+        .where(Release.workspace_id == workspace_id)
+    )
+    if exclude_release_id is not None:
+        query = query.where(Release.id != exclude_release_id)
+    rows = db.execute(query.order_by(newest.c.succeeded_at.desc(), Release.id).limit(limit)).all()
+    return [RollbackCandidateRow(release, at, deployment_id) for release, at, deployment_id in rows]
+
+
+def decidable_rollback_id(
+    db: Session,
+    workspace_id: uuid.UUID,
+    environment_id: uuid.UUID,
+    current_deployment_id: uuid.UUID | None,
+    now: datetime,
+) -> uuid.UUID | None:
+    """A rollback of the environment that is waiting for approval and can still be decided: not
+    past its expiry and not stale (its base is still the current deployment), as in the inbox.
+    """
+    return db.scalar(
+        select(Deployment.id)
+        .where(
+            Deployment.workspace_id == workspace_id,
+            Deployment.environment_id == environment_id,
+            Deployment.operation_type == OperationType.ROLLBACK.value,
+            Deployment.status == DeploymentStatus.AWAITING_APPROVAL.value,
+            Deployment.approval_expires_at > now,
+            Deployment.base_deployment_id.is_not_distinct_from(current_deployment_id),
+        )
+        .order_by(Deployment.created_at)
+        .limit(1)
     )
 
 
