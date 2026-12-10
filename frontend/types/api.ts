@@ -324,6 +324,26 @@ export interface paths {
         patch: operations["update_environment_api_v1_environments__environment_id__patch"];
         trace?: never;
     };
+    "/api/v1/environments/{environment_id}/health/check-now": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Check the health URL now (Admin)
+         * @description Queues one `health.check` job and returns at once; the worker's result is a new row in the environment's check history. A call while one is already waiting queues nothing (`queued: false`). 409 `health_url_missing` without a health URL, 409 `application_archived`.
+         */
+        post: operations["check_environment_now_api_v1_environments__environment_id__health_check_now_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/environments/{environment_id}/rollback-candidates": {
         parameters: {
             query?: never;
@@ -1323,6 +1343,14 @@ export interface components {
              * @description Where an Admin installs the GitHub App (`GITHUB_APP_SLUG`); null when the slug isn't configured.
              */
             url: string | null;
+        };
+        /** HealthCheckQueuedOut */
+        HealthCheckQueuedOut: {
+            /**
+             * Queued
+             * @description True when a health check was queued; false when one is already waiting.
+             */
+            queued: boolean;
         };
         /** HealthResponse */
         HealthResponse: {
@@ -3262,6 +3290,73 @@ export interface operations {
                 };
             };
             /** @description The application is archived. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Validation error. */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    check_environment_now_api_v1_environments__environment_id__health_check_now_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                environment_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HealthCheckQueuedOut"];
+                };
+            };
+            /** @description Missing, invalid or expired session. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Forbidden (role, or foreign `Origin`). */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Not found (or in another workspace). */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description No health URL, or archived. */
             409: {
                 headers: {
                     [name: string]: unknown;

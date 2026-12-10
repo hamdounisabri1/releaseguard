@@ -221,7 +221,7 @@ Each Task carries its size in hours next to its key, *(1 h)*. Each sprint headin
 
 **Backend**
 - [x] SCRUM-71 *(1.5 h)* `rollback_service`: candidates (releases that **succeeded in this environment**, with a digest, not current), permission, eligibility, `rollback_requires_approval`, new deployment `operation_type=rollback` with `rollback_of_deployment_id` and `reason`, dispatched through the same `deploy.yml`; **never changes the original failed deployment**
-- [ ] SCRUM-72 *(15 min)* `POST /environments/{id}/health/check-now` (enqueue)
+- [x] SCRUM-72 *(15 min)* `POST /environments/{id}/health/check-now` (enqueue)
 - [ ] SCRUM-126 *(1.5 h)* Health URL **Test** (added 2 Dec 2026): `POST /environments/{id}/health/test` enqueues one check through the SSRF guard; the result (status code, time, error) is stored and shown by a Test button in the environment form and the connect wizard (SCRUM-121); the connection checklist (SCRUM-120) gains each environment's health URL and last test. Failure paths: a private address → refused with the reason, timeout, redirect refused
 
 **TaskFlow**
@@ -332,7 +332,7 @@ Jira project **`SCRUM`** is the only work tracker (one board sprint plus one Epi
 <!-- Claude rewrites this block in the first session of each day (jira-workflow.md §1), keys only, no prose. -->
 - **Date:** Wed 9 Dec 2026 (Sprint 4, started Wed 9 Dec)
 - **Today's Tasks:** SCRUM-67 → 68 → 69
-- **Done today:** none yet (Sprint 3 closed today: SCRUM-57 … 63, 65, 66) · SCRUM-67 · SCRUM-68 · SCRUM-69 · SCRUM-70 · SCRUM-71 · SCRUM-77
+- **Done today:** none yet (Sprint 3 closed today: SCRUM-57 … 63, 65, 66) · SCRUM-67 · SCRUM-68 · SCRUM-69 · SCRUM-70 · SCRUM-71 · SCRUM-77 · SCRUM-72
 - **Carried over:** none (Sprint 3 closed)
 - **Blocked:** none
 - **Next:** SCRUM-70 → 71 → 72 → 126 → TaskFlow 73 → web (74…76) → tests 77 → SCRUM-112

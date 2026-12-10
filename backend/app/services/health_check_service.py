@@ -14,7 +14,9 @@ from datetime import datetime, timedelta
 
 from sqlalchemy.orm import Session
 
+from app.core.errors import ConflictError
 from app.core.logging import get_logger
+from app.core.permissions import Capability
 from app.core.ssrf import ProbeResult
 from app.core.verification import VERIFY_CHECK_INTERVAL
 from app.models import Environment, HealthCheck
@@ -32,10 +34,58 @@ from app.repositories import health_checks as health_check_repository
 from app.repositories import run_tracking
 from app.schemas.jobs import HealthCheckPayload, JobKind, VerifyDeploymentPayload
 from app.services import deployment_service
+from app.services.application_service import ApplicationArchivedError
 from app.services.audit import Actor, AuditTarget, record_audit
+from app.services.auth_service import Principal
+from app.services.authz import ensure_can, found
 from app.services.jobs import enqueue
 
 logger = get_logger(__name__)
+
+
+class HealthUrlMissingError(ConflictError):
+    code = "health_url_missing"
+    message = "This environment has no health URL to check."
+
+
+def request_check_now(db: Session, principal: Principal, environment_id: uuid.UUID) -> bool:
+    """Queue one ``health.check`` job for the environment now (Admin). Returns whether a job was
+    queued (``False``: a ``health.check`` job for the environment, scheduled or not, is already
+    pending or running). The environment row is locked, which serializes
+    concurrent requests; the worker runs the same job as the scheduled sweep, so the result is a
+    ``health_checks`` row and the usual threshold rule.
+    """
+    ensure_can(principal, Capability.CONFIGURE_ENVIRONMENTS)
+    environment = found(environment_repository.get(db, principal.workspace_id, environment_id))
+    db.refresh(environment, with_for_update=True)
+    application = found(
+        application_repository.get(db, principal.workspace_id, environment.application_id)
+    )
+    if application.status == ApplicationStatus.ARCHIVED.value:
+        raise ApplicationArchivedError()
+    if environment.health_url is None:
+        raise HealthUrlMissingError()
+    # Like the sweep: never a second probe beside one that is waiting, slow or hanging.
+    if run_tracking.environments_with_open_health_check(db, [environment.id]):
+        return False
+    prefix = f"{JobKind.HEALTH_CHECK}:{environment.id}:now:"
+    enqueue(
+        db,
+        principal.workspace_id,
+        JobKind.HEALTH_CHECK,
+        HealthCheckPayload(environment_id=environment.id),
+        dedupe_key=f"{prefix}{uuid.uuid4().hex}",
+        max_attempts=1,
+    )
+    record_audit(
+        db,
+        principal.actor,
+        "environment.health_check_requested",
+        AuditTarget("environment", environment.id),
+        {},
+    )
+    db.commit()
+    return True
 
 
 @dataclass(frozen=True, slots=True)

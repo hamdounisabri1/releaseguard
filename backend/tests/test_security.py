@@ -72,6 +72,7 @@ BODIES: dict[tuple[str, str], dict[str, Any] | None] = {
     ("POST", "/api/v1/applications/{application_id}/archive"): None,
     ("POST", "/api/v1/applications/{application_id}/setup-pr"): {"deploy_method": "custom"},
     ("PATCH", "/api/v1/environments/{environment_id}"): {"failure_threshold": 7},
+    ("POST", "/api/v1/environments/{environment_id}/health/check-now"): None,
     ("POST", "/api/v1/integrations/github/callback"): {
         "installation_id": 424242,
         "code": "sweep-code",
