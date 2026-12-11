@@ -4,6 +4,7 @@ import { queryOptions, useQueries, useQuery } from "@tanstack/react-query";
 import { Activity, ArrowRight, Layers } from "lucide-react";
 import Link from "next/link";
 
+import { RollbackDialog } from "@/components/deployments/rollback-dialog";
 import {
   byPromotionOrder,
   environmentLabel,
@@ -15,6 +16,8 @@ import { EmptyState } from "@/components/states/empty-state";
 import { LoadingState } from "@/components/states/loading-state";
 import { Card, CardAction, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { formatDateTime } from "@/lib/format";
+import { can } from "@/lib/permissions";
+import { meQueryOptions } from "@/services/auth";
 import { applicationEnvironmentsQueryOptions, type Environment } from "@/services/applications";
 import { fetchDeployment } from "@/services/deployments";
 import { healthChecksQueryOptions } from "@/services/environments";
@@ -135,12 +138,21 @@ function VersionComparison({ environments }: { environments: Environment[] }) {
 }
 
 type EnvironmentCardProps = {
+  /** An archived application's backend answers 409 `application_archived`, so no rollback. */
+  archived?: boolean;
   environment: Environment;
   /** Shown in the card header, e.g. the "Configure" link for Admins. */
   action?: React.ReactNode;
 };
 
-function EnvironmentCard({ environment: env, action }: EnvironmentCardProps) {
+function EnvironmentCard({ environment: env, action, archived }: EnvironmentCardProps) {
+  const { data: me } = useQuery(meQueryOptions);
+  // UX only: the backend refuses a role without the capability.
+  const canRollBack =
+    !archived &&
+    me !== undefined &&
+    can(me.role, "initiate_rollbacks") &&
+    env.current_deployment_id !== null;
   return (
     <Card>
       <CardHeader>
@@ -150,7 +162,12 @@ function EnvironmentCard({ environment: env, action }: EnvironmentCardProps) {
             <HealthBadge status={env.health_status} />
           </h3>
         </CardTitle>
-        {action ? <CardAction>{action}</CardAction> : null}
+        {action || canRollBack ? (
+          <CardAction className="flex items-center gap-2">
+            {canRollBack ? <RollbackDialog environment={env} /> : null}
+            {action}
+          </CardAction>
+        ) : null}
       </CardHeader>
       <CardContent>
         <dl className="grid gap-3 sm:grid-cols-2">
@@ -195,10 +212,12 @@ type EnvironmentsTabProps = {
   applicationId: string;
   /** Per-environment header action (rendered only for roles that may use it). */
   renderAction?: (environment: Environment) => React.ReactNode;
+  /** The application is archived: no "Roll back" (the same condition that hides "Configure"). */
+  archived?: boolean;
 };
 
 /** The application's three environments with their health-check settings and health. */
-export function EnvironmentsTab({ applicationId, renderAction }: EnvironmentsTabProps) {
+export function EnvironmentsTab({ applicationId, renderAction, archived }: EnvironmentsTabProps) {
   const query = useQuery(applicationEnvironmentsQueryOptions(applicationId));
   if (query.isPending) return <LoadingState label="Loading environments…" />;
   // A failed background refetch keeps the loaded data on screen (frontend.md).
@@ -220,7 +239,12 @@ export function EnvironmentsTab({ applicationId, renderAction }: EnvironmentsTab
       <VersionComparison environments={environments} />
       <div className="grid gap-4 lg:grid-cols-3">
         {environments.map((env) => (
-          <EnvironmentCard key={env.id} environment={env} action={renderAction?.(env)} />
+          <EnvironmentCard
+            key={env.id}
+            environment={env}
+            action={renderAction?.(env)}
+            archived={archived}
+          />
         ))}
       </div>
     </div>
