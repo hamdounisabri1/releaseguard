@@ -237,7 +237,7 @@ Each Task carries its size in hours next to its key, *(1 h)*. Each sprint headin
 - [x] SCRUM-77 *(1.25 h)* Threshold logic (a single transient failure doesn't flip state); verification timeout; SSRF-blocked URL; rollback to an ineligible target rejected; rollback workflow failure; concurrent rollback returns 409; retention keeps verification checks
 
 **Tooling** (added 28 Nov 2026; deferred tool, `maintenance.md` §4)
-- [ ] SCRUM-112 *(30 min)* Turn on **graphify**: build the code graph (`graphify update .`, code pass only, `graphify-out/` git-ignored) and check the cross-module invariants: only `deployment_service` sets `status`; the API process never calls GitHub, the LLM or health URLs. A violation becomes a `Bug:` Task
+- [x] SCRUM-112 *(30 min)* Turn on **graphify**: build the code graph (`graphify update .`, code pass only, `graphify-out/` git-ignored) and check the cross-module invariants: only `deployment_service` sets `status`; the API process never calls GitHub, the LLM or health URLs. A violation becomes a `Bug:` Task
 
 **Definition of done:** deploy the bad release to production → it ends Unhealthy and the environment turns unhealthy → roll back to the earlier digest → health is restored. History shows both deployments.
 
@@ -333,7 +333,7 @@ Jira project **`SCRUM`** is the only work tracker (one board sprint plus one Epi
 <!-- Claude rewrites this block in the first session of each day (jira-workflow.md §1), keys only, no prose. -->
 - **Date:** Fri 11 Dec 2026 (Sprint 4, started Wed 9 Dec)
 - **Today's Tasks:** SCRUM-126 → 139 (139 split from 126)
-- **Done today:** none yet · SCRUM-126 · SCRUM-139 · SCRUM-74 · SCRUM-75 · SCRUM-76
+- **Done today:** none yet · SCRUM-126 · SCRUM-139 · SCRUM-74 · SCRUM-75 · SCRUM-76 · SCRUM-112
 - **Carried over:** none
 - **Blocked:** none
 - **Next:** TaskFlow 73 → web (74…76) → SCRUM-112
