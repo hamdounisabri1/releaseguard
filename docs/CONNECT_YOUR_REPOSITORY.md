@@ -38,7 +38,7 @@ The pull request adds `.github/workflows/deploy.yml`. Its body also holds the `r
 | `first_release` | Any release was registered | [2. CI registers every release](#2-ci-registers-every-release) |
 | `first_deployment` | Any deployment `succeeded`. A failed latest one is `failed`: `dispatch_failed` or `run_not_found` points to [3. `deploy.yml`](#3-deployyml), `run_failed` to [3](#3-deployyml) and [Manual steps](#manual-steps-releaseguard-never-does) | [3. `deploy.yml`](#3-deployyml) |
 
-The items for health URLs arrive with the health checks (Sprint 4).
+After these six come one `health_url` item per environment (`environment_id`, `environment_type`), from that environment's newest **test** (`kind='test'`) check: `pending` while no URL is saved or it hasn't been tested, `done` after a passing test, `failed` (with the reason code) after a failed or blocked one. Fix: [5. Health URLs](#health-url).
 
 ## The contract
 
@@ -72,8 +72,12 @@ Create the GitHub environments `development`, `staging` and `production` (the on
 - **no required reviewers**: ReleaseGuard is the approval gate, and waiting for a reviewer counts against the 30-minute age limit;
 - the deploy variables and secrets per environment.
 
+<a id="health-url"></a>
+
 ### 5. Health URLs
-Each environment may have a health URL that ReleaseGuard checks after a deploy (Sprint 4). It must be `http` or `https`, and it is checked against an SSRF guard that refuses private, loopback and link-local addresses and redirects, on save and before every request.
+Each environment may have a health URL that ReleaseGuard checks after a deploy. It must be `http` or `https`, and it is checked against an SSRF guard that refuses private, loopback and link-local addresses and redirects, on save and before every request.
+
+An Admin sets it under **Configure** on the environment, then saves and presses **Test** (also in the Connect wizard's Environments step). The test runs in the worker, never changes the environment's health, and shows `Passed`, `Failed` or `Blocked` with a reason (for example `address_not_allowed`, `unresolvable`, `timeout`, `connection_error`, `redirect_refused`, `unexpected_status`). A blocked or failed test shows on the checklist until a later test passes.
 
 ## Manual steps ReleaseGuard never does
 These follow [ADR-0008](adr/0008-github-app-permissions-for-setup-pull-requests.md):

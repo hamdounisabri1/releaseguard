@@ -7,6 +7,7 @@ import { useState } from "react";
 import { type Path, useForm } from "react-hook-form";
 import { z } from "zod";
 
+import { HealthTest } from "@/components/environments/health-test";
 import { FormAlert, FormInput } from "@/components/forms/form-input";
 import { PermissionDenied } from "@/components/states/permission-denied";
 import { Button } from "@/components/ui/button";
@@ -27,6 +28,7 @@ function whole(min: number, max: number) {
 
 // The bounds of `EnvironmentUpdate` in `backend/app/schemas/environments.py`; the backend checks again.
 const settingsSchema = z.object({
+  health_url: z.string().trim().max(2048, "Use 2048 characters or fewer."),
   expected_status: whole(100, 599),
   check_interval_seconds: whole(10, 86_400),
   timeout_ms: whole(100, 60_000),
@@ -39,6 +41,7 @@ export type SettingsValues = z.infer<typeof settingsSchema>;
 type SettingsField = Path<SettingsValues>;
 
 const FIELDS: ReadonlySet<SettingsField> = new Set<SettingsField>([
+  "health_url",
   "expected_status",
   "check_interval_seconds",
   "timeout_ms",
@@ -49,6 +52,7 @@ const FIELDS: ReadonlySet<SettingsField> = new Set<SettingsField>([
 
 function toValues(env: Environment): SettingsValues {
   return {
+    health_url: env.health_url ?? "",
     expected_status: env.expected_status,
     check_interval_seconds: env.check_interval_seconds,
     timeout_ms: env.timeout_ms,
@@ -79,6 +83,24 @@ export function changedSettings(
   return changedFields(baseline, values);
 }
 
+const URL_REASONS: Record<string, string> = {
+  scheme_not_allowed: "Use an http or https URL.",
+  userinfo_not_allowed: "Remove the user name and password from the URL.",
+  address_not_allowed: "This address is private or not allowed.",
+  no_host: "The URL needs a host name.",
+  invalid_host: "The host name is not valid.",
+  invalid_port: "The port is not valid.",
+  invalid_url: "This is not a valid URL.",
+};
+
+/** The inline message of a 422 `health_url_not_allowed`, or null for any other error. */
+export function healthUrlMessage(error: unknown): string | null {
+  if (!(error instanceof ApiError) || error.code !== "health_url_not_allowed") return null;
+  const details = error.details as { reason?: unknown } | null | undefined;
+  const reason = typeof details?.reason === "string" ? details.reason : "";
+  return URL_REASONS[reason] ?? "This health URL is not allowed.";
+}
+
 export function saveErrorMessage(error: unknown, hasFieldErrors: boolean): string | null {
   if (!(error instanceof ApiError)) {
     return "Couldn't reach ReleaseGuard. Check your connection and try again.";
@@ -107,7 +129,11 @@ export function EnvironmentSettingsForm({ environment }: EnvironmentSettingsForm
     defaultValues: baseline,
   });
   const save = useMutation({
-    mutationFn: (body: Partial<SettingsValues>) => updateEnvironment(environment.id, body),
+    mutationFn: ({ health_url, ...rest }: Partial<SettingsValues>) =>
+      updateEnvironment(environment.id, {
+        ...rest,
+        ...(health_url === undefined ? {} : { health_url: health_url === "" ? null : health_url }),
+      }),
     onSuccess: async (updated) => {
       queryClient.setQueryData(environmentQueryKey(updated.id), updated);
       setBaseline(toValues(updated));
@@ -118,7 +144,9 @@ export function EnvironmentSettingsForm({ environment }: EnvironmentSettingsForm
     onError: (error) => {
       const byField = fieldErrors(error, FIELDS);
       for (const [field, message] of byField) form.setError(field, { message });
-      setFormError(saveErrorMessage(error, byField.length > 0));
+      const urlMessage = healthUrlMessage(error);
+      if (urlMessage) form.setError("health_url", { message: urlMessage });
+      setFormError(saveErrorMessage(error, byField.length > 0 || urlMessage !== null));
     },
   });
 
@@ -146,15 +174,27 @@ export function EnvironmentSettingsForm({ environment }: EnvironmentSettingsForm
     >
       <FieldGroup>
         {formError ? <FormAlert id="settings-error">{formError}</FormAlert> : null}
-        <FormInput
-          id="env-health-url"
-          label="Health URL"
-          value={environment.health_url ?? ""}
-          placeholder="Not set"
-          readOnly
-          disabled
-          description="Read-only for now: health URLs become editable together with the address safety checks that guard them."
-        />
+        <div className="flex flex-col gap-2">
+          <FormInput
+            id="env-health-url"
+            label="Health URL"
+            placeholder="https://app.example.com/healthz"
+            description="Public http or https address that answers when the app is healthy. Leave empty for none."
+            error={errors.health_url}
+            {...form.register("health_url")}
+          />
+          <HealthTest
+            environmentId={environment.id}
+            disabled={isDirty || baseline.health_url === ""}
+            disabledReason={
+              baseline.health_url === ""
+                ? "Save a health URL to test it."
+                : isDirty
+                  ? "Save your changes to test the saved URL."
+                  : undefined
+            }
+          />
+        </div>
         <FieldSet>
           <FieldLegend>Health check</FieldLegend>
           <div className="grid gap-4 sm:grid-cols-2">

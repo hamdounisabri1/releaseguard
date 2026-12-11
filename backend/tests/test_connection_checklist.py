@@ -19,6 +19,8 @@ from app.core.permissions import Role
 from app.models import (
     Application,
     AuditLog,
+    Environment,
+    HealthCheck,
     InstallationRepository,
     Integration,
     Job,
@@ -151,7 +153,7 @@ async def test_a_fresh_application_lists_six_items_in_order_all_pending(
         "setup_pull_request",
         "first_release",
         "first_deployment",
-    ]
+    ]  # no environment yet, so no health item
     assert {item["status"] for item in body["items"]} == {"pending"}
     assert body["complete"] is False
     assert all(item["fix_hint"] for item in body["items"])  # each pending item says what to do
@@ -466,11 +468,11 @@ async def test_complete_when_every_item_is_done(db_client: AsyncClient, db: Sess
     application.repository_id = 99
     _list_repository(db, workspace, application)
     _setup_row(db, application, "opened", pr_number=3, pr_state="merged")
-    deployment = make_deployment(
-        db, make_release(db, application), make_environment(db, application)
-    )
+    environment = make_environment(db, application)
+    deployment = make_deployment(db, make_release(db, application), environment)
     deployment.status = DeploymentStatus.SUCCEEDED.value
-    db.flush()
+    environment.health_url = "https://example.com/health"
+    _test_check(db, environment, "pass", http_status=200, response_time_ms=12)
 
     items = await _checklist(db_client, db, workspace, application)
 
@@ -484,8 +486,105 @@ async def test_complete_when_every_item_is_done(db_client: AsyncClient, db: Sess
             "setup_pull_request",
             "first_release",
             "first_deployment",
+            "health_url",
         )
     }
+
+
+# --- 7. health_url (SCRUM-139) --------------------------------------------------------------
+
+
+def _test_check(
+    db: Session,
+    environment: Environment,
+    outcome: str,
+    *,
+    http_status: int | None = None,
+    response_time_ms: int | None = None,
+    error: str | None = None,
+    kind: str = "test",
+) -> None:
+    db.add(
+        HealthCheck(
+            workspace_id=environment.workspace_id,
+            environment_id=environment.id,
+            kind=kind,
+            outcome=outcome,
+            http_status=http_status,
+            response_time_ms=response_time_ms,
+            error_message=error,
+        )
+    )
+    db.flush()
+
+
+async def _health_items(
+    db_client: AsyncClient, db: Session, workspace: Workspace, application: Application
+) -> list[dict[str, Any]]:
+    user = make_workspace_user(db, workspace, Role.VIEWER)
+    sign_in(db_client, db, user.id, workspace.id)
+    response = await db_client.get(_url(application))
+    return [i for i in response.json()["items"] if i["key"] == "health_url"]
+
+
+async def test_health_item_is_pending_without_a_url(db_client: AsyncClient, db: Session) -> None:
+    workspace, application = _workspace(db)
+    environment = make_environment(db, application)
+
+    (item,) = await _health_items(db_client, db, workspace, application)
+
+    assert item["status"] == "pending"
+    assert item["environment_id"] == str(environment.id)
+    assert item["fix_hint"]
+
+
+async def test_health_item_is_pending_until_tested_and_ignores_other_kinds(
+    db_client: AsyncClient, db: Session
+) -> None:
+    workspace, application = _workspace(db)
+    environment = make_environment(db, application)
+    environment.health_url = "https://user:pw@example.com/health?token=x"
+    _test_check(db, environment, "pass", http_status=200, response_time_ms=5, kind="scheduled")
+
+    (item,) = await _health_items(db_client, db, workspace, application)
+
+    assert item["status"] == "pending"
+    assert "Test it" in item["fix_hint"]
+    assert "pw" not in item["detail"]
+    assert "token" not in item["detail"]
+
+
+@pytest.mark.parametrize(
+    ("outcome", "error"), [("fail", "timeout"), ("blocked", "address_not_allowed")]
+)
+async def test_health_item_fails_with_the_reason_after_a_bad_test(
+    db_client: AsyncClient, db: Session, outcome: str, error: str
+) -> None:
+    workspace, application = _workspace(db)
+    environment = make_environment(db, application)
+    environment.health_url = "https://example.com/health"
+    _test_check(db, environment, outcome, error=error)
+
+    (item,) = await _health_items(db_client, db, workspace, application)
+
+    assert item["status"] == "failed"
+    assert error in item["detail"]
+    assert "Fix the URL" in item["fix_hint"]
+
+
+async def test_health_item_is_done_after_a_passing_test(
+    db_client: AsyncClient, db: Session
+) -> None:
+    workspace, application = _workspace(db)
+    environment = make_environment(db, application)
+    environment.health_url = "https://example.com/health"
+    _test_check(db, environment, "pass", http_status=200, response_time_ms=42)
+
+    (item,) = await _health_items(db_client, db, workspace, application)
+
+    assert item["status"] == "done"
+    assert "200" in item["detail"]
+    assert item["fix_hint"] is None
 
 
 async def test_the_get_writes_nothing(db_client: AsyncClient, db: Session) -> None:

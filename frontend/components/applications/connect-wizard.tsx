@@ -16,6 +16,7 @@ import {
   useRepositoryList,
 } from "@/components/applications/repository-picker";
 import { environmentLabel } from "@/components/environments/environment-labels";
+import { HealthTest } from "@/components/environments/health-test";
 import { FormAlert } from "@/components/forms/form-input";
 import { ApiErrorState } from "@/components/states/api-error-state";
 import { EmptyState } from "@/components/states/empty-state";
@@ -391,16 +392,21 @@ export function ConnectWizard() {
           {environments.data ? (
             <ul className="flex flex-col gap-2 text-sm">
               {environments.data.map((env) => (
-                <li key={env.id} className="flex items-center gap-3">
-                  <span className="font-medium">{environmentLabel(env.environment_type)}</span>
-                  {isAdmin ? (
-                    <Link
-                      href={`/applications/${app.id}/environments/${env.id}`}
-                      aria-label={`Configure ${environmentLabel(env.environment_type)}`}
-                      className="text-xs underline underline-offset-4"
-                    >
-                      Configure
-                    </Link>
+                <li key={env.id} className="flex flex-col gap-2">
+                  <div className="flex items-center gap-3">
+                    <span className="font-medium">{environmentLabel(env.environment_type)}</span>
+                    {isAdmin ? (
+                      <Link
+                        href={`/applications/${app.id}/environments/${env.id}`}
+                        aria-label={`Configure ${environmentLabel(env.environment_type)}`}
+                        className="text-xs underline underline-offset-4"
+                      >
+                        Configure
+                      </Link>
+                    ) : null}
+                  </div>
+                  {isAdmin && env.health_url ? (
+                    <HealthTest environmentId={env.id} disabled={false} />
                   ) : null}
                 </li>
               ))}
@@ -408,8 +414,9 @@ export function ConnectWizard() {
           ) : null}
           <p className="text-sm text-muted-foreground">
             On GitHub, create environments with the same names, set the deployment branch policy to
-            the default branch only, and add no required reviewers (ReleaseGuard approves). The
-            health URL Test arrives in Sprint 4.
+            the default branch only, and add no required reviewers (ReleaseGuard approves). Set each
+            health URL in Configure, then Test it here: a test never changes the environment&apos;s
+            health.
           </p>
         </StepShell>
         <StepShell index={3} current={current} done={false} onOpen={open(3)}>

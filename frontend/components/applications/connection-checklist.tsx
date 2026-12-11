@@ -3,6 +3,7 @@
 import { useQuery } from "@tanstack/react-query";
 import { CheckCircle2, ExternalLink, ListChecks, Loader2, XCircle } from "lucide-react";
 
+import { environmentLabel } from "@/components/environments/environment-labels";
 import { ApiErrorState } from "@/components/states/api-error-state";
 import { EmptyState } from "@/components/states/empty-state";
 import { LoadingState } from "@/components/states/loading-state";
@@ -21,6 +22,7 @@ const LABELS: Record<ConnectionItemKey, string> = {
   setup_pull_request: "Setup pull request merged",
   first_release: "First release registered",
   first_deployment: "First deployment",
+  health_url: "Health URL tested",
 };
 
 const STATUS_TEXT = { done: "Done", pending: "Pending", failed: "Failed" } as const;
@@ -69,7 +71,11 @@ function ChecklistItem({ item }: { item: ConnectionItem }) {
       </span>
       <div className="flex min-w-0 flex-1 flex-col gap-1">
         <p className="text-sm font-medium">
-          {LABELS[item.key]} <span className="font-normal">({STATUS_TEXT[item.status]})</span>
+          {LABELS[item.key]}
+          {item.environment_type
+            ? ` (${environmentLabel(item.environment_type as Parameters<typeof environmentLabel>[0])})`
+            : ""}{" "}
+          <span className="font-normal">({STATUS_TEXT[item.status]})</span>
         </p>
         {item.status === "failed" ? (
           <div role="alert" className="flex flex-col gap-1 rounded-md border border-red-600/40 p-2">
@@ -114,7 +120,7 @@ export function ConnectionChecklist({ applicationId }: { applicationId: string }
         ) : null}
         <ol className="flex flex-col gap-3">
           {items.map((item) => (
-            <ChecklistItem key={item.key} item={item} />
+            <ChecklistItem key={`${item.key}:${item.environment_id ?? ""}`} item={item} />
           ))}
         </ol>
       </CardContent>

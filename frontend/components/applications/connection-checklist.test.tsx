@@ -56,6 +56,47 @@ describe("ConnectionChecklist", () => {
     expect(items[5]?.textContent).toContain("First deployment (Pending)");
   });
 
+  it("shows one health URL item per environment, naming it, with the failed test's hint", async () => {
+    const base = connection(["done", "done", "done", "done", "done", "done"]);
+    stubApi({
+      [KEY]: {
+        status: 200,
+        body: {
+          ...base,
+          complete: false,
+          items: [
+            ...base.items,
+            {
+              key: "health_url",
+              status: "done",
+              detail: "ok",
+              fix_hint: null,
+              guide_url: null,
+              environment_id: "e1",
+              environment_type: "development",
+            },
+            {
+              key: "health_url",
+              status: "failed",
+              detail: "The last test failed (blocked: address_not_allowed).",
+              fix_hint: "Fix the URL in the environment settings, then Test again.",
+              guide_url: null,
+              environment_id: "e2",
+              environment_type: "production",
+            },
+          ],
+        },
+      },
+    });
+    renderWithClient(<ConnectionChecklist applicationId="a1" />);
+    const alert = await screen.findByRole("alert");
+    expect(alert.textContent).toContain("then Test again.");
+    const items = await screen.findAllByRole("listitem");
+    expect(items).toHaveLength(8);
+    expect(items[6]?.textContent).toContain("Health URL tested (Development) (Done)");
+    expect(items[7]?.textContent).toContain("Health URL tested (Production) (Failed)");
+  });
+
   it("shows the fix and a GitHub guide link on a failed item", async () => {
     stubApi({
       [KEY]: {
