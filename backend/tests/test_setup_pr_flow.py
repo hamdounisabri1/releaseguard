@@ -23,6 +23,7 @@ from app.core.permissions import Role
 from app.models import (
     Application,
     Environment,
+    HealthCheck,
     InstallationRepository,
     Integration,
     SetupPullRequest,
@@ -125,7 +126,12 @@ async def _checklist(
     response = await client.get(f"/api/v1/applications/{application.id}/connection")
     assert response.status_code == 200, response.text
     body = response.json()
-    return {i["key"]: i["status"] for i in body["items"]} | {"_complete": body["complete"]}
+    health = {i["status"] for i in body["items"] if i["key"] == "health_url"}  # one per environment
+    return (
+        {i["key"]: i["status"] for i in body["items"]}
+        | {"health_url": health.pop() if len(health) == 1 else "mixed"}
+        | {"_complete": body["complete"]}
+    )
 
 
 def _github(
@@ -372,6 +378,7 @@ async def test_the_checklist_follows_the_flow_until_it_is_complete(
         "setup_pull_request": "pending",
         "first_release": "pending",
         "first_deployment": "pending",
+        "health_url": "pending",
         "_complete": False,
     }
 
@@ -402,6 +409,21 @@ async def test_the_checklist_follows_the_flow_until_it_is_complete(
     db.flush()
     items = await _checklist(db_client, db, workspace, application)
     assert items["first_deployment"] == "done"
+    assert items["_complete"] is False  # the health URL is not tested yet
+
+    for env in db.scalars(select(Environment).where(Environment.application_id == application.id)):
+        env.health_url = "https://example.com/health"
+        db.add(
+            HealthCheck(
+                workspace_id=env.workspace_id,
+                environment_id=env.id,
+                kind="test",
+                outcome="pass",
+            )
+        )
+    db.flush()
+    items = await _checklist(db_client, db, workspace, application)
+    assert items["health_url"] == "done"
     assert items["_complete"] is True
 
 

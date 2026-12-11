@@ -3,9 +3,9 @@ from data ReleaseGuard already has. Read-only: it never calls GitHub and never w
 keeps the setup pull request's state fresh, ``github.refresh_setup_pr``).
 
 Items, in order: the GitHub App, the repository in the synced list, ``repository_id``, the setup
-pull request, the first release and the first successful deployment. Each is ``done``,
-``pending`` (not yet) or ``failed`` (with a ``fix_hint``). Health URL items arrive with the
-health checks (Sprint 4).
+pull request, the first release and the first successful deployment, then one ``health_url``
+item per environment (SCRUM-139: its URL and newest ``test`` check). Each is ``done``,
+``pending`` (not yet) or ``failed`` (with a ``fix_hint``).
 """
 
 import uuid
@@ -13,10 +13,13 @@ import uuid
 from sqlalchemy.orm import Session
 
 from app.core.permissions import Capability
-from app.models import Application, Integration, SetupPullRequest
+from app.core.ssrf import redact_health_url
+from app.models import Application, Environment, Integration, SetupPullRequest
 from app.models.enums import (
     DeploymentErrorCode,
     DeploymentStatus,
+    HealthCheckKind,
+    HealthCheckOutcome,
     IntegrationProvider,
     IntegrationStatus,
     PullRequestState,
@@ -24,6 +27,8 @@ from app.models.enums import (
 )
 from app.repositories import applications as application_repository
 from app.repositories import deployments as deployment_repository
+from app.repositories import environments as environment_repository
+from app.repositories import health_checks as health_repository
 from app.repositories import installation_repositories as repository_store
 from app.repositories import integrations as integration_repository
 from app.repositories import releases as release_repository
@@ -49,6 +54,7 @@ GUIDE_APP = f"{GUIDE}#1-app-installed"
 GUIDE_CI = f"{GUIDE}#2-ci-registers-every-release"
 GUIDE_DEPLOY = f"{GUIDE}#3-deployyml"
 GUIDE_MANUAL = f"{GUIDE}#manual-steps-releaseguard-never-does"
+GUIDE_HEALTH = f"{GUIDE}#health-url"
 
 
 def _item(
@@ -299,6 +305,47 @@ def _first_deployment(db: Session, application: Application) -> ConnectionItemOu
     )
 
 
+def _health_url(db: Session, environment: Environment) -> ConnectionItemOut:
+    """One item per environment: its health URL and the newest ``test`` check (SCRUM-139)."""
+    key = ConnectionItemKey.HEALTH_URL
+    label = environment.environment_type
+
+    def item(
+        status: ConnectionItemStatus, detail: str, hint: str | None = None
+    ) -> ConnectionItemOut:
+        return _item(key, status, detail, hint, GUIDE_HEALTH).model_copy(
+            update={"environment_id": environment.id, "environment_type": label}
+        )
+
+    if environment.health_url is None:
+        return item(
+            PENDING,
+            f"No health URL for {label}.",
+            "Set the health URL in the environment settings, then Test it.",
+        )
+    shown = redact_health_url(environment.health_url)
+    test = health_repository.latest_for_environment(
+        db, environment.workspace_id, environment.id, kind=HealthCheckKind.TEST.value
+    )
+    if test is None:
+        return item(
+            PENDING,
+            f"The health URL {shown} hasn't been tested yet.",
+            "Test it in the environment settings.",
+        )
+    if test.outcome == HealthCheckOutcome.PASS.value:
+        return item(
+            DONE,
+            f"{shown} answered {test.http_status} in {test.response_time_ms} ms.",
+        )
+    reason = test.error_message or test.outcome
+    return item(
+        FAILED,
+        f"The last test of {shown} failed ({test.outcome}: {reason}).",
+        "Fix the URL in the environment settings, then Test again.",
+    )
+
+
 def get_connection(db: Session, principal: Principal, application_id: uuid.UUID) -> ConnectionOut:
     """The checklist for one application; 404 for another workspace's. Writes nothing."""
     ensure_can(principal, Capability.VIEW)
@@ -318,6 +365,12 @@ def get_connection(db: Session, principal: Principal, application_id: uuid.UUID)
         ),
         _first_release(db, application),
         _first_deployment(db, application),
+        *(
+            _health_url(db, environment)
+            for environment in environment_repository.list_for_application(
+                db, workspace_id, application.id
+            )
+        ),
     ]
     return ConnectionOut(
         application_id=application.id,

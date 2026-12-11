@@ -915,7 +915,7 @@ export interface components {
          * ConnectionItemKey
          * @enum {string}
          */
-        ConnectionItemKey: "github_app" | "repository_listed" | "repository_id" | "setup_pull_request" | "first_release" | "first_deployment";
+        ConnectionItemKey: "github_app" | "repository_listed" | "repository_id" | "setup_pull_request" | "first_release" | "first_deployment" | "health_url";
         /** ConnectionItemOut */
         ConnectionItemOut: {
             /**
@@ -923,6 +923,16 @@ export interface components {
              * @description One sentence on where this step stands.
              */
             detail: string;
+            /**
+             * Environment Id
+             * @description The environment a `health_url` item is about; `null` for the other items.
+             */
+            environment_id?: string | null;
+            /**
+             * Environment Type
+             * @description The environment's type (label for a `health_url` item); `null` otherwise.
+             */
+            environment_type?: string | null;
             /**
              * Fix Hint
              * @description What to do next. `null` when the step is done.
@@ -956,7 +966,7 @@ export interface components {
             complete: boolean;
             /**
              * Items
-             * @description In order: App, repository listed, repository id, setup pull request, first release, first deployment.
+             * @description In order: App, repository listed, repository id, setup pull request, first release, first deployment, then one health URL item per environment.
              */
             items: components["schemas"]["ConnectionItemOut"][];
         };

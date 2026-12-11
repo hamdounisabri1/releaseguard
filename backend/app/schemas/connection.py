@@ -13,6 +13,7 @@ class ConnectionItemKey(StrEnum):
     SETUP_PULL_REQUEST = "setup_pull_request"
     FIRST_RELEASE = "first_release"
     FIRST_DEPLOYMENT = "first_deployment"
+    HEALTH_URL = "health_url"
 
 
 class ConnectionItemStatus(StrEnum):
@@ -34,6 +35,14 @@ class ConnectionItemOut(BaseModel):
     guide_url: str | None = Field(
         description="Repository-relative link to the step in `docs/CONNECT_YOUR_REPOSITORY.md`.",
     )
+    environment_id: uuid.UUID | None = Field(
+        default=None,
+        description="The environment a `health_url` item is about; `null` for the other items.",
+    )
+    environment_type: str | None = Field(
+        default=None,
+        description="The environment's type (label for a `health_url` item); `null` otherwise.",
+    )
 
 
 class ConnectionOut(BaseModel):
@@ -41,5 +50,5 @@ class ConnectionOut(BaseModel):
     complete: bool = Field(description="Every item is `done`.")
     items: list[ConnectionItemOut] = Field(
         description="In order: App, repository listed, repository id, setup pull request, "
-        "first release, first deployment."
+        "first release, first deployment, then one health URL item per environment."
     )

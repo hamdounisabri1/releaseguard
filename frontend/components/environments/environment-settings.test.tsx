@@ -85,6 +85,7 @@ async function replaceValue(label: string, value: string) {
 
 describe("changedSettings", () => {
   const BASELINE = {
+    health_url: "",
     expected_status: 200,
     check_interval_seconds: 60,
     timeout_ms: 1000,
@@ -128,7 +129,7 @@ describe("EnvironmentSettings", () => {
     expect(interval.value).toBe("60");
     const healthUrl = screen.getByLabelText("Health URL") as HTMLInputElement;
     expect(healthUrl.value).toBe("https://taskflow.example/healthz");
-    expect(healthUrl.readOnly).toBe(true);
+    expect(healthUrl.readOnly).toBe(false);
 
     const user = await replaceValue("Check interval (seconds)", "30");
     await replaceValue("Healthy checks required", "5");
