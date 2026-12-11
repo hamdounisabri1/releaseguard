@@ -1,19 +1,23 @@
 "use client";
 
-import { useQuery } from "@tanstack/react-query";
-import { Layers } from "lucide-react";
+import { queryOptions, useQueries, useQuery } from "@tanstack/react-query";
+import { Activity, ArrowRight, Layers } from "lucide-react";
+import Link from "next/link";
 
 import {
   byPromotionOrder,
   environmentLabel,
   HealthBadge,
 } from "@/components/environments/environment-labels";
+import { HealthChecksTable } from "@/components/environments/health-checks-table";
 import { ApiErrorState } from "@/components/states/api-error-state";
 import { EmptyState } from "@/components/states/empty-state";
 import { LoadingState } from "@/components/states/loading-state";
 import { Card, CardAction, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { formatDateTime } from "@/lib/format";
 import { applicationEnvironmentsQueryOptions, type Environment } from "@/services/applications";
+import { fetchDeployment } from "@/services/deployments";
+import { healthChecksQueryOptions } from "@/services/environments";
 
 function Setting({ label, children }: { label: string; children: React.ReactNode }) {
   return (
@@ -21,6 +25,112 @@ function Setting({ label, children }: { label: string; children: React.ReactNode
       <dt className="text-xs text-muted-foreground">{label}</dt>
       <dd className="text-sm">{children}</dd>
     </div>
+  );
+}
+
+/** The version of the environment's current deployment (shared by the card and the comparison). */
+function currentDeploymentQueryOptions(deploymentId: string | null) {
+  return queryOptions({
+    queryKey: ["deployments", "item", deploymentId],
+    queryFn: () => fetchDeployment(deploymentId as string),
+    enabled: deploymentId !== null,
+  });
+}
+
+function CurrentRelease({ environment: env }: { environment: Environment }) {
+  const query = useQuery(currentDeploymentQueryOptions(env.current_deployment_id));
+  if (env.current_deployment_id === null) {
+    return <span className="text-muted-foreground">None yet</span>;
+  }
+  if (query.data === undefined) {
+    return (
+      <span className="text-muted-foreground">
+        {query.isError ? "Couldn't load the version" : "Loading…"}
+      </span>
+    );
+  }
+  return (
+    <Link
+      href={`/deployments/${env.current_deployment_id}`}
+      className="font-mono text-xs underline underline-offset-2"
+    >
+      {query.data.release_version}
+    </Link>
+  );
+}
+
+function RecentChecks({ environmentId }: { environmentId: string }) {
+  const query = useQuery(healthChecksQueryOptions(environmentId, { limit: 10 }));
+  let body: React.ReactNode;
+  if (query.isPending) {
+    body = <LoadingState label="Loading checks…" />;
+  } else if (query.data === undefined) {
+    body = <ApiErrorState error={query.error} onRetry={() => void query.refetch()} />;
+  } else if (query.data.length === 0) {
+    body = (
+      <EmptyState
+        icon={Activity}
+        title="No checks yet"
+        description="Results appear here once the environment has been checked."
+      />
+    );
+  } else {
+    body = <HealthChecksTable checks={query.data} />;
+  }
+  return (
+    <section className="mt-4 flex flex-col gap-2" aria-label="Recent checks">
+      <h4 className="text-sm font-medium">Recent checks</h4>
+      {body}
+    </section>
+  );
+}
+
+/** Current version per environment in promotion order, saying where it differs from the previous. */
+function VersionComparison({ environments }: { environments: Environment[] }) {
+  const results = useQueries({
+    queries: environments.map((env) => currentDeploymentQueryOptions(env.current_deployment_id)),
+  });
+  const versions = environments.map((env, index) =>
+    env.current_deployment_id === null
+      ? null
+      : (results[index]?.data?.release_version ?? undefined),
+  );
+  return (
+    <Card>
+      <CardHeader>
+        <CardTitle>Versions</CardTitle>
+      </CardHeader>
+      <CardContent>
+        <ol className="flex flex-wrap items-start gap-x-3 gap-y-2" aria-label="Versions">
+          {environments.map((env, index) => {
+            const version = versions[index];
+            const previous = index > 0 ? versions[index - 1] : undefined;
+            const differs =
+              typeof version === "string" && typeof previous === "string" && version !== previous;
+            return (
+              <li key={env.id} className="flex items-start gap-3">
+                {index > 0 ? (
+                  <ArrowRight className="mt-1 size-4 shrink-0 text-muted-foreground" aria-hidden />
+                ) : null}
+                <div className="flex flex-col gap-0.5">
+                  <span className="text-xs text-muted-foreground">
+                    {environmentLabel(env.environment_type)}
+                  </span>
+                  <span className="font-mono text-sm">
+                    {version === null ? "None yet" : (version ?? "…")}
+                  </span>
+                  {differs ? (
+                    <span className="text-xs text-amber-800 dark:text-amber-300">
+                      Differs from {environmentLabel(environments[index - 1].environment_type)}
+                    </span>
+                  ) : null}
+                </div>
+              </li>
+            );
+          })}
+        </ol>
+      </CardContent>
+    </Card>
   );
 }
 
@@ -71,7 +181,11 @@ function EnvironmentCard({ environment: env, action }: EnvironmentCardProps) {
               <span className="text-muted-foreground">Never</span>
             )}
           </Setting>
+          <Setting label="Current release">
+            <CurrentRelease environment={env} />
+          </Setting>
         </dl>
+        <RecentChecks environmentId={env.id} />
       </CardContent>
     </Card>
   );
@@ -100,11 +214,15 @@ export function EnvironmentsTab({ applicationId, renderAction }: EnvironmentsTab
       />
     );
   }
+  const environments = [...query.data].sort(byPromotionOrder);
   return (
-    <div className="grid gap-4 lg:grid-cols-3">
-      {[...query.data].sort(byPromotionOrder).map((env) => (
-        <EnvironmentCard key={env.id} environment={env} action={renderAction?.(env)} />
-      ))}
+    <div className="flex flex-col gap-4">
+      <VersionComparison environments={environments} />
+      <div className="grid gap-4 lg:grid-cols-3">
+        {environments.map((env) => (
+          <EnvironmentCard key={env.id} environment={env} action={renderAction?.(env)} />
+        ))}
+      </div>
     </div>
   );
 }

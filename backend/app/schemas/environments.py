@@ -115,6 +115,24 @@ class HealthTestOut(BaseModel):
     checked_at: datetime
 
 
+class HealthCheckOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: uuid.UUID
+    kind: str = Field(description="`scheduled`, `verification` or `test`.")
+    outcome: str = Field(description="`pass`, `fail` or `blocked` (the SSRF guard refused).")
+    http_status: int | None
+    response_time_ms: int | None
+    error: str | None = Field(
+        validation_alias="error_message", description="A reason code, never exception text."
+    )
+    checked_at: datetime
+    deployment_id: uuid.UUID | None = Field(
+        description="The deployment the check is stamped with: the one it verified, or for "
+        "a scheduled check the environment's current deployment at the time. Null for a test."
+    )
+
+
 class EnvironmentOut(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 

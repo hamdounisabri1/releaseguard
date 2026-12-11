@@ -4,13 +4,15 @@ import uuid
 from datetime import UTC, datetime
 from typing import Annotated
 
-from fastapi import APIRouter, Depends, Request, status
+from fastapi import APIRouter, Depends, Query, Request, status
 
 from app.api.deps import DbSession, require_capability
 from app.core.permissions import Capability
+from app.models.enums import HealthCheckKind
 from app.schemas.environments import (
     EnvironmentOut,
     EnvironmentUpdate,
+    HealthCheckOut,
     HealthCheckQueuedOut,
     HealthTestOut,
     HealthTestQueuedOut,
@@ -89,6 +91,29 @@ def get_last_health_test(
 ) -> HealthTestOut | None:
     row = health_check_service.get_last_test(db, principal, environment_id)
     return None if row is None else HealthTestOut.model_validate(row)
+
+
+@router.get(
+    "/{environment_id}/health-checks",
+    summary="Health check history",
+    description="Scheduled and verification checks, newest first (`limit` 1 to 100, default "
+    "50). Test checks are left out unless `kind=test`. `deployment_id` keeps the checks "
+    "stamped with that deployment: its verification checks plus the scheduled checks taken "
+    "while it was the environment's current deployment (add `kind=verification` for its "
+    "verification checks only).",
+)
+def list_health_checks(
+    environment_id: uuid.UUID,
+    principal: Viewer,
+    db: DbSession,
+    kind: HealthCheckKind | None = None,
+    deployment_id: uuid.UUID | None = None,
+    limit: Annotated[int, Query(ge=1, le=100)] = 50,
+) -> list[HealthCheckOut]:
+    rows = health_check_service.list_checks(
+        db, principal, environment_id, kind=kind, deployment_id=deployment_id, limit=limit
+    )
+    return [HealthCheckOut.model_validate(row) for row in rows]
 
 
 @router.patch(
