@@ -125,6 +125,7 @@ export function ApplicationDetails() {
         <TabsContent value="environments" className="pt-2">
           <EnvironmentsTab
             applicationId={app.id}
+            archived={app.status !== "active"}
             renderAction={
               canConfigure && app.status === "active"
                 ? (env) => (
