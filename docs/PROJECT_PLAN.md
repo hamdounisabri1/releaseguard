@@ -59,8 +59,8 @@ Only **real** dates are recorded: when a sprint starts and when it closes, from 
 | 1 Foundation | SCRUM-12 | Thu 26 Nov 2026 | Sat 28 Nov 2026 | `v0.1.0` |
 | 2 Releases and tracking | SCRUM-13 | Sat 28 Nov 2026 | Tue 8 Dec 2026 | `v0.2.0` |
 | 3 Approval engine | SCRUM-14 | Tue 8 Dec 2026 | Wed 9 Dec 2026 | `v0.3.0` |
-| 4 Health and rollback | SCRUM-15 | Wed 9 Dec 2026 | open | `v0.4.0` |
-| 5 AI assistant | SCRUM-16 | not started | | `v0.5.0` |
+| 4 Health and rollback | SCRUM-15 | Wed 9 Dec 2026 | Fri 11 Dec 2026 | `v0.4.0` |
+| 5 AI assistant | SCRUM-16 | Fri 11 Dec 2026 | open | `v0.5.0` |
 | 6 DevOps delivery and polish | SCRUM-17 | not started | | `v1.0.0` |
 
 ### Plan history
@@ -210,7 +210,7 @@ Each Task carries its size in hours next to its key, *(1 h)*. Each sprint headin
 
 ---
 
-### Sprint 4: Health and rollback (started Wed 9 Dec 2026) → `v0.4.0` · Epic SCRUM-15
+### Sprint 4: Health and rollback (Wed 9 Dec – Fri 11 Dec 2026, closed) → `v0.4.0` · Epic SCRUM-15
 **Goal:** a failed or unhealthy release can be replaced by an earlier known-good artifact.
 
 **Worker**
@@ -243,7 +243,7 @@ Each Task carries its size in hours next to its key, *(1 h)*. Each sprint headin
 
 ---
 
-### Sprint 5: AI assistant (not started) → `v0.5.0` · Epic SCRUM-16
+### Sprint 5: AI assistant (started Fri 11 Dec 2026) → `v0.5.0` · Epic SCRUM-16
 **Goal:** a failed deployment shows a useful AI explanation without controlling any operations.
 
 **Backend and worker**
@@ -331,12 +331,12 @@ Jira project **`SCRUM`** is the only work tracker (one board sprint plus one Epi
 
 ### Today
 <!-- Claude rewrites this block in the first session of each day (jira-workflow.md §1), keys only, no prose. -->
-- **Date:** Fri 11 Dec 2026 (Sprint 4, started Wed 9 Dec)
+- **Date:** Fri 11 Dec 2026 (Sprint 4 closed today; Sprint 5 started Fri 11 Dec)
 - **Today's Tasks:** SCRUM-126 → 139 (139 split from 126)
 - **Done today:** none yet · SCRUM-126 · SCRUM-139 · SCRUM-74 · SCRUM-75 · SCRUM-76 · SCRUM-112 · SCRUM-73
 - **Carried over:** none
 - **Blocked:** none
-- **Next:** TaskFlow 73 → web (74…76) → SCRUM-112
+- **Next:** Sprint 5 planning (SCRUM-78…92)
 
 ### Labels
 | Group | Labels |
