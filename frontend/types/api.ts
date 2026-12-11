@@ -324,6 +324,26 @@ export interface paths {
         patch: operations["update_environment_api_v1_environments__environment_id__patch"];
         trace?: never;
     };
+    "/api/v1/environments/{environment_id}/health-checks": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Health check history
+         * @description Scheduled and verification checks, newest first (`limit` 1 to 100, default 50). Test checks are left out unless `kind=test`. `deployment_id` keeps the checks stamped with that deployment: its verification checks plus the scheduled checks taken while it was the environment's current deployment (add `kind=verification` for its verification checks only).
+         */
+        get: operations["list_health_checks_api_v1_environments__environment_id__health_checks_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/environments/{environment_id}/health/check-now": {
         parameters: {
             query?: never;
@@ -1377,6 +1397,48 @@ export interface components {
              * @description Where an Admin installs the GitHub App (`GITHUB_APP_SLUG`); null when the slug isn't configured.
              */
             url: string | null;
+        };
+        /**
+         * HealthCheckKind
+         * @enum {string}
+         */
+        HealthCheckKind: "verification" | "scheduled" | "test";
+        /** HealthCheckOut */
+        HealthCheckOut: {
+            /**
+             * Checked At
+             * Format: date-time
+             */
+            checked_at: string;
+            /**
+             * Deployment Id
+             * @description The deployment the check is stamped with: the one it verified, or for a scheduled check the environment's current deployment at the time. Null for a test.
+             */
+            deployment_id: string | null;
+            /**
+             * Error
+             * @description A reason code, never exception text.
+             */
+            error: string | null;
+            /** Http Status */
+            http_status: number | null;
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /**
+             * Kind
+             * @description `scheduled`, `verification` or `test`.
+             */
+            kind: string;
+            /**
+             * Outcome
+             * @description `pass`, `fail` or `blocked` (the SSRF guard refused).
+             */
+            outcome: string;
+            /** Response Time Ms */
+            response_time_ms: number | null;
         };
         /** HealthCheckQueuedOut */
         HealthCheckQueuedOut: {
@@ -3361,6 +3423,68 @@ export interface operations {
             };
             /** @description The application is archived. */
             409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Validation error. */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    list_health_checks_api_v1_environments__environment_id__health_checks_get: {
+        parameters: {
+            query?: {
+                kind?: components["schemas"]["HealthCheckKind"] | null;
+                deployment_id?: string | null;
+                limit?: number;
+            };
+            header?: never;
+            path: {
+                environment_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HealthCheckOut"][];
+                };
+            };
+            /** @description Missing, invalid or expired session. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Forbidden (role, or foreign `Origin`). */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Not found (or in another workspace). */
+            404: {
                 headers: {
                     [name: string]: unknown;
                 };

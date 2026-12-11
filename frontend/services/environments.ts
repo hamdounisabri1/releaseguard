@@ -44,6 +44,42 @@ export function lastHealthTestQueryOptions(environmentId: string, pendingSince: 
   });
 }
 
+export type HealthCheck = components["schemas"]["HealthCheckOut"];
+
+export type HealthCheckOptions = {
+  /** Only the checks made while verifying this deployment. */
+  deploymentId?: string;
+  /** 1 to 100; the API's default is 50. */
+  limit?: number;
+};
+
+/** Scheduled and verification checks (never test ones), newest first. */
+export function fetchHealthChecks(
+  environmentId: string,
+  options: HealthCheckOptions = {},
+): Promise<HealthCheck[]> {
+  return unwrap(
+    api.GET("/api/v1/environments/{environment_id}/health-checks", {
+      params: {
+        path: { environment_id: environmentId },
+        query: { deployment_id: options.deploymentId, limit: options.limit },
+      },
+    }),
+  );
+}
+
+export function healthChecksQueryOptions(
+  environmentId: string,
+  options: HealthCheckOptions & { refetchInterval?: number | false } = {},
+) {
+  const { refetchInterval, ...filters } = options;
+  return queryOptions({
+    queryKey: ["environments", environmentId, "health-checks", filters] as const,
+    queryFn: () => fetchHealthChecks(environmentId, filters),
+    refetchInterval: refetchInterval ?? false,
+  });
+}
+
 /** One environment; 404 for an unknown id or another workspace's. */
 export function fetchEnvironment(environmentId: string): Promise<Environment> {
   return unwrap(

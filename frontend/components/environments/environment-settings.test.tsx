@@ -283,6 +283,7 @@ describe("Configure link", () => {
       routes(role, {
         "GET /api/v1/applications/a1": { status: 200, body: { ...APP, status } },
         "GET /api/v1/applications/a1/environments": { status: 200, body: [ENV] },
+        [`GET /api/v1/environments/${ENV.id}/health-checks`]: { status: 200, body: [] },
       }),
     );
     renderWithClient(<ApplicationDetails />);

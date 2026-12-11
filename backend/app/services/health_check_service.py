@@ -114,6 +114,30 @@ def get_last_test(
     )
 
 
+def list_checks(
+    db: Session,
+    principal: Principal,
+    environment_id: uuid.UUID,
+    *,
+    kind: HealthCheckKind | None,
+    deployment_id: uuid.UUID | None,
+    limit: int,
+) -> Sequence[HealthCheck]:
+    """An environment's check history, newest first (Viewer; another workspace → 404). Without
+    a ``kind``, scheduled and verification checks only: never ``test`` rows.
+    """
+    ensure_can(principal, Capability.VIEW)
+    environment = found(environment_repository.get(db, principal.workspace_id, environment_id))
+    return health_check_repository.list_for_environment(
+        db,
+        principal.workspace_id,
+        environment.id,
+        kind=None if kind is None else kind.value,
+        deployment_id=deployment_id,
+        limit=limit,
+    )
+
+
 @dataclass(frozen=True, slots=True)
 class CheckRequest:
     """What one check needs, read before the request (the URL is re-compared when recording)."""

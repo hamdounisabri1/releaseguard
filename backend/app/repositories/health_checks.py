@@ -38,6 +38,33 @@ def latest_for_environment(
     ).first()
 
 
+def list_for_environment(
+    db: Session,
+    workspace_id: uuid.UUID,
+    environment_id: uuid.UUID,
+    *,
+    kind: str | None,
+    deployment_id: uuid.UUID | None,
+    limit: int,
+) -> Sequence[HealthCheck]:
+    """An environment's checks, newest first. Without a ``kind`` only scheduled and
+    verification checks are listed: a ``test`` row belongs to the settings form, not the history.
+    """
+    stmt = select(HealthCheck).where(
+        HealthCheck.workspace_id == workspace_id,
+        HealthCheck.environment_id == environment_id,
+    )
+    if kind is None:
+        stmt = stmt.where(HealthCheck.kind != HealthCheckKind.TEST.value)
+    else:
+        stmt = stmt.where(HealthCheck.kind == kind)
+    if deployment_id is not None:
+        stmt = stmt.where(HealthCheck.deployment_id == deployment_id)
+    return db.scalars(
+        stmt.order_by(HealthCheck.checked_at.desc(), HealthCheck.id).limit(limit)
+    ).all()
+
+
 def delete_tests_for_environment(
     db: Session,
     workspace_id: uuid.UUID,

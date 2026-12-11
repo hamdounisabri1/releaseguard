@@ -229,7 +229,7 @@ Each Task carries its size in hours next to its key, *(1 h)*. Each sprint headin
 - [ ] SCRUM-73 *(15 min)* A "bad" release that is ready to go: `/health` returns 503
 
 **Frontend**
-- [ ] SCRUM-74 *(1 h)* Environment details: health badge, check history (table or sparkline), current release, **version comparison across environments**; keeps **deployment status** and **environment health** visually distinct
+- [x] SCRUM-74 *(1 h)* Environment details: health badge, check history (table or sparkline), current release, **version comparison across environments**; keeps **deployment status** and **environment health** visually distinct
 - [ ] SCRUM-75 *(30 min)* Rollback dialog: current vs. target version, reason field, explicit confirmation
 - [ ] SCRUM-76 *(30 min)* Deployment details: health checks tab; links between failed and rollback deployments
 
@@ -333,7 +333,7 @@ Jira project **`SCRUM`** is the only work tracker (one board sprint plus one Epi
 <!-- Claude rewrites this block in the first session of each day (jira-workflow.md §1), keys only, no prose. -->
 - **Date:** Fri 11 Dec 2026 (Sprint 4, started Wed 9 Dec)
 - **Today's Tasks:** SCRUM-126 → 139 (139 split from 126)
-- **Done today:** none yet · SCRUM-126 · SCRUM-139
+- **Done today:** none yet · SCRUM-126 · SCRUM-139 · SCRUM-74
 - **Carried over:** none
 - **Blocked:** none
 - **Next:** TaskFlow 73 → web (74…76) → SCRUM-112

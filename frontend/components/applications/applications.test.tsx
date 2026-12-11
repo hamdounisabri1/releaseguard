@@ -579,6 +579,9 @@ describe("ApplicationDetails", () => {
           environment({ id: "e-stg", environment_type: "staging", health_status: "unhealthy" }),
         ],
       },
+      "GET /api/v1/environments/e-prod/health-checks": { status: 200, body: [] },
+      "GET /api/v1/environments/e-dev/health-checks": { status: 200, body: [] },
+      "GET /api/v1/environments/e-stg/health-checks": { status: 200, body: [] },
     });
     renderWithClient(<ApplicationDetails />);
 
