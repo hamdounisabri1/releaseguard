@@ -5,7 +5,7 @@ Next.js · FastAPI · PostgreSQL · Docker · GitHub Actions · AI-assisted fail
 
 ReleaseGuard is not a CI/CD engine. GitHub Actions builds and deploys. ReleaseGuard decides whether a release may proceed, records every approval, triggers the approved workflows, verifies health and coordinates rollback to a known-good image digest.
 
-> 🚧 **Status: Sprint 4 in progress.** Sprints 1 to 3 are done: sign-in, roles and workspace isolation, applications and environments, release registration from CI, the worker, deployment tracking with a live timeline, the GitHub integration, connecting your own repository from the UI, and the approval gate (approvals inbox, environment policy, cancel, idempotent requests and the audit log). Sprint 4 (health checks and rollback) is under way. There is no deadline: each sprint runs until its Tasks are done, and the MVP `v1.0.0` ships when Sprint 6 closes.
+> 🚧 **Status: Sprint 5 in progress.** Sprints 1 to 4 are done: sign-in, roles and workspace isolation, applications and environments, release registration from CI, the worker, deployment tracking with a live timeline, the GitHub integration, connecting your own repository from the UI, the approval gate (approvals inbox, environment policy, cancel, idempotent requests and the audit log), and health checks and rollback (SSRF-guarded health checks, verification, the health URL test, health history and rollback to an earlier digest). Sprint 5 (AI failure analysis) is under way. There is no deadline: each sprint runs until its Tasks are done, and the MVP `v1.0.0` ships when Sprint 6 closes.
 
 ## How it works
 
@@ -23,8 +23,8 @@ ReleaseGuard is not a CI/CD engine. GitHub Actions builds and deploys. ReleaseGu
 | 1 Foundation ✅ | 26 Nov 2026 | 28 Nov 2026 | Auth, RBAC, applications and environments, CI | `v0.1.0` |
 | 2 Releases and tracking ✅ | 28 Nov 2026 | 8 Dec 2026 | GitHub integration, OIDC releases, worker, webhooks, dev and staging deployments, repository picker, connect your own repository from the UI (setup pull request, live checklist) | `v0.2.0` |
 | 3 Approval engine ✅ | 8 Dec 2026 | 9 Dec 2026 | Approval gate, production dispatch, concurrency | `v0.3.0` |
-| 4 Health and rollback (in progress) | 9 Dec 2026 | | Verification, health checks, health URL test, rollback | `v0.4.0` |
-| 5 AI assistant | | | Sanitized failure analysis | `v0.5.0` |
+| 4 Health and rollback ✅ | 9 Dec 2026 | 11 Dec 2026 | Verification, health checks, health URL test, rollback | `v0.4.0` |
+| 5 AI assistant (in progress) | 11 Dec 2026 | | Sanitized failure analysis | `v0.5.0` |
 | 6 Delivery and polish | | | Production Docker setup, self-hosting (clone, one command, finish setup in the browser), E2E tests, demo | `v1.0.0` |
 
 Only real dates are recorded: a sprint starts when the previous one closes.
@@ -72,7 +72,7 @@ This project uses [Claude Code](https://claude.com/claude-code) with project-sco
 
 - **Plugins:** `github`, `context7`, `security-guidance`, `commit-commands`, `claude-md-management`
 - **MCP servers:** `jira` (`mcp-atlassian`, Jira project `SCRUM`)
-- **Skills:** `ui-ux-pro-max`, `webapp-testing`, `postgresql-table-design`, `postgresql-optimization`, `fastapi-templates`, `typescript-advanced-types`, `github-actions-hardening`, `multi-stage-dockerfile`, `jira-integration`, `to-tickets`, `system-design`, `architecture`, `project-progress` (own: full project status report), `graphify` (code knowledge graph, deferred to Sprint 4)
+- **Skills:** `ui-ux-pro-max`, `webapp-testing`, `postgresql-table-design`, `postgresql-optimization`, `fastapi-templates`, `typescript-advanced-types`, `github-actions-hardening`, `multi-stage-dockerfile`, `jira-integration`, `to-tickets`, `system-design`, `architecture`, `project-progress` (own: full project status report), `graphify` (code knowledge graph, code pass only, in use since Sprint 4)
 - **Hooks:** secret-file guard + gitleaks on commit, auto-format/lint after edits, a read/edit token budget for builder agents
 - **Agents and commands:** `release-safety-reviewer`, `task-builder`, `/sprint-status`, `/sprint-plan`, `/new-adr`, `/lesson`, `/dod-check`, `/bulk`
 - **Scripts:** `.claude/scripts/jira.py` (bulk Jira reads and transitions, many tickets per call; `tick` for plan checkboxes) `.claude/scripts/task.py` (start and finish a Task in one call each; refuses open blockers; saves and tracks the read-only `/bulk` plan) and `.claude/scripts/check.py` (the local gate, the review tier and the mechanical Definition of Done, one call each)
