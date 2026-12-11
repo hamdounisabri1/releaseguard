@@ -89,6 +89,32 @@ class HealthCheckQueuedOut(BaseModel):
     )
 
 
+class HealthTestQueuedOut(BaseModel):
+    queued: bool = Field(
+        description="True when a test was queued; false when a check is already waiting."
+    )
+    requested_at: datetime = Field(
+        description="When the request was made: the test is finished once `checked_at` of "
+        "`GET /environments/{id}/health/test` is at or after it."
+    )
+
+
+class HealthTestOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    outcome: str = Field(description="`pass`, `fail` or `blocked` (the SSRF guard refused).")
+    http_status: int | None
+    response_time_ms: int | None
+    error: str | None = Field(
+        validation_alias="error_message",
+        description="A reason code, never exception text or the URL. `fail`: `timeout`, "
+        "`connection_error`, `redirect_refused`, `unexpected_status`, `invalid_status`. "
+        "`blocked`: `address_not_allowed`, `unresolvable`, `scheme_not_allowed`, "
+        "`userinfo_not_allowed`, `no_host`, `invalid_host`, `invalid_port`, `invalid_url`.",
+    )
+    checked_at: datetime
+
+
 class EnvironmentOut(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 

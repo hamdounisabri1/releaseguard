@@ -14,6 +14,7 @@ from app.models import Environment
 from app.models.enums import ApplicationStatus, HealthStatus
 from app.repositories import applications as application_repository
 from app.repositories import environments as environment_repository
+from app.repositories import health_checks as health_check_repository
 from app.schemas.environments import EnvironmentPolicy, EnvironmentUpdate
 from app.services.application_service import ApplicationArchivedError
 from app.services.audit import AuditTarget, record_audit
@@ -151,6 +152,13 @@ def update_environment(
         environment.health_status = HealthStatus.UNKNOWN
         environment.consecutive_failures = 0
         environment.next_check_at = None
+        # A test belongs to the URL it probed: none of them says anything about the new one.
+        # Flush first, so the environment UPDATE waits for a recording test's row lock and
+        # the DELETE then sees its committed row (explicit, not left to autoflush).
+        db.flush()
+        health_check_repository.delete_tests_for_environment(
+            db, principal.workspace_id, environment.id
+        )
     audited = dict(changes)
     if "health_url" in audited:
         # audit_logs is append-only: a query string can hold a token, so keep only the address.

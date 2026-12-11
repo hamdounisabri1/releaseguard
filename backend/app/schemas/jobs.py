@@ -55,6 +55,8 @@ class RefreshSetupPullRequestPayload(JobPayload):
 
 class HealthCheckPayload(JobPayload):
     environment_id: uuid.UUID
+    # A one-off test of the URL (SCRUM-126): stored as a ``test`` row, never changes the health.
+    test: bool = False
 
 
 class DeploymentJobPayload(JobPayload):

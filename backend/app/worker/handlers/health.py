@@ -1,4 +1,5 @@
-"""``health.check`` (SCRUM-68): one scheduled health check of an environment.
+"""``health.check`` (SCRUM-68): one scheduled health check of an environment (or, with
+``payload.test``, a one-off test of its URL that never changes the health, SCRUM-126).
 
 Read what to check in one short transaction → request with no transaction open (the SSRF-guarded
 ``ssrf.probe`` does the guard and the request together) → record the result in a new one.
@@ -21,7 +22,13 @@ def scheduled_check_spec(*, allow_private: bool, resolver: Resolver = system_res
         if job.workspace_id is None:
             raise ValueError("health check job without a workspace")
         workspace_id = job.workspace_id
-        environment_id = HealthCheckPayload.model_validate(job.payload).environment_id
+        payload = HealthCheckPayload.model_validate(job.payload)
+        environment_id = payload.environment_id
+        record = (
+            health_check_service.record_test_check
+            if payload.test
+            else health_check_service.record_scheduled_check
+        )
 
         def read() -> health_check_service.CheckRequest | None:
             with context.session() as db:
@@ -42,7 +49,7 @@ def scheduled_check_spec(*, allow_private: bool, resolver: Resolver = system_res
 
         def write() -> bool:
             with context.session() as db:
-                recorded = health_check_service.record_scheduled_check(
+                recorded = record(
                     db,
                     workspace_id,
                     environment_id,
