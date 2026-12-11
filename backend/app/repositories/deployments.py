@@ -209,6 +209,7 @@ class DeploymentFilter:
     environment_id: uuid.UUID | None = None
     release_id: uuid.UUID | None = None
     status: DeploymentStatus | None = None
+    rollback_of_deployment_id: uuid.UUID | None = None
 
 
 _Context = Select[Deployment, uuid.UUID, str, str, str]
@@ -269,6 +270,10 @@ def list_page(
         query = query.where(Deployment.release_id == filters.release_id)
     if filters.status is not None:
         query = query.where(Deployment.status == filters.status.value)
+    if filters.rollback_of_deployment_id is not None:
+        query = query.where(
+            Deployment.rollback_of_deployment_id == filters.rollback_of_deployment_id
+        )
     total = db.scalar(select(func.count()).select_from(query.subquery())) or 0
     rows = db.execute(
         query.order_by(Deployment.created_at.desc(), Deployment.id).offset(offset).limit(limit)

@@ -1,14 +1,17 @@
 // @vitest-environment jsdom
-import { act, cleanup, screen } from "@testing-library/react";
+import { QueryClientProvider } from "@tanstack/react-query";
+import { act, cleanup, render, screen } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { DeploymentDetails } from "@/components/deployments/deployment-details";
+import { DeploymentHealthChecks } from "@/components/deployments/deployment-health-checks";
 import {
   DEPLOYMENT_POLL_MS,
   DEPLOYMENT_STATUS,
   type DeploymentStatus,
   deploymentPollInterval,
 } from "@/lib/deployment-status";
+import { makeQueryClient } from "@/lib/query-client";
 import type { Deployment, DeploymentEvent } from "@/services/deployments";
 import { errorReply, renderWithClient, requestsTo, stubApi } from "@/test-utils/api-stub";
 
@@ -70,6 +73,23 @@ function event(
 }
 
 const CREATED = event("ev1", null, "queued", "user");
+const EMPTY_PAGE = { items: [], total: 0, page: 1, page_size: 20 };
+const ORIGINAL_ID = "33333333-3333-4333-8333-333333333333";
+const ROLLBACK_ID = "44444444-4444-4444-8444-444444444444";
+const ORIGINAL: Deployment = {
+  ...DEPLOYMENT,
+  id: ORIGINAL_ID,
+  status: "unhealthy",
+  release_version: "1.5.0",
+};
+const ROLLBACK: Deployment = {
+  ...DEPLOYMENT,
+  id: ROLLBACK_ID,
+  operation_type: "rollback",
+  rollback_of_deployment_id: ORIGINAL_ID,
+  status: "succeeded",
+  release_version: "1.3.0",
+};
 
 /** Replies that walk the deployment through `steps`, one step per poll (then stay on the last). */
 function walk(steps: Array<{ deployment: Partial<Deployment>; events: DeploymentEvent[] }>) {
@@ -86,6 +106,8 @@ function walk(steps: Array<{ deployment: Partial<Deployment>; events: Deployment
       status: 200,
       body: { items: [], total: 0, page: 1, page_size: 20 },
     },
+    "GET /api/v1/deployments": { status: 200, body: EMPTY_PAGE },
+    "GET /api/v1/environments/e-staging/health-checks": { status: 200, body: [] },
   });
 }
 
@@ -156,6 +178,142 @@ describe("DeploymentDetails", () => {
     const polls = requestsTo(fetchMock, `GET /api/v1/deployments/${DID}`).length;
     await act(() => vi.advanceTimersByTimeAsync(DEPLOYMENT_POLL_MS * 5));
     expect(requestsTo(fetchMock, `GET /api/v1/deployments/${DID}`)).toHaveLength(polls);
+  });
+
+  it("lists the verification checks on the Health checks tab", async () => {
+    params = { deploymentId: DID };
+    const fetchMock = stubApi({
+      [`GET /api/v1/deployments/${DID}`]: { status: 200, body: DEPLOYMENT },
+      [`GET /api/v1/deployments/${DID}/events`]: { status: 200, body: [CREATED] },
+      "GET /api/v1/deployments": { status: 200, body: EMPTY_PAGE },
+      "GET /api/v1/environments/e-staging/health-checks": {
+        status: 200,
+        body: [
+          {
+            id: "h1",
+            checked_at: "2026-12-01T09:05:00Z",
+            deployment_id: DID,
+            kind: "verification",
+            outcome: "pass",
+            http_status: 200,
+            response_time_ms: 41,
+            error: null,
+          },
+        ],
+      },
+    });
+    renderWithClient(<DeploymentDetails />);
+
+    const tab = await screen.findByRole("tab", { name: "Health checks" });
+    await act(async () => {
+      tab.dispatchEvent(new MouseEvent("mousedown", { bubbles: true }));
+      tab.focus();
+      tab.click();
+    });
+
+    expect(await screen.findByText("Verification")).toBeTruthy();
+    expect(screen.getByText("Passed")).toBeTruthy();
+    const [request] = requestsTo(fetchMock, "GET /api/v1/environments/e-staging/health-checks");
+    expect(new URL(request.url).searchParams.get("deployment_id")).toBe(DID);
+    // Scheduled checks carry the environment's current deployment id too: ask for verification only.
+    expect(new URL(request.url).searchParams.get("kind")).toBe("verification");
+  });
+
+  it("fetches the checks once more when the deployment turns terminal", async () => {
+    const check = {
+      id: "h1",
+      checked_at: "2026-12-01T09:05:00Z",
+      deployment_id: DID,
+      kind: "verification",
+      outcome: "fail",
+      http_status: 503,
+      response_time_ms: 41,
+      error: null,
+    };
+    let calls = 0;
+    const fetchMock = stubApi({
+      "GET /api/v1/environments/e-staging/health-checks": () => ({
+        status: 200,
+        body: calls++ === 0 ? [] : [check],
+      }),
+    });
+    const client = makeQueryClient();
+    const ui = (status: DeploymentStatus) => (
+      <QueryClientProvider client={client}>
+        <DeploymentHealthChecks environmentId="e-staging" deploymentId={DID} status={status} />
+      </QueryClientProvider>
+    );
+    const view = render(ui("verifying"));
+    expect(await screen.findByText("No health checks for this deployment")).toBeTruthy();
+
+    view.rerender(ui("unhealthy"));
+
+    expect(await screen.findByText("Verification")).toBeTruthy();
+    expect(requestsTo(fetchMock, "GET /api/v1/environments/e-staging/health-checks")).toHaveLength(
+      2,
+    );
+  });
+
+  it("shows an empty state for a deployment without health checks", async () => {
+    params = { deploymentId: DID };
+    walk([{ deployment: {}, events: [CREATED] }]);
+    renderWithClient(<DeploymentDetails />);
+
+    const tab = await screen.findByRole("tab", { name: "Health checks" });
+    await act(async () => {
+      tab.dispatchEvent(new MouseEvent("mousedown", { bubbles: true }));
+      tab.focus();
+      tab.click();
+    });
+
+    expect(await screen.findByText("No health checks for this deployment")).toBeTruthy();
+  });
+
+  it("links a rollback to the deployment it replaced", async () => {
+    params = { deploymentId: ROLLBACK_ID };
+    stubApi({
+      [`GET /api/v1/deployments/${ROLLBACK_ID}`]: { status: 200, body: ROLLBACK },
+      [`GET /api/v1/deployments/${ROLLBACK_ID}/events`]: { status: 200, body: [CREATED] },
+      [`GET /api/v1/deployments/${ORIGINAL_ID}`]: { status: 200, body: ORIGINAL },
+      "GET /api/v1/deployments": { status: 200, body: EMPTY_PAGE },
+    });
+    renderWithClient(<DeploymentDetails />);
+
+    const link = await screen.findByRole("link", { name: /1\.5\.0 \(Staging\)/ });
+    expect(link.getAttribute("href")).toBe(`/deployments/${ORIGINAL_ID}`);
+    const related = screen.getByRole("list", { name: "Related deployments" });
+    expect(related.textContent).toContain("Rollback of");
+    expect(related.textContent).toContain("Unhealthy");
+  });
+
+  it("links a failed deployment to the rollback made from it", async () => {
+    params = { deploymentId: ORIGINAL_ID };
+    const fetchMock = stubApi({
+      [`GET /api/v1/deployments/${ORIGINAL_ID}`]: { status: 200, body: ORIGINAL },
+      [`GET /api/v1/deployments/${ORIGINAL_ID}/events`]: { status: 200, body: [CREATED] },
+      "GET /api/v1/deployments": {
+        status: 200,
+        body: { ...EMPTY_PAGE, items: [ROLLBACK], total: 1 },
+      },
+    });
+    renderWithClient(<DeploymentDetails />);
+
+    const link = await screen.findByRole("link", { name: "1.3.0" });
+    expect(link.getAttribute("href")).toBe(`/deployments/${ROLLBACK_ID}`);
+    const related = screen.getByRole("list", { name: "Related deployments" });
+    expect(related.textContent).toContain("Rolled back by");
+    expect(related.textContent).toContain("Succeeded");
+    const [request] = requestsTo(fetchMock, "GET /api/v1/deployments");
+    expect(new URL(request.url).searchParams.get("rollback_of_deployment_id")).toBe(ORIGINAL_ID);
+  });
+
+  it("shows no related deployments for a plain deployment", async () => {
+    params = { deploymentId: DID };
+    walk([{ deployment: {}, events: [CREATED] }]);
+    renderWithClient(<DeploymentDetails />);
+
+    await screen.findByRole("heading", { level: 1 });
+    expect(screen.queryByRole("list", { name: "Related deployments" })).toBeNull();
   });
 
   it("shows not-found for a malformed id without asking the API", async () => {

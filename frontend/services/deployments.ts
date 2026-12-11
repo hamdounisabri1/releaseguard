@@ -12,6 +12,8 @@ export type DeploymentFilters = {
   applicationId?: string;
   environmentId?: string;
   releaseId?: string;
+  /** The deployments that roll this one back. */
+  rollbackOfDeploymentId?: string;
 };
 
 const LIST_PAGE_SIZE = 20;
@@ -25,6 +27,7 @@ export function fetchDeployments(filters: DeploymentFilters): Promise<Deployment
           application_id: filters.applicationId,
           environment_id: filters.environmentId,
           release_id: filters.releaseId,
+          rollback_of_deployment_id: filters.rollbackOfDeploymentId,
           page_size: LIST_PAGE_SIZE,
         },
       },

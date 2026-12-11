@@ -2939,6 +2939,7 @@ export interface operations {
                 environment_id?: string | null;
                 release_id?: string | null;
                 status?: components["schemas"]["DeploymentStatus"] | null;
+                rollback_of_deployment_id?: string | null;
                 page?: number;
                 page_size?: number;
             };

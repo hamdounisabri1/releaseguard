@@ -986,15 +986,17 @@ def list_deployments(
     environment_id: uuid.UUID | None = None,
     release_id: uuid.UUID | None = None,
     status: DeploymentStatus | None = None,
+    rollback_of_deployment_id: uuid.UUID | None = None,
     page: int,
     page_size: int,
 ) -> tuple[list[DeploymentRow], int]:
     """The workspace's deployments, newest first, optionally narrowed by application,
-    environment, release or status. A filter on another workspace's resource gives an empty page.
+    environment, release, status or the deployment they roll back. A filter on another
+    workspace's resource gives an empty page.
     """
     ensure_can(principal, Capability.VIEW)
     filters = deployment_repository.DeploymentFilter(
-        application_id, environment_id, release_id, status
+        application_id, environment_id, release_id, status, rollback_of_deployment_id
     )
     return deployment_repository.list_page(
         db, principal.workspace_id, filters, offset=(page - 1) * page_size, limit=page_size

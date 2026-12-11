@@ -49,6 +49,8 @@ export type HealthCheck = components["schemas"]["HealthCheckOut"];
 export type HealthCheckOptions = {
   /** Only the checks made while verifying this deployment. */
   deploymentId?: string;
+  /** Only this kind of check (default: scheduled and verification). */
+  kind?: components["schemas"]["HealthCheckKind"];
   /** 1 to 100; the API's default is 50. */
   limit?: number;
 };
@@ -62,7 +64,7 @@ export function fetchHealthChecks(
     api.GET("/api/v1/environments/{environment_id}/health-checks", {
       params: {
         path: { environment_id: environmentId },
-        query: { deployment_id: options.deploymentId, limit: options.limit },
+        query: { deployment_id: options.deploymentId, kind: options.kind, limit: options.limit },
       },
     }),
   );
