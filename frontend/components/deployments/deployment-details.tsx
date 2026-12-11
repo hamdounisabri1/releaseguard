@@ -6,6 +6,8 @@ import Link from "next/link";
 import { useParams } from "next/navigation";
 
 import { DeploymentApprovals } from "@/components/deployments/deployment-approvals";
+import { DeploymentHealthChecks } from "@/components/deployments/deployment-health-checks";
+import { DeploymentRollbackLinks } from "@/components/deployments/deployment-rollback-links";
 import { DeploymentStatusBadge } from "@/components/deployments/deployment-status-badge";
 import { DeploymentTimeline } from "@/components/deployments/deployment-timeline";
 import { environmentLabel } from "@/components/environments/environment-labels";
@@ -13,6 +15,7 @@ import { ApiErrorState } from "@/components/states/api-error-state";
 import { LoadingState } from "@/components/states/loading-state";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
+import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { isActiveStatus } from "@/lib/deployment-status";
 import { formatDateTime } from "@/lib/format";
 import { isUuid } from "@/lib/ids";
@@ -114,6 +117,10 @@ export function DeploymentDetails() {
             ? "In progress: this page updates by itself."
             : `Requested ${formatDateTime(deployment.created_at)}`}
         </p>
+        <DeploymentRollbackLinks
+          deploymentId={deployment.id}
+          rollbackOfDeploymentId={deployment.rollback_of_deployment_id}
+        />
       </section>
       <FailureAlert deployment={deployment} />
       <div className="grid gap-4 lg:grid-cols-2">
@@ -165,14 +172,26 @@ export function DeploymentDetails() {
           status={deployment.status}
         />
         <Card>
-          <CardHeader>
-            <CardTitle>
-              <h2>Timeline</h2>
-            </CardTitle>
-          </CardHeader>
-          <CardContent>
-            <DeploymentTimeline events={events} />
-          </CardContent>
+          <Tabs defaultValue="timeline">
+            <CardHeader>
+              <TabsList>
+                <TabsTrigger value="timeline">Timeline</TabsTrigger>
+                <TabsTrigger value="health-checks">Health checks</TabsTrigger>
+              </TabsList>
+            </CardHeader>
+            <CardContent>
+              <TabsContent value="timeline">
+                <DeploymentTimeline events={events} />
+              </TabsContent>
+              <TabsContent value="health-checks">
+                <DeploymentHealthChecks
+                  environmentId={deployment.environment_id}
+                  deploymentId={deployment.id}
+                  status={deployment.status}
+                />
+              </TabsContent>
+            </CardContent>
+          </Tabs>
         </Card>
       </div>
       <div>

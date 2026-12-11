@@ -100,6 +100,51 @@ async def test_filters_narrow_the_history(db_client: AsyncClient, db: Session) -
         assert ids == expected, name
 
 
+async def test_rollback_of_filter_returns_the_rollback_only(
+    db_client: AsyncClient, db: Session
+) -> None:
+    workspace = make_workspace(db)
+    _as(db_client, db, workspace, Role.VIEWER)
+    application, envs, release = _setup(db, workspace)
+    older = make_release(db, application, version="1.1.0")
+    failed = make_deployment(db, release, envs[E.STAGING], S.UNHEALTHY)
+    rollback = make_deployment(db, older, envs[E.STAGING], S.SUCCEEDED)
+    rollback.operation_type = "rollback"
+    rollback.rollback_of_deployment_id = failed.id
+    other = make_deployment(db, older, envs[E.DEVELOPMENT], S.SUCCEEDED)
+    db.flush()
+
+    response = await db_client.get(URL, params={"rollback_of_deployment_id": str(failed.id)})
+
+    assert response.status_code == 200, response.text
+    assert [item["id"] for item in response.json()["items"]] == [str(rollback.id)]
+    assert str(other.id) not in response.text
+    # the original has nothing rolled back from it
+    response = await db_client.get(URL, params={"rollback_of_deployment_id": str(rollback.id)})
+    assert response.json()["total"] == 0
+
+
+async def test_rollback_of_filter_on_a_foreign_deployment_matches_nothing(
+    db_client: AsyncClient, db: Session
+) -> None:
+    workspace = make_workspace(db)
+    _as(db_client, db, workspace, Role.VIEWER)
+    _setup(db, workspace)
+    foreign = make_workspace(db)
+    f_app, f_envs, f_release = _setup(db, foreign)
+    f_failed = make_deployment(db, f_release, f_envs[E.STAGING], S.UNHEALTHY)
+    f_older = make_release(db, f_app, version="1.1.0")
+    f_rollback = make_deployment(db, f_older, f_envs[E.STAGING], S.SUCCEEDED)
+    f_rollback.operation_type = "rollback"
+    f_rollback.rollback_of_deployment_id = f_failed.id
+    db.flush()
+
+    response = await db_client.get(URL, params={"rollback_of_deployment_id": str(f_failed.id)})
+
+    assert response.status_code == 200, response.text
+    assert response.json()["items"] == []
+
+
 async def test_the_history_pages(db_client: AsyncClient, db: Session) -> None:
     workspace = make_workspace(db)
     _as(db_client, db, workspace, Role.VIEWER)

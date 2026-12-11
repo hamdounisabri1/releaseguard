@@ -160,6 +160,7 @@ def list_deployments(
     environment_id: uuid.UUID | None = None,
     release_id: uuid.UUID | None = None,
     status: DeploymentStatus | None = None,
+    rollback_of_deployment_id: uuid.UUID | None = None,
     page: Annotated[int, Query(ge=1)] = 1,
     page_size: Annotated[int, Query(ge=1, le=100)] = 20,
 ) -> Page[DeploymentItem]:
@@ -170,6 +171,7 @@ def list_deployments(
         environment_id=environment_id,
         release_id=release_id,
         status=status,
+        rollback_of_deployment_id=rollback_of_deployment_id,
         page=page,
         page_size=page_size,
     )
