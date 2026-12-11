@@ -344,6 +344,30 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/environments/{environment_id}/health/test": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * The last health URL test
+         * @description The newest test result (`pass`, `fail` or `blocked`, with the HTTP status, the response time and a reason code), or `null` when none was made yet.
+         */
+        get: operations["get_last_health_test_api_v1_environments__environment_id__health_test_get"];
+        put?: never;
+        /**
+         * Test the health URL (Admin)
+         * @description Queues one test request to the environment's health URL through the SSRF guard and returns at once. The worker stores the result as a `test` check, readable at `GET /environments/{id}/health/test`; a test never changes the environment's health status. A call while a check is already waiting queues nothing (`queued: false`). 409 `health_url_missing` without a health URL, 409 `application_archived`.
+         */
+        post: operations["test_environment_health_api_v1_environments__environment_id__health_test_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/environments/{environment_id}/rollback-candidates": {
         parameters: {
             query?: never;
@@ -1366,6 +1390,42 @@ export interface components {
          * @enum {string}
          */
         HealthStatus: "unknown" | "healthy" | "unhealthy";
+        /** HealthTestOut */
+        HealthTestOut: {
+            /**
+             * Checked At
+             * Format: date-time
+             */
+            checked_at: string;
+            /**
+             * Error
+             * @description A reason code, never exception text or the URL. `fail`: `timeout`, `connection_error`, `redirect_refused`, `unexpected_status`, `invalid_status`. `blocked`: `address_not_allowed`, `unresolvable`, `scheme_not_allowed`, `userinfo_not_allowed`, `no_host`, `invalid_host`, `invalid_port`, `invalid_url`.
+             */
+            error: string | null;
+            /** Http Status */
+            http_status: number | null;
+            /**
+             * Outcome
+             * @description `pass`, `fail` or `blocked` (the SSRF guard refused).
+             */
+            outcome: string;
+            /** Response Time Ms */
+            response_time_ms: number | null;
+        };
+        /** HealthTestQueuedOut */
+        HealthTestQueuedOut: {
+            /**
+             * Queued
+             * @description True when a test was queued; false when a check is already waiting.
+             */
+            queued: boolean;
+            /**
+             * Requested At
+             * Format: date-time
+             * @description When the request was made: the test is finished once `checked_at` of `GET /environments/{id}/health/test` is at or after it.
+             */
+            requested_at: string;
+        };
         /**
          * InstallationRepositoryOut
          * @description One repository the installation can access, as the worker last listed it.
@@ -3327,6 +3387,131 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["HealthCheckQueuedOut"];
+                };
+            };
+            /** @description Missing, invalid or expired session. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Forbidden (role, or foreign `Origin`). */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Not found (or in another workspace). */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description No health URL, or archived. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Validation error. */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    get_last_health_test_api_v1_environments__environment_id__health_test_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                environment_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HealthTestOut"] | null;
+                };
+            };
+            /** @description Missing, invalid or expired session. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Forbidden (role, or foreign `Origin`). */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Not found (or in another workspace). */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Validation error. */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    test_environment_health_api_v1_environments__environment_id__health_test_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                environment_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HealthTestQueuedOut"];
                 };
             };
             /** @description Missing, invalid or expired session. */

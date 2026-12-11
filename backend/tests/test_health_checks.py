@@ -489,6 +489,25 @@ def test_scheduled_rows_can_be_deleted_for_retention(db: Session) -> None:
     assert db.get(HealthCheck, row.id, populate_existing=True) is None
 
 
+def test_test_rows_can_be_deleted_but_never_updated(db: Session) -> None:
+    row = _row(db, _environment(db), HealthCheckKind.TEST)
+    with pytest.raises(DBAPIError, match="append-only"), db.begin_nested():
+        db.execute(text("UPDATE health_checks SET outcome = 'fail' WHERE id = :id"), {"id": row.id})
+
+    db.execute(text("DELETE FROM health_checks WHERE id = :id"), {"id": row.id})
+
+    assert db.get(HealthCheck, row.id, populate_existing=True) is None
+
+
+def test_retention_keeps_test_rows(db: Session) -> None:
+    environment = _environment(db)
+    row_id = _row_at(db, environment, HealthCheckKind.TEST, timedelta(days=40))
+
+    retention(db, NOW)
+
+    assert _exists(db, row_id)
+
+
 @pytest.mark.parametrize(
     ("kind", "outcome", "status"),
     [("probe", "pass", 200), ("scheduled", "maybe", 200), ("scheduled", "pass", 99)],

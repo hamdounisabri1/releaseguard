@@ -1,13 +1,20 @@
 """``/environments/{id}``: read one environment; Admins edit its health timing and policy."""
 
 import uuid
+from datetime import UTC, datetime
 from typing import Annotated
 
 from fastapi import APIRouter, Depends, Request, status
 
 from app.api.deps import DbSession, require_capability
 from app.core.permissions import Capability
-from app.schemas.environments import EnvironmentOut, EnvironmentUpdate, HealthCheckQueuedOut
+from app.schemas.environments import (
+    EnvironmentOut,
+    EnvironmentUpdate,
+    HealthCheckQueuedOut,
+    HealthTestOut,
+    HealthTestQueuedOut,
+)
 from app.schemas.errors import UNAUTHORIZED_RESPONSE, ErrorResponse
 from app.services import environment_service, health_check_service
 from app.services.auth_service import Principal
@@ -48,6 +55,40 @@ def check_environment_now(
     return HealthCheckQueuedOut(
         queued=health_check_service.request_check_now(db, principal, environment_id)
     )
+
+
+@router.post(
+    "/{environment_id}/health/test",
+    status_code=status.HTTP_202_ACCEPTED,
+    summary="Test the health URL (Admin)",
+    description="Queues one test request to the environment's health URL through the SSRF "
+    "guard and returns at once. The worker stores the result as a `test` check, readable at "
+    "`GET /environments/{id}/health/test`; a test never changes the environment's health "
+    "status. A call while a check is already waiting queues nothing (`queued: false`). "
+    "409 `health_url_missing` without a health URL, 409 `application_archived`.",
+    responses={409: {"model": ErrorResponse, "description": "No health URL, or archived."}},
+)
+def test_environment_health(
+    environment_id: uuid.UUID, principal: Configurer, db: DbSession
+) -> HealthTestQueuedOut:
+    requested_at = datetime.now(UTC)
+    return HealthTestQueuedOut(
+        queued=health_check_service.request_test(db, principal, environment_id),
+        requested_at=requested_at,
+    )
+
+
+@router.get(
+    "/{environment_id}/health/test",
+    summary="The last health URL test",
+    description="The newest test result (`pass`, `fail` or `blocked`, with the HTTP status, "
+    "the response time and a reason code), or `null` when none was made yet.",
+)
+def get_last_health_test(
+    environment_id: uuid.UUID, principal: Viewer, db: DbSession
+) -> HealthTestOut | None:
+    row = health_check_service.get_last_test(db, principal, environment_id)
+    return None if row is None else HealthTestOut.model_validate(row)
 
 
 @router.patch(

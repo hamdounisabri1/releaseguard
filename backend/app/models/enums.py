@@ -35,6 +35,7 @@ class HealthStatus(StrEnum):
 class HealthCheckKind(StrEnum):
     VERIFICATION = "verification"
     SCHEDULED = "scheduled"
+    TEST = "test"
 
 
 class HealthCheckOutcome(StrEnum):

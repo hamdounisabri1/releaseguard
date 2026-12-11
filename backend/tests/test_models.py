@@ -11,7 +11,14 @@ from sqlalchemy.orm import Session
 
 from app.core.logging import configure_logging
 from app.core.permissions import Role
-from app.models import ApprovalDecision, AuditLog, Deployment, Environment, Workspace
+from app.models import (
+    ApprovalDecision,
+    AuditLog,
+    Deployment,
+    Environment,
+    HealthCheck,
+    Workspace,
+)
 from app.models.deployments import ONE_DECISION_PER_REVIEWER
 from app.models.enums import ActorType, ApprovalDecisionType, DeploymentStatus, EnvironmentType
 from tests.conftest import alembic_config, build_app, client_for
@@ -57,6 +64,37 @@ def test_migrations_downgrade_upgrade_and_match_the_models(engine: Engine) -> No
     assert set(inspect(engine).get_table_names()) >= TABLES
 
     command.check(config)  # raises if the models and the migrations have drifted
+
+
+def test_downgrading_past_0010_drops_test_health_checks_and_upgrades_again(
+    engine: Engine,
+) -> None:
+    config = alembic_config()
+    with Session(engine) as session:
+        environment = make_environment(session, make_application(session, make_workspace(session)))
+        for kind in ("test", "scheduled"):
+            session.add(
+                HealthCheck(
+                    workspace_id=environment.workspace_id,
+                    environment_id=environment.id,
+                    kind=kind,
+                    outcome="pass",
+                )
+            )
+        session.commit()
+
+    try:
+        command.downgrade(config, "0009")
+        with engine.connect() as connection:
+            kinds = connection.execute(text("SELECT kind FROM health_checks")).scalars().all()
+        assert kinds == ["scheduled"]
+
+        command.upgrade(config, "head")
+        command.check(config)
+    finally:
+        # The rows above were committed: rebuild the schema so no other test sees them.
+        command.downgrade(config, "base")
+        command.upgrade(config, "head")
 
 
 def test_environment_cannot_reference_an_application_in_another_workspace(db: Session) -> None:

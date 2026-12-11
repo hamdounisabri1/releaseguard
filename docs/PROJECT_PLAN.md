@@ -222,7 +222,8 @@ Each Task carries its size in hours next to its key, *(1 h)*. Each sprint headin
 **Backend**
 - [x] SCRUM-71 *(1.5 h)* `rollback_service`: candidates (releases that **succeeded in this environment**, with a digest, not current), permission, eligibility, `rollback_requires_approval`, new deployment `operation_type=rollback` with `rollback_of_deployment_id` and `reason`, dispatched through the same `deploy.yml`; **never changes the original failed deployment**
 - [x] SCRUM-72 *(15 min)* `POST /environments/{id}/health/check-now` (enqueue)
-- [ ] SCRUM-126 *(1.5 h)* Health URL **Test** (added 2 Dec 2026): `POST /environments/{id}/health/test` enqueues one check through the SSRF guard; the result (status code, time, error) is stored and shown by a Test button in the environment form and the connect wizard (SCRUM-121); the connection checklist (SCRUM-120) gains each environment's health URL and last test. Failure paths: a private address → refused with the reason, timeout, redirect refused
+- [x] SCRUM-126 *(1 h)* Health URL **Test**, backend (added 2 Dec 2026; split 11 Dec 2026, the UI is SCRUM-139): `POST /environments/{id}/health/test` (Admin, 202) enqueues one check through the SSRF guard; the worker stores it as a `kind = 'test'` row (status code, time, error; no deployment) that never changes the environment's health or its audit trail; `GET /environments/{id}/health/test` (Viewer) returns the newest one. Failure paths: a private address → refused with the reason, timeout, redirect refused
+- [ ] SCRUM-139 *(1 h)* Health URL **Test**, UI (split from SCRUM-126): a Test button in the environment form and the connect wizard (SCRUM-121) showing the last test; the connection checklist (SCRUM-120) gains each environment's health URL and last test
 
 **TaskFlow**
 - [ ] SCRUM-73 *(15 min)* A "bad" release that is ready to go: `/health` returns 503
@@ -332,7 +333,7 @@ Jira project **`SCRUM`** is the only work tracker (one board sprint plus one Epi
 <!-- Claude rewrites this block in the first session of each day (jira-workflow.md §1), keys only, no prose. -->
 - **Date:** Fri 11 Dec 2026 (Sprint 4, started Wed 9 Dec)
 - **Today's Tasks:** SCRUM-126 → 139 (139 split from 126)
-- **Done today:** none yet
+- **Done today:** none yet · SCRUM-126
 - **Carried over:** none
 - **Blocked:** none
 - **Next:** TaskFlow 73 → web (74…76) → SCRUM-112

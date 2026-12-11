@@ -55,6 +55,21 @@ def request_check_now(db: Session, principal: Principal, environment_id: uuid.UU
     concurrent requests; the worker runs the same job as the scheduled sweep, so the result is a
     ``health_checks`` row and the usual threshold rule.
     """
+    return _request_check(db, principal, environment_id, test=False)
+
+
+def request_test(db: Session, principal: Principal, environment_id: uuid.UUID) -> bool:
+    """Queue one **test** check of the environment's health URL (Admin, SCRUM-126). Same refusals
+    and the same "one open check" rule as ``request_check_now``, but the worker stores a
+    ``kind=test`` row and never touches ``health_status``, ``consecutive_failures`` or
+    ``last_checked_at``: a failed test while configuring can't mark an environment unhealthy.
+    """
+    return _request_check(db, principal, environment_id, test=True)
+
+
+def _request_check(
+    db: Session, principal: Principal, environment_id: uuid.UUID, *, test: bool
+) -> bool:
     ensure_can(principal, Capability.CONFIGURE_ENVIRONMENTS)
     environment = found(environment_repository.get(db, principal.workspace_id, environment_id))
     db.refresh(environment, with_for_update=True)
@@ -68,24 +83,35 @@ def request_check_now(db: Session, principal: Principal, environment_id: uuid.UU
     # Like the sweep: never a second probe beside one that is waiting, slow or hanging.
     if run_tracking.environments_with_open_health_check(db, [environment.id]):
         return False
-    prefix = f"{JobKind.HEALTH_CHECK}:{environment.id}:now:"
+    prefix = f"{JobKind.HEALTH_CHECK}:{environment.id}:{'test' if test else 'now'}:"
     enqueue(
         db,
         principal.workspace_id,
         JobKind.HEALTH_CHECK,
-        HealthCheckPayload(environment_id=environment.id),
+        HealthCheckPayload(environment_id=environment.id, test=test),
         dedupe_key=f"{prefix}{uuid.uuid4().hex}",
         max_attempts=1,
     )
     record_audit(
         db,
         principal.actor,
-        "environment.health_check_requested",
+        "environment.health_test_requested" if test else "environment.health_check_requested",
         AuditTarget("environment", environment.id),
         {},
     )
     db.commit()
     return True
+
+
+def get_last_test(
+    db: Session, principal: Principal, environment_id: uuid.UUID
+) -> HealthCheck | None:
+    """The environment's newest ``test`` row, or ``None`` (Viewer; another workspace → 404)."""
+    ensure_can(principal, Capability.VIEW)
+    environment = found(environment_repository.get(db, principal.workspace_id, environment_id))
+    return health_check_repository.latest_for_environment(
+        db, principal.workspace_id, environment.id, kind=HealthCheckKind.TEST.value
+    )
 
 
 @dataclass(frozen=True, slots=True)
@@ -197,6 +223,47 @@ def record_scheduled_check(
     )
     previous = apply_result(environment, result.outcome == HealthCheckOutcome.PASS.value, now)
     _audit_health_change(db, environment, previous)
+    return True
+
+
+def record_test_check(
+    db: Session,
+    workspace_id: uuid.UUID,
+    environment_id: uuid.UUID,
+    *,
+    url: str,
+    result: ProbeResult,
+    now: datetime,
+) -> bool:
+    """Store a test result. Nothing else changes: no ``apply_result``, no health audit, no
+    deployment link. Nothing is recorded when the URL changed during the request. Returns
+    whether it recorded.
+    """
+    environment = environment_repository.get(db, workspace_id, environment_id)
+    if environment is None:
+        return False
+    db.refresh(environment, with_for_update=True)
+    if environment.health_url != url:
+        return False
+    row = health_check_repository.add(
+        db,
+        workspace_id,
+        HealthCheck(
+            workspace_id=workspace_id,
+            environment_id=environment.id,
+            deployment_id=None,
+            kind=HealthCheckKind.TEST.value,
+            outcome=result.outcome,
+            checked_at=now,
+            http_status=result.http_status,
+            response_time_ms=result.response_time_ms,
+            error_message=result.error,
+        ),
+    )
+    # Only the latest test is ever shown, so keep at most one row per environment.
+    health_check_repository.delete_tests_for_environment(
+        db, workspace_id, environment.id, keep_id=row.id
+    )
     return True
 
 
