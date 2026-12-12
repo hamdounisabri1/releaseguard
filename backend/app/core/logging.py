@@ -80,6 +80,9 @@ def configure_logging(level: str = "INFO", stream: TextIO | None = None) -> None
     # The request-ID middleware writes one access line per request (without the query string,
     # which may carry tokens), so uvicorn's own access log is off.
     logging.getLogger("uvicorn.access").disabled = True
+    # Third-party HTTP clients log request options (the AI prompt) at DEBUG: never below WARNING.
+    for name in ("anthropic", "httpx", "httpx2", "httpcore"):
+        logging.getLogger(name).setLevel(max(logging.WARNING, root.level))
 
 
 def get_logger(name: str) -> structlog.stdlib.BoundLogger:

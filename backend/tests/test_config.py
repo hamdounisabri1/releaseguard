@@ -61,6 +61,42 @@ def test_settings_load_from_environment(monkeypatch: pytest.MonkeyPatch, no_env_
     assert settings.log_level == "DEBUG"
 
 
+def test_ai_settings_default_to_disabled_and_load_from_environment(
+    monkeypatch: pytest.MonkeyPatch, no_env_file: None
+) -> None:
+    monkeypatch.setenv("SITE_ORIGIN", "http://localhost:3000")
+    monkeypatch.setenv("AI_API_KEY", "")
+    settings = Settings()
+    assert settings.ai_api_key is None
+    assert settings.ai_model == "claude-opus-5-5"
+    assert settings.ai_timeout_seconds == 120
+    create_app()  # loads with no AI variables
+
+    monkeypatch.setenv("AI_API_KEY", "sk-ant-xyz")
+    monkeypatch.setenv("AI_MODEL", "claude-sonnet-5-5")
+    monkeypatch.setenv("AI_TIMEOUT_SECONDS", "30")
+    settings = Settings()
+    assert isinstance(settings.ai_api_key, SecretStr)
+    assert settings.ai_model == "claude-sonnet-5-5"
+    assert "sk-ant-xyz" not in repr(settings)
+
+
+def _ai_settings(**values: object) -> Settings:
+    return Settings(_env_file=None, site_origin="http://localhost:3000", **values)  # type: ignore[arg-type]
+
+
+def test_an_ai_timeout_longer_than_the_job_lease_is_refused() -> None:
+    key = SecretStr("sk-ant-xyz")
+    with pytest.raises(ValidationError, match="AI_TIMEOUT_SECONDS") as error:
+        _ai_settings(ai_api_key=key, worker_job_lease_seconds=100)
+    assert "sk-ant-xyz" not in str(error.value)
+    # 108 s is exactly 90% of 120 s, when the runner cancels the handler: refused.
+    with pytest.raises(ValidationError):
+        _ai_settings(ai_api_key=key, ai_timeout_seconds=108, worker_job_lease_seconds=120)
+    _ai_settings(ai_api_key=key, ai_timeout_seconds=100, worker_job_lease_seconds=120)
+    _ai_settings(worker_job_lease_seconds=100)  # AI disabled: the timeout is unused
+
+
 @pytest.mark.parametrize(
     "origin",
     [

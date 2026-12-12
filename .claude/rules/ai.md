@@ -16,6 +16,7 @@ paths:
 
 ## AIService
 - Everything goes through `AIService` (provider adapter chosen by `AI_PROVIDER` and `AI_MODEL`). No direct provider SDK calls elsewhere.
+- Code: package `backend/app/services/ai/`. `providers.py` has `AIProvider` (Protocol), `AIRequest`, `AIProviderError(code)` (`timeout`/`refused`/`truncated`/`empty`/`provider_error`) and `AnthropicProvider` (official SDK, explicit `AI_API_KEY`, fixed `base_url`, `max_retries=0` and the whole call bounded by `asyncio.timeout` (the SDK's timeout is per phase) so no `ANTHROPIC_*` env var can redirect it and a call fits in the job lease (Settings refuses `AI_TIMEOUT_SECONDS` ≥ 90% of `WORKER_JOB_LEASE_SECONDS`); the `anthropic`/`httpx2` loggers are pinned to WARNING, since at DEBUG they log the prompt; structured output via `output_config`; tests inject a stub client). `service.py` has `AIService` (`enabled`; `complete()` returns `None` when disabled and an `AIOutcome` with a reason code instead of raising) and `build_ai_service(settings)`. Never log or store the prompt, the raw output or exception text.
 - Methods: `analyze_deployment_failure`, `summarize_pipeline_logs`, `generate_release_notes`, and (`p2`, SCRUM-85) `compare_deployment_failures`.
 - If the provider is Claude, load the **`claude-api`** skill before writing provider code (model IDs, SDK usage, structured output).
 
