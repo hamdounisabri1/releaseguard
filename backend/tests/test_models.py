@@ -2,6 +2,7 @@
 
 import io
 import uuid
+from typing import Any
 
 import pytest
 from alembic import command
@@ -12,6 +13,7 @@ from sqlalchemy.orm import Session
 from app.core.logging import configure_logging
 from app.core.permissions import Role
 from app.models import (
+    AIFailureReport,
     ApprovalDecision,
     AuditLog,
     Deployment,
@@ -51,6 +53,7 @@ TABLES = {
     "setup_pull_requests",
     "approval_decisions",
     "health_checks",
+    "ai_failure_reports",
 }
 
 
@@ -243,6 +246,143 @@ def test_approval_decision_cannot_point_at_a_deployment_in_another_workspace(db:
     )
 
     with pytest.raises(IntegrityError, match="fk_approval_decisions_deployment_id_deployments"):
+        db.flush()
+
+
+def _report(deployment: Deployment, **overrides: Any) -> AIFailureReport:
+    fields: dict[str, Any] = {
+        "workspace_id": deployment.workspace_id,
+        "deployment_id": deployment.id,
+        "status": "ok",
+        "model_provider": "anthropic",
+        "model_id": "claude-test",
+        "analysis_version": 1,
+        "summary": "The build failed.",
+        "category": "build",
+        "severity": "high",
+        "probable_cause": "A missing dependency.",
+        "evidence_json": ["npm ERR! 404"],
+        "recommendations_json": ["Pin the dependency."],
+    }
+    fields.update(overrides)
+    return AIFailureReport(**fields)
+
+
+def _unavailable(deployment: Deployment, **overrides: Any) -> AIFailureReport:
+    fields: dict[str, Any] = {
+        "status": "unavailable",
+        "error_code": "invalid_output",
+        "summary": None,
+        "category": None,
+        "severity": None,
+        "probable_cause": None,
+        "evidence_json": None,
+        "recommendations_json": None,
+    }
+    fields.update(overrides)
+    return _report(deployment, **fields)
+
+
+def test_an_ok_report_with_every_field_inserts(db: Session) -> None:
+    _, deployment = _awaiting_deployment(db)
+    report = _report(deployment)
+    db.add(report)
+    db.flush()
+
+    assert report.created_at is not None
+    assert report.evidence_json == ["npm ERR! 404"]
+
+
+def test_an_unavailable_report_with_an_error_code_inserts(db: Session) -> None:
+    _, deployment = _awaiting_deployment(db)
+    db.add(_unavailable(deployment))
+    db.flush()
+
+
+@pytest.mark.parametrize(
+    "overrides",
+    [
+        {"summary": None},
+        {"evidence_json": None},
+        {"error_code": "invalid_output"},
+    ],
+)
+def test_an_ok_report_needs_the_whole_analysis_and_no_error_code(
+    db: Session, overrides: dict[str, Any]
+) -> None:
+    _, deployment = _awaiting_deployment(db)
+    db.add(_report(deployment, **overrides))
+
+    with pytest.raises(IntegrityError, match="ck_ai_failure_reports_result_matches_status"):
+        db.flush()
+
+
+@pytest.mark.parametrize(
+    "overrides",
+    [{"summary": "Something."}, {"category": "build"}, {"error_code": None}],
+)
+def test_an_unavailable_report_has_no_analysis_and_needs_an_error_code(
+    db: Session, overrides: dict[str, Any]
+) -> None:
+    _, deployment = _awaiting_deployment(db)
+    db.add(_unavailable(deployment, **overrides))
+
+    with pytest.raises(IntegrityError, match="ck_ai_failure_reports_result_matches_status"):
+        db.flush()
+
+
+@pytest.mark.parametrize(
+    ("overrides", "constraint"),
+    [
+        ({"category": "sorcery"}, "ck_ai_failure_reports_category"),
+        ({"severity": "extreme"}, "ck_ai_failure_reports_severity"),
+        # An unknown status also fails the shape check; Postgres names the first one it meets.
+        ({"status": "maybe"}, "ck_ai_failure_reports_(status|result_matches_status)"),
+        ({"analysis_version": 0}, "ck_ai_failure_reports_analysis_version"),
+    ],
+)
+def test_an_ai_report_refuses_values_outside_the_enums(
+    db: Session, overrides: dict[str, Any], constraint: str
+) -> None:
+    _, deployment = _awaiting_deployment(db)
+    db.add(_report(deployment, **overrides))
+
+    with pytest.raises(IntegrityError, match=constraint):
+        db.flush()
+
+
+@pytest.mark.parametrize(
+    "statement",
+    [
+        "UPDATE ai_failure_reports SET severity = 'low' WHERE id = :id",
+        "DELETE FROM ai_failure_reports WHERE id = :id",
+    ],
+)
+def test_ai_reports_refuse_update_and_delete(db: Session, statement: str) -> None:
+    _, deployment = _awaiting_deployment(db)
+    report = _report(deployment)
+    db.add(report)
+    db.flush()
+
+    with pytest.raises(DBAPIError, match="ai_failure_reports is append-only"):
+        db.execute(text(statement), {"id": report.id})
+
+
+def test_ai_reports_refuse_truncate(db: Session) -> None:
+    _, deployment = _awaiting_deployment(db)
+    db.add(_report(deployment))
+    db.flush()
+
+    with pytest.raises(DBAPIError, match="ai_failure_reports is append-only"):
+        db.execute(text("TRUNCATE ai_failure_reports"))
+
+
+def test_ai_report_cannot_point_at_a_deployment_in_another_workspace(db: Session) -> None:
+    _, deployment = _awaiting_deployment(db)
+    other = make_workspace(db)
+    db.add(_report(deployment, workspace_id=other.id))
+
+    with pytest.raises(IntegrityError, match="fk_ai_failure_reports_deployment_id_deployments"):
         db.flush()
 
 
