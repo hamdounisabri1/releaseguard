@@ -107,6 +107,12 @@ class Settings(BaseSettings):
     # Health URLs may point at private, loopback and link-local addresses (SSRF guard,
     # app/core/ssrf.py). Local development only: refused when ENV=production.
     health_check_allow_private: bool = False
+    # AI assistant (worker only; docs/.claude/rules/ai.md). No key: AI is disabled and every
+    # other feature works as before.
+    ai_provider: Literal["anthropic"] = "anthropic"
+    ai_model: str = Field(default="claude-opus-5-5", pattern=r"^[a-z0-9][a-z0-9.-]{0,99}$")
+    ai_api_key: SecretStr | None = None
+    ai_timeout_seconds: float = Field(default=120, ge=5, le=600)
 
     @field_validator("site_origin")
     @classmethod
@@ -149,6 +155,7 @@ class Settings(BaseSettings):
         "github_app_client_id",
         "github_app_client_secret",
         "github_webhook_secret",
+        "ai_api_key",
         mode="before",
     )
     @classmethod
@@ -171,6 +178,15 @@ class Settings(BaseSettings):
     def _refuse_private_health_urls_in_production(self) -> Self:
         if self.env == "production" and self.health_check_allow_private:
             raise ValueError("HEALTH_CHECK_ALLOW_PRIVATE must be false when ENV=production")
+        return self
+
+    @model_validator(mode="after")
+    def _ai_call_fits_in_the_job_lease(self) -> Self:
+        # The runner cancels a handler at 90% of the lease; an AI call (no SDK retry) must end
+        # first, so a slow provider gives a `timeout` report rather than a cancelled job.
+        enabled = self.ai_api_key is not None and self.ai_api_key.get_secret_value()
+        if enabled and self.ai_timeout_seconds >= self.worker_job_lease_seconds * 0.9:
+            raise ValueError("AI_TIMEOUT_SECONDS must be below 90% of WORKER_JOB_LEASE_SECONDS")
         return self
 
     @property
