@@ -1,5 +1,6 @@
 """All ORM models. Importing this package registers every table on ``Base.metadata``."""
 
+from app.models.ai import AIFailureReport
 from app.models.applications import Application, Environment, SetupPullRequest
 from app.models.audit import AuditLog
 from app.models.deployments import ApprovalDecision, Deployment, DeploymentEvent
@@ -10,6 +11,7 @@ from app.models.jobs import Job
 from app.models.releases import Release
 
 __all__ = [
+    "AIFailureReport",
     "Application",
     "ApprovalDecision",
     "AuditLog",

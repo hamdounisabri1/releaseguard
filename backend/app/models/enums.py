@@ -44,6 +44,34 @@ class HealthCheckOutcome(StrEnum):
     BLOCKED = "blocked"  # the SSRF guard refused the URL: no request was sent
 
 
+class AIReportStatus(StrEnum):
+    """``ok`` carries the analysis; ``unavailable`` records why there is none (``error_code``)."""
+
+    OK = "ok"
+    UNAVAILABLE = "unavailable"
+
+
+class AIFailureCategory(StrEnum):
+    BUILD = "build"
+    TEST = "test"
+    DEPENDENCY = "dependency"
+    CONFIGURATION = "configuration"
+    PERMISSIONS = "permissions"
+    INFRASTRUCTURE = "infrastructure"
+    NETWORK = "network"
+    APPLICATION_STARTUP = "application_startup"
+    HEALTH_CHECK = "health_check"
+    TIMEOUT = "timeout"
+    UNKNOWN = "unknown"
+
+
+class AISeverity(StrEnum):
+    LOW = "low"
+    MEDIUM = "medium"
+    HIGH = "high"
+    CRITICAL = "critical"
+
+
 class ActorType(StrEnum):
     USER = "user"
     SYSTEM = "system"
