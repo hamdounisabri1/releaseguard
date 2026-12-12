@@ -30,6 +30,7 @@ paths:
 
 ## Output
 - Validate the response with a Pydantic schema: `summary`, `category`, `severity`, `probable_cause`, `evidence`, `recommendations`. If validation fails, store and show **"analysis unavailable"** with a retry option. Never show raw model output.
+- Code: `app/schemas/ai.py` has `FailureAnalysis` (`extra="forbid"`, frozen, length limits; text is stripped first, so a blank string is rejected), the hand-written `FAILURE_ANALYSIS_JSON_SCHEMA` sent as the output format (a test keeps it equal to the model) and `parse_failure_analysis(text) -> FailureAnalysis | None` (logs the reason `invalid_output` only). `app/repositories/ai_reports.py` `insert_report(db, workspace_id, *, deployment_id, provider, model_id, analysis_version, analysis, error_code=None)` stores a valid analysis as is (`ok`) and `analysis=None` as `unavailable` with every result column NULL and an `error_code`: `invalid_output` (the default), or the provider's code (`timeout`, `refused`, `truncated`, `empty`, `provider_error`) when there was no text. Any other code, or a code passed with an analysis, raises `ValueError` before anything is written (`ReportErrorCode`).
 - Store `model_provider`, the model ID, `analysis_version`, `created_at` and `deployment_id` in `ai_failure_reports`.
 - The UI labels `probable_cause` **"AI-generated hypothesis"**.
 
