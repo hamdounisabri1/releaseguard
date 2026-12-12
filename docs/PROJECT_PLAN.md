@@ -248,7 +248,7 @@ Each Task carries its size in hours next to its key, *(1 h)*. Each sprint headin
 
 **Backend and worker**
 - [x] SCRUM-78 *(45 min)* `AIService` interface plus one provider adapter (configured through `AI_PROVIDER`, `AI_MODEL`)
-- [ ] SCRUM-79 *(1 h)* **Log sanitizer:** redact tokens, keys, passwords, connection strings, emails and private keys; cap the size; pick relevant excerpts (failed step and its surrounding lines)
+- [x] SCRUM-79 *(1 h)* **Log sanitizer:** redact tokens, keys, passwords, connection strings, emails and private keys; cap the size; pick relevant excerpts (failed step and its surrounding lines)
 - [ ] SCRUM-80 *(30 min)* Fetch failed job logs through the GitHub API (installation token, worker only)
 - [ ] SCRUM-81 *(30 min)* Prompt that treats logs as **untrusted data** (delimited, with instructions not to follow embedded text)
 - [ ] SCRUM-82 *(30 min)* Pydantic schema for the structured response; reject and store "unavailable" on invalid output
@@ -333,7 +333,7 @@ Jira project **`SCRUM`** is the only work tracker (one board sprint plus one Epi
 <!-- Claude rewrites this block in the first session of each day (jira-workflow.md §1), keys only, no prose. -->
 - **Date:** Fri 11 Dec 2026 (Sprint 4 closed today; Sprint 5 started Fri 11 Dec)
 - **Today's Tasks:** SCRUM-126 → 139 (139 split from 126)
-- **Done today:** none yet · SCRUM-126 · SCRUM-139 · SCRUM-74 · SCRUM-75 · SCRUM-76 · SCRUM-112 · SCRUM-73 · SCRUM-78
+- **Done today:** none yet · SCRUM-126 · SCRUM-139 · SCRUM-74 · SCRUM-75 · SCRUM-76 · SCRUM-112 · SCRUM-73 · SCRUM-78 · SCRUM-79
 - **Carried over:** none
 - **Blocked:** none
 - **Next:** Sprint 5 planning (SCRUM-78…92)

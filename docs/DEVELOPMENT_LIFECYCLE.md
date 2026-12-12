@@ -1000,7 +1000,7 @@ Store the provider and model identifier, creation timestamp, related deployment 
 
 ### 12.3 Safety and data handling
 - **Remove** secrets, tokens, passwords, private keys and sensitive user data before sending anything to an external provider.
-- **Limit** log size and send relevant excerpts only.
+- **Limit** log size and send relevant excerpts only: `sanitize_log` (`app/services/ai/sanitizer.py`) redacts the whole log first, then cuts the excerpt around the failed step and caps it at 8,000 characters.
 - Treat logs and commit messages as **untrusted input**, because they may contain prompt-injection text.
 - Model output **never** chooses tools, commands, repositories or deployment targets.
 - Label probable causes as **AI-generated hypotheses**, not confirmed diagnoses.
