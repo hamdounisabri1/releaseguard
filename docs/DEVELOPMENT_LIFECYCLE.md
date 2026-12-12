@@ -998,6 +998,8 @@ All AI calls go through a dedicated **`AIService`**, and they run only as **work
 }
 ```
 
+The model is `FailureAnalysis` in `app/schemas/ai.py` (`extra="forbid"`; `summary` and `probable_cause` 1..2000 characters, `evidence` 0..10 items and `recommendations` 1..10 items, each up to 500 characters). A hand-written JSON schema with the same fields is sent as the structured-output format. Output that doesn't parse into it is never shown: it is stored as an `unavailable` report (`error_code` `invalid_output`).
+
 Store the provider and model identifier, creation timestamp, related deployment and **analysis version** alongside each result so it can be audited.
 
 ### 12.3 Safety and data handling
