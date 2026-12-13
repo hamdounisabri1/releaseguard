@@ -121,6 +121,26 @@ def test_a_provider_error_code_is_kept(db: Session) -> None:
     assert report.error_code == "timeout"
 
 
+def test_logs_unavailable_is_stored_as_unavailable(db: Session) -> None:
+    workspace, deployment = _failed_deployment(db)
+
+    report = insert_report(
+        db,
+        workspace.id,
+        deployment_id=deployment.id,
+        provider="anthropic",
+        model_id="claude-test",
+        analysis_version=1,
+        analysis=None,
+        error_code="logs_unavailable",
+    )
+    db.expire(report)
+
+    assert report.status == "unavailable"
+    assert report.error_code == "logs_unavailable"
+    assert report.summary is None
+
+
 @pytest.mark.parametrize(
     ("analysis", "error_code"),
     [

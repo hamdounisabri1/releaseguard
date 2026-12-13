@@ -998,7 +998,7 @@ All AI calls go through a dedicated **`AIService`**, and they run only as **work
 }
 ```
 
-The model is `FailureAnalysis` in `app/schemas/ai.py` (`extra="forbid"`; `summary` and `probable_cause` 1..2000 characters, `evidence` 0..10 items and `recommendations` 1..10 items, each up to 500 characters). A hand-written JSON schema with the same fields is sent as the structured-output format. Output that doesn't parse into it is never shown: it is stored as an `unavailable` report (`error_code` `invalid_output`).
+The model is `FailureAnalysis` in `app/schemas/ai.py` (`extra="forbid"`; `summary` and `probable_cause` 1..2000 characters, `evidence` 0..10 items and `recommendations` 1..10 items, each up to 500 characters). A hand-written JSON schema with the same fields is sent as the structured-output format. Output that doesn't parse into it is never shown: it is stored as an `unavailable` report (`error_code` `invalid_output`). So is a failure whose job logs GitHub no longer has (`error_code` `logs_unavailable`): the worker reads the failed job's log with a read-only, repository-scoped installation token, and sanitizes it before anything else touches it.
 
 Store the provider and model identifier, creation timestamp, related deployment and **analysis version** alongside each result so it can be audited.
 
