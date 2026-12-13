@@ -64,7 +64,8 @@ py -3 .claude/scripts/check.py gate [--only backend,frontend,…]           # th
 py -3 .claude/scripts/check.py tier                                       # review tier, reviews to run, /security-review yes|no
 py -3 .claude/scripts/check.py dod                                        # mechanical Definition of Done as the PR checklist ([?] = judge)
 py -3 .claude/scripts/jira.py tick <keys>                                 # tick plan checkbox + "Done today" (local, no Jira)
-py -3 .claude/scripts/task.py finish                                      # after the user merged: Done, pull main, remove its worktree, branch -D, sprint-close, delete saved plan
+py -3 .claude/scripts/task.py finish                                      # after the user merged: Done, pull main, remove its worktree, branch -D, sprint-close, delete saved plan, release
+py -3 .claude/scripts/task.py release                                     # GitHub release for every closed sprint that has none (finish runs it)
 py -3 .claude/scripts/jira.py today <keys> | start | done | sprint-close  # the single steps
 ```
 
@@ -142,7 +143,7 @@ Every change that adds or alters project knowledge updates the matching doc **in
 | An application environment variable | `.env.example` and guide §14.6 |
 | An architectural decision | A new ADR via `/new-adr`; update the Architecture section above if the big picture changes |
 | Scope, dates or sprint tasks | [docs/PROJECT_PLAN.md](docs/PROJECT_PLAN.md) (a finished Task's tick: `jira.py tick`, in its own PR) and the "Current sprint" line above |
-| A sprint closes or starts | `jira-workflow.md` §4: README banner and roadmap, the "Current sprint" line, retro, `v0.N.0` tag after the close PR merges |
+| A sprint closes or starts | `jira-workflow.md` §4: README banner and roadmap, the "Current sprint" line, retro, and after the close PR merges the `v0.N.0` GitHub release, which `task.py finish` publishes |
 | The data model, API, state machine or security model | The matching section of [docs/DEVELOPMENT_LIFECYCLE.md](docs/DEVELOPMENT_LIFECYCLE.md) |
 
 When something here turns out to be wrong (for example a planned command), fix it rather than working around it. Details, and the rules for regression tests and lessons, are in [maintenance.md](.claude/rules/maintenance.md).

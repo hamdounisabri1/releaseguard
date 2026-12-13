@@ -6,7 +6,7 @@
 - **Never stack Task PRs.** Rebase-merge re-creates the lower PR's commits with new SHAs, so a stacked branch conflicts. If a stack exists: `git rebase --onto origin/main <old-tip> <next-branch>`, then `git push --force-with-lease`.
 - **Rebase-merge keeps every commit on `main`**, so each one is a real step that builds and passes on its own: a Conventional Commit with a scope (`api`, `web`, `worker`, `db`, `github`, `ai`, `infra`, `docs`) and the Jira key, for example `feat(api): SCRUM-12 block self-approval when policy enabled`. No `wip` or `fix typo` commits: fold follow-ups in with `git commit --fixup <sha>` and `GIT_SEQUENCE_EDITOR=: git rebase -i --autosquash origin/main`. Rebase onto `origin/main` when the branch falls behind.
 - **Commit on demand:** when the user asks for a commit or push, do it right away (check `git diff --staged` for secrets first; if on `main`, create the Task branch first).
-- SemVer tag `v0.N.0` on `main` at each sprint close, `v1.0.0` for the MVP; tags are pushed only when the user asks.
+- SemVer release `v0.N.0` on `main` at each sprint close, `v1.0.0` for the MVP. `task.py finish` publishes it (and so the tag) without asking (`jira-workflow.md` §4); any other tag is pushed only when the user asks.
 
 ## Task lifecycle
 The user starts each run in plan mode, through `/bulk` (one or more Tasks; its file has the details). Jira steps are in `jira-workflow.md`. **One session per run**, and plans are approved with "clear context", so building and shipping never carry the planning reads.
