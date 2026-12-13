@@ -4,6 +4,7 @@ import { useQuery } from "@tanstack/react-query";
 import { ArrowLeft, ExternalLink, Settings2 } from "lucide-react";
 import Link from "next/link";
 import { useParams } from "next/navigation";
+import { useState } from "react";
 
 import { ApplicationStatusBadge } from "@/components/applications/application-status-badge";
 import { ArchiveApplicationButton } from "@/components/applications/archive-application-button";
@@ -54,6 +55,7 @@ export function ApplicationDetails() {
   const canManage = can(me?.role, "manage_applications");
   const canConfigure = can(me?.role, "configure_environments");
   const query = useQuery(applicationQueryOptions(applicationId));
+  const [tab, setTab] = useState("environments");
 
   if (query.isPending) return <LoadingState label="Loading application…" />;
   // A failed background refetch keeps the loaded page on screen (frontend.md).
@@ -113,9 +115,9 @@ export function ApplicationDetails() {
         ) : null}
       </section>
 
-      <ConnectionChecklist applicationId={app.id} />
+      <ConnectionChecklist applicationId={app.id} onShowTab={setTab} />
 
-      <Tabs defaultValue="environments">
+      <Tabs value={tab} onValueChange={setTab}>
         <TabsList>
           <TabsTrigger value="environments">Environments</TabsTrigger>
           <TabsTrigger value="releases">Releases</TabsTrigger>

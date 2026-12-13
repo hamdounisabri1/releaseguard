@@ -3,7 +3,9 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Archive, ArrowLeft, CheckCircle2, ExternalLink } from "lucide-react";
 import Link from "next/link";
-import { useParams } from "next/navigation";
+import { useParams, useSearchParams } from "next/navigation";
+
+import { connectStepIndex } from "@/components/applications/connect-steps";
 import { useState } from "react";
 
 import { ManualSteps } from "@/components/applications/connect-manual-steps";
@@ -322,7 +324,8 @@ export function ConnectWizard() {
     ...applicationEnvironmentsQueryOptions(applicationId),
     enabled: allowed,
   });
-  const [current, setCurrent] = useState(0);
+  const searchParams = useSearchParams();
+  const [current, setCurrent] = useState(() => connectStepIndex(searchParams.get("step")));
   const [method, setMethod] = useState<DeployMethod>("ssh_compose");
 
   const back = (
