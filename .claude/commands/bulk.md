@@ -14,6 +14,7 @@ Bulk mode for ReleaseGuard: the Task lifecycle in `git-workflow.md`, for one or 
 - marks every key in the PR title Done
 - pulls `main`, removes a linked worktree holding the branch, deletes the branch and the saved plan
 - runs `sprint-close`; if that closes the sprint, do the sprint-close PR (`jira-workflow.md` §4)
+- publishes the GitHub release of every closed sprint that has none (after a sprint-close PR merges, run it again on that branch)
 
 Report in 3 lines or fewer.
 

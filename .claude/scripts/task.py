@@ -5,6 +5,7 @@
       [--dry-run]
   py -3 .claude/scripts/task.py status
   py -3 .claude/scripts/task.py finish [--branch <name>] [--comment "..."] [--dry-run]
+  py -3 .claude/scripts/task.py release [--dry-run]
 
 start:  refuses when a blocker outside the key set isn't Done in Jira (--ignore-blockers
         overrides; Jira unreachable → warning only), refuses a dirty tree (except the
@@ -24,7 +25,11 @@ finish: refuses unless the branch's PR is MERGED (Claude never merges: the user 
         it, refuses before anything changes), deletes the local branch (`-D`: rebase-merge
         rewrote its SHAs) and runs `jira.py
         sprint-close`, which changes nothing while any Task in the sprint is open. It also
-        deletes the branch's saved plan.
+        deletes the branch's saved plan. Last, it does `release`.
+release: every sprint that plan §3 shows as closed, with a version, gets its GitHub release
+        (which creates the tag) on the merge commit of its `docs/sprint-<N>-close` PR. A
+        sprint that already has a release is skipped, so a missed one is caught up on the
+        next `finish`.
 
 Output is a few lines. Exit code 1 on any failure; git cleanup still runs if only Jira failed.
 """
@@ -46,6 +51,11 @@ from typing import Any
 
 HERE = Path(__file__).resolve().parent
 PLAN_PATH = "docs/PROJECT_PLAN.md"
+PLAN_FILE = HERE.parent.parent / PLAN_PATH
+# A plan §3 row: | N Name | Epic | Started | Closed | `vX.Y.Z` |
+SPRINT_ROW = re.compile(
+    r"^\|\s*(\d+)\s+([^|]+?)\s*\|[^|]*\|[^|]*\|([^|]*)\|\s*`(v\d+\.\d+\.\d+)`\s*\|", re.MULTILINE
+)
 BRANCH = re.compile(r"^(feat|fix|chore|docs|test)/SCRUM-\d+(-\d+)?-[a-z0-9-]+$")
 KEY = re.compile(r"SCRUM-\d+")
 TRAILER = "Bulk-Task"
@@ -309,6 +319,49 @@ def remove_worktree(path: str) -> None:
         print(f"note: leftover ignored files in {path}; delete the folder (rmdir /s /q on Windows)")
 
 
+def closed_sprints() -> list[tuple[str, str, str]]:
+    """(number, name, tag) for each sprint plan §3 shows as closed, oldest first."""
+    if not PLAN_FILE.is_file():
+        return []
+    rows = SPRINT_ROW.findall(PLAN_FILE.read_text(encoding="utf-8"))
+    return [(n, name, tag) for n, name, closed, tag in rows if closed.strip() not in ("", "open")]
+
+
+def release_sprints(dry_run: bool) -> int:
+    """Publish the missing GitHub release of every closed sprint. 1 if one couldn't be."""
+    sprints = closed_sprints()
+    if not sprints:
+        return 0
+    out = run(["gh", "release", "list", "--limit", "100", "--json", "tagName"])
+    released = {r["tagName"] for r in json.loads(out or "[]")}
+    rc, previous = 0, None
+    for number, name, tag in sprints:
+        if tag not in released:
+            head = f"docs/sprint-{number}-close"
+            out = run(["gh", "pr", "list", "--head", head, "--state", "merged", "--limit", "1",
+                       "--json", "mergeCommit"])
+            prs = json.loads(out or "[]")
+            if not prs:
+                print(f"no release for {tag}: no merged PR from {head}")
+                rc = 1
+                continue
+            cmd = ["gh", "release", "create", tag, "--target", prs[0]["mergeCommit"]["oid"],
+                   "--title", f"{tag}: Sprint {number}, {name}", "--generate-notes"]
+            if previous:
+                cmd += ["--notes-start-tag", previous]
+            if dry_run:
+                print("would run: " + " ".join(cmd))
+            else:
+                run(cmd)
+                print(f"released {tag}")
+        previous = tag
+    return rc
+
+
+def cmd_release(args: argparse.Namespace) -> int:
+    return release_sprints(args.dry_run)
+
+
 def cmd_finish(args: argparse.Namespace) -> int:
     branch = args.branch or current_branch()
     if branch in ("", "main", "master"):
@@ -350,6 +403,11 @@ def cmd_finish(args: argparse.Namespace) -> int:
         rc = int(jira.main(["sprint-close", *dry]))
     else:
         print("Jira not updated: fix the token, then `jira.py done` the keys and `sprint-close`")
+    try:
+        rc = release_sprints(args.dry_run) or rc
+    except TaskError as exc:
+        print(f"release not published: {exc}; run `task.py release`")
+        rc = 1
     return rc
 
 
@@ -374,7 +432,9 @@ def build_parser() -> argparse.ArgumentParser:
     f.add_argument("--branch", help="Task branch (default: the current branch)")
     f.add_argument("--comment", help="closing comment (default: PR number and title)")
     f.set_defaults(func=cmd_finish)
-    for sp in (s, f):
+    r = sub.add_parser("release", help="publish the GitHub release of every closed sprint")
+    r.set_defaults(func=cmd_release)
+    for sp in (s, f, r):
         sp.add_argument("--dry-run", action="store_true")
     return p
 

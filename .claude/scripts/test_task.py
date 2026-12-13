@@ -77,6 +77,7 @@ def fake(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Fake:
     monkeypatch.setattr(task, "run", f.run)
     monkeypatch.setattr(task.jira, "main", f.jira_main)
     monkeypatch.setattr(task, "fetch_blockers", lambda keys: [])
+    monkeypatch.setattr(task, "PLAN_FILE", tmp_path / "PROJECT_PLAN.md")
     return f
 
 
@@ -220,6 +221,71 @@ def test_finish_dry_run_changes_nothing(fake: Fake) -> None:
 
 def test_finish_refuses_main(fake: Fake) -> None:
     assert task.main(["finish", "--branch", "main"]) == 1
+
+
+# --- sprint releases ---
+
+SPRINTS = (
+    "| Sprint | Epic | Started | Closed | Tag |\n|---|---|---|---|---|\n"
+    "| 0 Setup | SCRUM-5 | Mon | Tue | none |\n"
+    "| 1 Foundation | SCRUM-12 | Thu | Sat | `v0.1.0` |\n"
+    "| 2 Releases and tracking | SCRUM-13 | Sat | Tue | `v0.2.0` |\n"
+    "| 3 Approval engine | SCRUM-14 | Tue | open | `v0.3.0` |\n"
+    "| 4 DevOps | SCRUM-15 | not started | | `v1.0.0` |\n"
+)
+
+
+def _releases(fake: Fake, monkeypatch: pytest.MonkeyPatch, released: list[str],
+              oid: str | None = "abc123") -> None:
+    task.PLAN_FILE.write_text(SPRINTS, encoding="utf-8")
+    base = fake.run
+
+    def run(args: list[str]) -> str:
+        if args[:3] == ["gh", "release", "list"]:
+            return json.dumps([{"tagName": t} for t in released])
+        if args[:3] == ["gh", "pr", "list"] and args[4].startswith("docs/sprint-"):
+            return json.dumps([{"mergeCommit": {"oid": oid}}] if oid else [])
+        return base(args)
+
+    monkeypatch.setattr(task, "run", run)
+
+
+def _created(fake: Fake) -> list[list[str]]:
+    return [c for c in fake.cmds if c[:3] == ["gh", "release", "create"]]
+
+
+def test_finish_releases_closed_sprints_that_have_none(fake: Fake,
+                                                       monkeypatch: pytest.MonkeyPatch) -> None:
+    fake.merged = [PR]
+    _releases(fake, monkeypatch, released=["v0.1.0"])
+    assert task.main(["finish"]) == 0
+    assert [c[3] for c in _created(fake)] == ["v0.2.0"]  # not 0.1.0 (done), 0.3.0 (open), 1.0.0
+
+
+def test_release_targets_the_close_pr_merge_commit(fake: Fake,
+                                                   monkeypatch: pytest.MonkeyPatch) -> None:
+    _releases(fake, monkeypatch, released=["v0.1.0"])
+    assert task.main(["release"]) == 0
+    (create,) = _created(fake)
+    assert create[3] == "v0.2.0"
+    assert create[create.index("--target") + 1] == "abc123"
+    assert create[create.index("--notes-start-tag") + 1] == "v0.1.0"
+
+
+def test_release_reports_a_sprint_without_a_close_pr(fake: Fake, monkeypatch: pytest.MonkeyPatch,
+                                                     capsys: Any) -> None:
+    _releases(fake, monkeypatch, released=[], oid=None)
+    assert task.main(["release"]) == 1
+    assert "no merged PR from docs/sprint-1-close" in capsys.readouterr().out
+    assert _created(fake) == []
+
+
+def test_release_dry_run_creates_nothing(fake: Fake, monkeypatch: pytest.MonkeyPatch,
+                                         capsys: Any) -> None:
+    _releases(fake, monkeypatch, released=[])
+    assert task.main(["release", "--dry-run"]) == 0
+    assert _created(fake) == []
+    assert capsys.readouterr().out.count("would run: gh release create") == 2
 
 
 # --- saved bulk plan (start --plan, status, finish cleanup) ---
