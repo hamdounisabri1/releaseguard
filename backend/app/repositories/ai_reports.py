@@ -13,8 +13,10 @@ from app.schemas.ai import FailureAnalysis
 from app.services.ai.providers import AIErrorCode
 
 INVALID_OUTPUT = "invalid_output"
-ReportErrorCode = AIErrorCode | Literal["invalid_output"]
-REPORT_ERROR_CODES = frozenset((*get_args(AIErrorCode), INVALID_OUTPUT))
+# GitHub had no job log to give (no failed job, or the log is missing or expired): SCRUM-80.
+LOGS_UNAVAILABLE = "logs_unavailable"
+ReportErrorCode = AIErrorCode | Literal["invalid_output", "logs_unavailable"]
+REPORT_ERROR_CODES = frozenset((*get_args(AIErrorCode), INVALID_OUTPUT, LOGS_UNAVAILABLE))
 
 
 def insert_report(

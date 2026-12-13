@@ -30,7 +30,7 @@ from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any, Self
-from urllib.parse import quote
+from urllib.parse import quote, urlsplit
 
 import httpx
 import jwt
@@ -45,6 +45,7 @@ from app.core.config import Settings
 from app.core.logging import get_logger
 from app.models.applications import SETUP_BRANCH as SETUP_BRANCH_NAME
 from app.models.enums import PullRequestState
+from app.services.ai.sanitizer import SanitizedLog, redact, sanitize_log
 from app.services.integration_service import InstallationInfo, VerificationRefused
 
 logger = get_logger(__name__)
@@ -71,6 +72,14 @@ RUN_PERMISSIONS: Mapping[str, str] = {"actions": "write", "metadata": "read"}
 READ_REPOSITORIES_PERMISSIONS: Mapping[str, str] = {"metadata": "read"}
 # Reading the setup pull request's state (SCRUM-120): read-only, one repository.
 PULL_REQUEST_READ_PERMISSIONS: Mapping[str, str] = {"pull_requests": "read", "metadata": "read"}
+# Reading a failed run's job log for the AI analysis (SCRUM-80): read-only, one repository.
+LOG_READ_PERMISSIONS: Mapping[str, str] = {"actions": "read", "metadata": "read"}
+# The log is read through a rolling tail of this many bytes, and the download stops at the cap.
+MAX_JOB_LOG_BYTES = 2_000_000
+MAX_JOB_LOG_DOWNLOAD_BYTES = 16 * 1024 * 1024
+_MAX_JOB_NAME_CHARS = 100
+_FAILED_JOB_CONCLUSIONS = ("failure", "timed_out")
+_CONTROL_CHARS = re.compile(r"[\x00-\x1f\x7f-\x9f]")
 SETUP_PR_PERMISSIONS: Mapping[str, str] = {
     "contents": "write",
     "pull_requests": "write",
@@ -160,6 +169,16 @@ class WorkflowRun:
             path=str(data.get("path", "")),
             html_url=str(data.get("html_url", "")),
         )
+
+
+@dataclass(frozen=True, slots=True)
+class FailedJobLog:
+    """The first failed job of a run, its name redacted and its log already through the
+    sanitizer. The raw log text is never part of this object.
+    """
+
+    job_name: str
+    logs: SanitizedLog
 
 
 @dataclass(frozen=True, slots=True)
@@ -740,6 +759,129 @@ class GitHubAppClient:
             ):
                 return WorkflowRun.of(run)
         return None
+
+    # --- failed job logs (SCRUM-80) -----------------------------------------------------------
+
+    async def fetch_failed_job_log(
+        self,
+        installation_id: int,
+        *,
+        repository_id: int,
+        run_id: int,
+    ) -> FailedJobLog | None:
+        """The sanitized log of the first failed job of run ``run_id``, or ``None`` when GitHub
+        has none to give (unknown run, no failed job, logs missing or expired): never an error,
+        so the analysis is stored as unavailable and nothing retries.
+
+        Read-only: the token carries ``LOG_READ_PERMISSIONS`` and is scoped to
+        ``repository_id``; the repository is addressed by id, so a rename doesn't break it.
+        ``GET .../logs`` answers 302 with a signed URL that is fetched with **no** bearer, so the
+        token never reaches the blob host. Only the tail of the log is kept
+        (``MAX_JOB_LOG_BYTES``); a log past ``MAX_JOB_LOG_DOWNLOAD_BYTES`` is unavailable (its
+        end, where the failure is, was never read). The raw text is a local that goes straight
+        into ``sanitize_log`` and is never returned, stored, logged or put in an exception. The
+        signed URL (its ``sig`` is a credential) is never logged either. A 5xx or a network error
+        is a ``GitHubTransientError`` (the job runner bounds the retries); a malformed answer, a
+        body that doesn't decode, a redirect from the blob host or a non-https link is a
+        ``GitHubPermanentError``.
+        """
+        repository_ids = (int(repository_id),)
+        token = await self.installation_token(
+            installation_id, LOG_READ_PERMISSIONS, repository_ids=repository_ids
+        )
+        base = f"/repositories/{int(repository_id)}/actions"
+        try:
+            job = await self._first_failed_job(base, int(run_id), token)
+            if job is None:
+                return None
+            job_id, job_name = job
+            location = await self._job_log_location(base, job_id, token)
+        except GitHubPermanentError as exc:
+            if exc.status == 401:
+                self._evict_token(installation_id, LOG_READ_PERMISSIONS, repository_ids)
+            raise
+        if location is None:
+            return None
+        raw = await self._download_log_tail(location)
+        if raw is None or not raw.strip():
+            return None
+        # Up to 2 MB of regex work: off the worker's event loop.
+        logs = await asyncio.to_thread(sanitize_log, raw)
+        return FailedJobLog(job_name=job_name, logs=logs)
+
+    async def _first_failed_job(self, base: str, run_id: int, token: str) -> tuple[int, str] | None:
+        try:
+            response = await self._request(
+                "GET",
+                f"{base}/runs/{run_id}/jobs",
+                bearer=token,
+                params={"filter": "latest", "per_page": 100},
+            )
+        except GitHubPermanentError as exc:
+            if exc.status == 404:
+                return None
+            raise
+        try:
+            for job in response.json()["jobs"]:
+                if job["conclusion"] in _FAILED_JOB_CONCLUSIONS:
+                    # The name is workflow text (matrix values): redacted like the log.
+                    name = _CONTROL_CHARS.sub(" ", redact(str(job["name"])))
+                    return int(job["id"]), name[:_MAX_JOB_NAME_CHARS]
+        except (ValueError, KeyError, TypeError):
+            raise GitHubPermanentError() from None
+        return None
+
+    async def _job_log_location(self, base: str, job_id: int, token: str) -> str | None:
+        try:
+            response = await self._request("GET", f"{base}/jobs/{job_id}/logs", bearer=token)
+        except GitHubPermanentError as exc:
+            if exc.status in (404, 410):
+                return None
+            raise
+        location: str | None = response.headers.get("location")
+        if response.status_code != 302 or not location:
+            raise GitHubPermanentError(response.status_code)
+        parts = urlsplit(location)
+        if parts.scheme != "https" or not parts.hostname:
+            raise GitHubPermanentError()
+        return location
+
+    async def _download_log_tail(self, url: str) -> str | None:
+        """The log's last ``MAX_JOB_LOG_BYTES`` bytes as text, cut at a line boundary (the cut
+        may have split a secret), or ``None`` when the link is gone or the log is longer than
+        ``MAX_JOB_LOG_DOWNLOAD_BYTES`` (a middle slice would hide the failure). No
+        ``Authorization`` header and no redirect is followed. An exception never carries the
+        signed URL.
+        """
+        tail = bytearray()
+        total = 0
+        dropped_front = False
+        try:
+            async with self._http.stream("GET", url) as response:
+                status = response.status_code
+                if status in (403, 404, 410):
+                    return None
+                if status != 200:
+                    if status == 429 or status >= 500:
+                        raise GitHubTransientError(status)
+                    raise GitHubPermanentError(status)
+                async for chunk in response.aiter_bytes(65536):
+                    total += len(chunk)
+                    tail += chunk
+                    if len(tail) > MAX_JOB_LOG_BYTES:
+                        del tail[: len(tail) - MAX_JOB_LOG_BYTES]
+                        dropped_front = True
+                    if total > MAX_JOB_LOG_DOWNLOAD_BYTES:
+                        return None
+        except httpx.TransportError:
+            raise GitHubTransientError() from None
+        except (httpx.HTTPError, httpx.InvalidURL):
+            # A body that doesn't decode (bad gzip) or a URL httpx refuses: not worth a retry.
+            raise GitHubPermanentError() from None
+        if dropped_front:
+            newline = tail.find(b"\n")
+            del tail[: newline + 1 if newline >= 0 else len(tail)]
+        return tail.decode("utf-8", errors="replace")
 
     # --- setup pull request (SCRUM-119, ADR-0008) --------------------------------------------
 
