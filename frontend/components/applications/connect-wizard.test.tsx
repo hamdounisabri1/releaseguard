@@ -9,9 +9,14 @@ import type { SetupPullRequest } from "@/services/connection";
 import { errorReply, meReply, renderWithClient, requestsTo, stubApi } from "@/test-utils/api-stub";
 
 vi.mock("@/lib/env", () => ({ apiBaseUrl: "http://api.test/api/v1" }));
-vi.mock("next/navigation", () => ({ useParams: () => ({ applicationId: "a1" }) }));
+const nav = vi.hoisted(() => ({ step: null as string | null }));
+vi.mock("next/navigation", () => ({
+  useParams: () => ({ applicationId: "a1" }),
+  useSearchParams: () => new URLSearchParams(nav.step ? { step: nav.step } : {}),
+}));
 
 afterEach(() => {
+  nav.step = null;
   cleanup();
   vi.useRealTimers();
   vi.unstubAllGlobals();
@@ -295,6 +300,21 @@ describe("ConnectWizard", () => {
     expect(shown.length).toBeGreaterThan(0);
     await user.click(screen.getAllByRole("button", { name: "Copy" })[0]!);
     expect(await screen.findByText("Copied")).toBeTruthy();
+  });
+
+  it("opens step 5 for ?step=setup-pr", async () => {
+    nav.step = "setup-pr";
+    stubApi(routes("admin"));
+    renderWithClient(<ConnectWizard />);
+    expect((await screen.findAllByRole("tab", { name: "PowerShell" })).length).toBeGreaterThan(0);
+  });
+
+  it("opens step 1 for an unknown ?step=", async () => {
+    nav.step = "bogus";
+    stubApi(routes("admin"));
+    renderWithClient(<ConnectWizard />);
+    await screen.findByRole("button", { name: /Setup pull request/ });
+    expect(screen.queryByRole("tab", { name: "PowerShell" })).toBeNull();
   });
 
   it("denies a viewer and sends nothing but /auth/me", async () => {
