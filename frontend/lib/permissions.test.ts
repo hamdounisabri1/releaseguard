@@ -19,7 +19,7 @@ describe("can", () => {
   });
 
   it("gives Viewers read access only", () => {
-    expect([...ROLE_CAPABILITIES.viewer].sort()).toEqual(["request_ai_analysis", "view"]);
+    expect([...ROLE_CAPABILITIES.viewer].sort()).toEqual(["view"]);
   });
 
   it("gives Reviewers approvals on top of read access", () => {

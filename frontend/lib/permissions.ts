@@ -17,7 +17,7 @@ export type Capability =
   | "initiate_rollbacks"
   | "request_ai_analysis";
 
-const EVERYONE: readonly Capability[] = ["view", "request_ai_analysis"];
+const EVERYONE: readonly Capability[] = ["view"];
 
 export const ROLE_CAPABILITIES: Readonly<Record<Role, ReadonlySet<Capability>>> = {
   admin: new Set<Capability>([
@@ -30,6 +30,7 @@ export const ROLE_CAPABILITIES: Readonly<Record<Role, ReadonlySet<Capability>>> 
     "request_deployments",
     "decide_approvals",
     "initiate_rollbacks",
+    "request_ai_analysis",
   ]),
   developer: new Set<Capability>([
     ...EVERYONE,
@@ -37,8 +38,9 @@ export const ROLE_CAPABILITIES: Readonly<Record<Role, ReadonlySet<Capability>>> 
     "register_releases",
     "request_deployments",
     "initiate_rollbacks",
+    "request_ai_analysis",
   ]),
-  reviewer: new Set<Capability>([...EVERYONE, "decide_approvals"]),
+  reviewer: new Set<Capability>([...EVERYONE, "decide_approvals", "request_ai_analysis"]),
   viewer: new Set<Capability>(EVERYONE),
 };
 

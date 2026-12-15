@@ -13,17 +13,26 @@ from datetime import datetime
 
 from sqlalchemy.orm import Session
 
+from app.core.config import get_settings
+from app.core.errors import ConflictError
+from app.core.permissions import Capability
 from app.models.enums import DeploymentStatus
 from app.repositories import ai_reports as report_repository
 from app.repositories import applications as application_repository
 from app.repositories import deployments as deployment_repository
 from app.repositories import health_checks as health_check_repository
 from app.repositories import integrations as integration_repository
+from app.repositories import jobs as job_repository
 from app.repositories.ai_reports import ReportErrorCode
-from app.schemas.ai import FailureAnalysis
+from app.schemas.ai import AIAnalysisOut, AIReportOut, FailureAnalysis
+from app.schemas.jobs import DeploymentJobPayload, JobKind
 from app.services.ai.prompts import ANALYSIS_VERSION, FailureEvidence
 from app.services.ai.sanitizer import SanitizedLog, sanitize_log
 from app.services.ai.service import AIResult
+from app.services.audit import AuditTarget, record_audit
+from app.services.auth_service import Principal
+from app.services.authz import ensure_can, found
+from app.services.jobs import enqueue
 
 ANALYZABLE = frozenset({DeploymentStatus.FAILED.value, DeploymentStatus.UNHEALTHY.value})
 _NO_ERROR = "unknown"
@@ -202,3 +211,81 @@ def record_unavailable(
         analysis=None,
         error_code=code,
     )
+
+
+# --- API side (SCRUM-87): read the newest report, ask for a new analysis ---------------------
+
+
+class AIDisabledError(ConflictError):
+    code = "ai_disabled"
+    message = "The AI assistant is not configured on this server."
+
+
+class AnalysisNotApplicableError(ConflictError):
+    code = "analysis_not_applicable"
+    message = "Only a Failed or Unhealthy deployment can be analyzed."
+
+
+def _ai_enabled() -> bool:
+    return get_settings().ai_enabled
+
+
+def _job_prefix(deployment_id: uuid.UUID) -> str:
+    # Matches the job `transition()` enqueues (`ai_analysis:<id>`) and every retry key below.
+    return f"{JobKind.AI_ANALYSIS.value}:{deployment_id}"
+
+
+def _view(db: Session, workspace_id: uuid.UUID, deployment_id: uuid.UUID) -> AIAnalysisOut:
+    row = report_repository.latest_for_deployment(db, workspace_id, deployment_id)
+    return AIAnalysisOut(
+        enabled=_ai_enabled(),
+        in_progress=job_repository.has_open(
+            db, workspace_id, JobKind.AI_ANALYSIS.value, _job_prefix(deployment_id)
+        ),
+        report=AIReportOut.from_row(row) if row is not None else None,
+    )
+
+
+def get_analysis(db: Session, principal: Principal, deployment_id: uuid.UUID) -> AIAnalysisOut:
+    """The deployment's newest AI report and whether a new one is on its way (Viewer)."""
+    ensure_can(principal, Capability.VIEW)
+    found(deployment_repository.get(db, principal.workspace_id, deployment_id))
+    return _view(db, principal.workspace_id, deployment_id)
+
+
+def request_analysis(db: Session, principal: Principal, deployment_id: uuid.UUID) -> AIAnalysisOut:
+    """Queue one ``ai_analysis`` job for a Failed or Unhealthy deployment (Admin, Developer,
+    Reviewer). The refusals read the row unlocked, so a request never holds the lock of a
+    deployment the state machine may still move; only a Failed or Unhealthy (terminal) row is then
+    locked, which serializes concurrent requests, so a request while a job is pending or running
+    queues nothing and returns the current view. Refusals write no job and no audit row. Never
+    calls the model: the worker does.
+    """
+    ensure_can(principal, Capability.REQUEST_AI_ANALYSIS)
+    workspace_id = principal.workspace_id
+    deployment = found(deployment_repository.get(db, workspace_id, deployment_id))
+    if not _ai_enabled():
+        raise AIDisabledError
+    if deployment.status not in ANALYZABLE:
+        raise AnalysisNotApplicableError(details={"status": deployment.status})
+    # Terminal, so the status can't change between the read above and the lock.
+    found(deployment_repository.get_for_update(db, workspace_id, deployment_id))
+    prefix = _job_prefix(deployment_id)
+    if not job_repository.has_open(db, workspace_id, JobKind.AI_ANALYSIS.value, prefix):
+        enqueue(
+            db,
+            workspace_id,
+            JobKind.AI_ANALYSIS,
+            DeploymentJobPayload(deployment_id=deployment_id),
+            # A done or dead job keeps its key, so each request needs its own.
+            dedupe_key=f"{prefix}:retry:{uuid.uuid4().hex}",
+        )
+        record_audit(
+            db,
+            principal.actor,
+            "deployment.ai_analysis_requested",
+            AuditTarget("deployment", deployment_id),
+            {},
+        )
+    db.commit()
+    return _view(db, workspace_id, deployment_id)
