@@ -1,10 +1,11 @@
 """AI failure reports, always scoped to one workspace. Append-only: a trigger refuses UPDATE
-and DELETE, so this module only inserts.
+and DELETE, so this module only inserts and reads.
 """
 
 import uuid
 from typing import Literal, get_args
 
+from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.models import AIFailureReport
@@ -74,3 +75,18 @@ def insert_report(
     db.add(report)
     db.flush()
     return report
+
+
+def latest_for_deployment(
+    db: Session, workspace_id: uuid.UUID, deployment_id: uuid.UUID
+) -> AIFailureReport | None:
+    """The deployment's newest report (``ok`` or ``unavailable``), or ``None`` when it has none."""
+    return db.scalar(
+        select(AIFailureReport)
+        .where(
+            AIFailureReport.workspace_id == workspace_id,
+            AIFailureReport.deployment_id == deployment_id,
+        )
+        .order_by(AIFailureReport.created_at.desc())
+        .limit(1)
+    )

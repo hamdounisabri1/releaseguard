@@ -31,7 +31,7 @@ class Capability(StrEnum):
     REQUEST_AI_ANALYSIS = "request_ai_analysis"
 
 
-_EVERYONE = frozenset({Capability.VIEW, Capability.REQUEST_AI_ANALYSIS})
+_EVERYONE = frozenset({Capability.VIEW})
 
 ROLE_CAPABILITIES: Mapping[Role, frozenset[Capability]] = MappingProxyType(
     {
@@ -42,8 +42,9 @@ ROLE_CAPABILITIES: Mapping[Role, frozenset[Capability]] = MappingProxyType(
             Capability.REGISTER_RELEASES,
             Capability.REQUEST_DEPLOYMENTS,
             Capability.INITIATE_ROLLBACKS,
+            Capability.REQUEST_AI_ANALYSIS,
         },
-        Role.REVIEWER: _EVERYONE | {Capability.DECIDE_APPROVALS},
+        Role.REVIEWER: _EVERYONE | {Capability.DECIDE_APPROVALS, Capability.REQUEST_AI_ANALYSIS},
         Role.VIEWER: _EVERYONE,
     }
 )

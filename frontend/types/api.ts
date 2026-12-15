@@ -252,6 +252,32 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/deployments/{deployment_id}/ai-analysis": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * The deployment's newest AI failure report, and whether one is being made
+         * @description `report` is null until the first analysis is written. It is an AI-generated hypothesis,
+         *     read-only: it never changes the deployment.
+         */
+        get: operations["get_ai_analysis_api_v1_deployments__deployment_id__ai_analysis_get"];
+        put?: never;
+        /**
+         * Ask for a new AI failure analysis (Admin, Developer, Reviewer)
+         * @description Queues one analysis job and answers 202 at once; poll the GET for the report. While a job
+         *     is waiting or running no second one is queued and the current state is returned.
+         */
+        post: operations["request_ai_analysis_api_v1_deployments__deployment_id__ai_analysis_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/deployments/{deployment_id}/cancel": {
         parameters: {
             query?: never;
@@ -696,6 +722,85 @@ export interface paths {
 export type webhooks = Record<string, never>;
 export interface components {
     schemas: {
+        /** AIAnalysisOut */
+        AIAnalysisOut: {
+            /**
+             * Enabled
+             * @description Whether the server has an AI provider configured. When false there is never a report and a request is refused (`ai_disabled`).
+             */
+            enabled: boolean;
+            /**
+             * In Progress
+             * @description An analysis job is waiting or running for this deployment.
+             */
+            in_progress: boolean;
+            /** @description The newest report, or null when none has been written yet. */
+            report: components["schemas"]["AIReportOut"] | null;
+        };
+        /**
+         * AIFailureCategory
+         * @enum {string}
+         */
+        AIFailureCategory: "build" | "test" | "dependency" | "configuration" | "permissions" | "infrastructure" | "network" | "application_startup" | "health_check" | "timeout" | "unknown";
+        /**
+         * AIReportOut
+         * @description One stored report, as the API shows it. ``ok`` carries the analysis; ``unavailable`` has
+         *     every result field ``null`` and a reason code in ``error_code`` (never raw model output).
+         *     ``probable_cause`` is a model hypothesis, and the UI says so.
+         */
+        AIReportOut: {
+            /** Analysis Version */
+            analysis_version: number;
+            category: components["schemas"]["AIFailureCategory"] | null;
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+            /**
+             * Deployment Id
+             * Format: uuid
+             */
+            deployment_id: string;
+            /**
+             * Error Code
+             * @description Why there is no analysis: `timeout`, `refused`, `truncated`, `empty`, `provider_error`, `invalid_output` or `logs_unavailable`. Null when `status` is `ok`.
+             */
+            error_code: string | null;
+            /** Evidence */
+            evidence: string[] | null;
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /** Model Id */
+            model_id: string;
+            /** Model Provider */
+            model_provider: string;
+            /**
+             * Probable Cause
+             * @description An AI-generated hypothesis, not a finding.
+             */
+            probable_cause: string | null;
+            /** Recommendations */
+            recommendations: string[] | null;
+            severity: components["schemas"]["AISeverity"] | null;
+            status: components["schemas"]["AIReportStatus"];
+            /** Summary */
+            summary: string | null;
+        };
+        /**
+         * AIReportStatus
+         * @description ``ok`` carries the analysis; ``unavailable`` records why there is none (``error_code``).
+         * @enum {string}
+         */
+        AIReportStatus: "ok" | "unavailable";
+        /**
+         * AISeverity
+         * @enum {string}
+         */
+        AISeverity: "low" | "medium" | "high" | "critical";
         /**
          * ActorType
          * @enum {string}
@@ -3099,6 +3204,131 @@ export interface operations {
             };
             /** @description Not found (or in another workspace). */
             404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Validation error. */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    get_ai_analysis_api_v1_deployments__deployment_id__ai_analysis_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                deployment_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AIAnalysisOut"];
+                };
+            };
+            /** @description Missing, invalid or expired session. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Forbidden (role, or foreign `Origin`). */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Not found (or in another workspace). */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Validation error. */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    request_ai_analysis_api_v1_deployments__deployment_id__ai_analysis_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                deployment_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AIAnalysisOut"];
+                };
+            };
+            /** @description Missing, invalid or expired session. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Viewers can't request an analysis. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Not found (or in another workspace). */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description `ai_disabled` (no AI provider configured) or `analysis_not_applicable` (not Failed or Unhealthy; `details.status`). */
+            409: {
                 headers: {
                     [name: string]: unknown;
                 };

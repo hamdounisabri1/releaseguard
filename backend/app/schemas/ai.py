@@ -6,6 +6,8 @@ rejected and recorded as "analysis unavailable"; raw output is never stored or s
 """
 
 import json
+import uuid
+from datetime import datetime
 from typing import Annotated, Any
 
 from pydantic import (
@@ -18,7 +20,8 @@ from pydantic import (
 )
 
 from app.core.logging import get_logger
-from app.models.enums import AIFailureCategory, AISeverity
+from app.models.ai import AIFailureReport
+from app.models.enums import AIFailureCategory, AIReportStatus, AISeverity
 
 logger = get_logger(__name__)
 
@@ -162,3 +165,62 @@ def parse_log_summary(text: str | None) -> LogSummary | None:
 
 def parse_release_notes(text: str | None) -> ReleaseNotes | None:
     return _parse(ReleaseNotes, text)
+
+
+class AIReportOut(BaseModel):
+    """One stored report, as the API shows it. ``ok`` carries the analysis; ``unavailable`` has
+    every result field ``null`` and a reason code in ``error_code`` (never raw model output).
+    ``probable_cause`` is a model hypothesis, and the UI says so.
+    """
+
+    id: uuid.UUID
+    deployment_id: uuid.UUID
+    status: AIReportStatus
+    error_code: str | None = Field(
+        description="Why there is no analysis: `timeout`, `refused`, `truncated`, `empty`, "
+        "`provider_error`, `invalid_output` or `logs_unavailable`. Null when `status` is `ok`."
+    )
+    model_provider: str
+    model_id: str
+    analysis_version: int
+    summary: str | None
+    category: AIFailureCategory | None
+    severity: AISeverity | None
+    probable_cause: str | None = Field(description="An AI-generated hypothesis, not a finding.")
+    evidence: list[str] | None
+    recommendations: list[str] | None
+    created_at: datetime
+
+    @classmethod
+    def from_row(cls, row: AIFailureReport) -> "AIReportOut":
+        return cls(
+            id=row.id,
+            deployment_id=row.deployment_id,
+            status=AIReportStatus(row.status),
+            error_code=row.error_code,
+            model_provider=row.model_provider,
+            model_id=row.model_id,
+            analysis_version=row.analysis_version,
+            summary=row.summary,
+            category=AIFailureCategory(row.category) if row.category else None,
+            severity=AISeverity(row.severity) if row.severity else None,
+            probable_cause=row.probable_cause,
+            evidence=list(row.evidence_json) if row.evidence_json is not None else None,
+            recommendations=(
+                list(row.recommendations_json) if row.recommendations_json is not None else None
+            ),
+            created_at=row.created_at,
+        )
+
+
+class AIAnalysisOut(BaseModel):
+    enabled: bool = Field(
+        description="Whether the server has an AI provider configured. When false there is never "
+        "a report and a request is refused (`ai_disabled`)."
+    )
+    in_progress: bool = Field(
+        description="An analysis job is waiting or running for this deployment."
+    )
+    report: AIReportOut | None = Field(
+        description="The newest report, or null when none has been written yet."
+    )

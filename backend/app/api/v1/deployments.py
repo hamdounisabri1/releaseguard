@@ -15,6 +15,7 @@ from fastapi import APIRouter, Depends, Header, Query, status
 from app.api.deps import DbSession, require_capability
 from app.core.permissions import Capability
 from app.models.enums import DeploymentStatus, EnvironmentType
+from app.schemas.ai import AIAnalysisOut
 from app.schemas.approvals import ApprovalDecisionOut, DecisionCreate, DecisionResult
 from app.schemas.common import Page
 from app.schemas.deployments import (
@@ -24,7 +25,7 @@ from app.schemas.deployments import (
     DeploymentOut,
 )
 from app.schemas.errors import UNAUTHORIZED_RESPONSE, ErrorResponse
-from app.services import approval_service, deployment_service
+from app.services import ai_analysis_service, approval_service, deployment_service
 from app.services.auth_service import Principal
 
 router = APIRouter(prefix="/deployments", tags=["deployments"], responses=UNAUTHORIZED_RESPONSE)
@@ -32,6 +33,7 @@ router = APIRouter(prefix="/deployments", tags=["deployments"], responses=UNAUTH
 Viewer = Annotated[Principal, Depends(require_capability(Capability.VIEW))]
 Requester = Annotated[Principal, Depends(require_capability(Capability.REQUEST_DEPLOYMENTS))]
 Decider = Annotated[Principal, Depends(require_capability(Capability.DECIDE_APPROVALS))]
+AIRequester = Annotated[Principal, Depends(require_capability(Capability.REQUEST_AI_ANALYSIS))]
 
 
 @router.post(
@@ -204,3 +206,39 @@ def list_deployment_events(
         )
         for event, actor_name in deployment_service.list_events(db, principal, deployment_id)
     ]
+
+
+@router.get(
+    "/{deployment_id}/ai-analysis",
+    responses=_NOT_FOUND,
+    summary="The deployment's newest AI failure report, and whether one is being made",
+)
+def get_ai_analysis(deployment_id: uuid.UUID, principal: Viewer, db: DbSession) -> AIAnalysisOut:
+    """`report` is null until the first analysis is written. It is an AI-generated hypothesis,
+    read-only: it never changes the deployment."""
+    return ai_analysis_service.get_analysis(db, principal, deployment_id)
+
+
+@router.post(
+    "/{deployment_id}/ai-analysis",
+    status_code=status.HTTP_202_ACCEPTED,
+    responses={
+        403: {
+            "model": ErrorResponse,
+            "description": "Viewers can't request an analysis.",
+        },
+        404: {"model": ErrorResponse, "description": "Not found (or in another workspace)."},
+        409: {
+            "model": ErrorResponse,
+            "description": "`ai_disabled` (no AI provider configured) or "
+            "`analysis_not_applicable` (not Failed or Unhealthy; `details.status`).",
+        },
+    },
+    summary="Ask for a new AI failure analysis (Admin, Developer, Reviewer)",
+)
+def request_ai_analysis(
+    deployment_id: uuid.UUID, principal: AIRequester, db: DbSession
+) -> AIAnalysisOut:
+    """Queues one analysis job and answers 202 at once; poll the GET for the report. While a job
+    is waiting or running no second one is queued and the current state is returned."""
+    return ai_analysis_service.request_analysis(db, principal, deployment_id)

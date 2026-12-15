@@ -103,6 +103,7 @@ BODIES: dict[tuple[str, str], dict[str, Any] | None] = {
     },
     ("POST", "/api/v1/deployments/{deployment_id}/decisions"): {"decision": "approve"},
     ("POST", "/api/v1/deployments/{deployment_id}/cancel"): None,
+    ("POST", "/api/v1/deployments/{deployment_id}/ai-analysis"): None,
     ("POST", "/api/v1/rollbacks"): {
         "release_id": str(uuid.uuid4()),
         "environment_id": str(uuid.uuid4()),

@@ -77,6 +77,26 @@ def lock_dispatch_job(db: Session, workspace_id: uuid.UUID, deployment_id: uuid.
         raise
 
 
+def has_open(db: Session, workspace_id: uuid.UUID, kind: str, dedupe_prefix: str) -> bool:
+    """Whether a job of ``kind`` that is still ``pending`` **or** ``running`` has a dedupe key
+    starting with ``dedupe_prefix``. Unlike ``has_pending``, a running job counts: its result is
+    still to come, so asking again would only repeat the work.
+    """
+    return (
+        db.scalar(
+            select(Job.id)
+            .where(
+                Job.workspace_id == workspace_id,
+                Job.kind == kind,
+                Job.status.in_((JobStatus.PENDING.value, JobStatus.RUNNING.value)),
+                Job.dedupe_key.startswith(dedupe_prefix, autoescape=True),
+            )
+            .limit(1)
+        )
+        is not None
+    )
+
+
 def has_pending(db: Session, workspace_id: uuid.UUID, kind: str, dedupe_prefix: str) -> bool:
     """Whether a not-yet-started job of ``kind`` whose dedupe key starts with ``dedupe_prefix``
     exists for the workspace (a job that is running already read its input, so it doesn't count).

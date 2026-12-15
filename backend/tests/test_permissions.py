@@ -17,7 +17,7 @@ MATRIX: dict[Capability, set[Role]] = {
     Capability.REQUEST_DEPLOYMENTS: {A, D},
     Capability.DECIDE_APPROVALS: {A, R},
     Capability.INITIATE_ROLLBACKS: {A, D},
-    Capability.REQUEST_AI_ANALYSIS: {A, D, R, V},
+    Capability.REQUEST_AI_ANALYSIS: {A, D, R},
 }
 
 
