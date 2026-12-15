@@ -966,6 +966,8 @@ All AI calls go through a dedicated **`AIService`**, and they run only as **work
 | `generate_release_notes()` | Turn commit and PR metadata into readable release notes |
 | `compare_deployment_failures()` | Find similarities among historical failures the user may see |
 
+Each method returns `None` when AI is disabled, else an `AIResult(value, error_code, provider, model_id, version)`: `value` is set only for a valid answer, and `error_code` is the provider's code or `invalid_output` (never a raise).
+
 ### 12.2 Request and response
 
 ```jsonc

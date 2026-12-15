@@ -190,6 +190,12 @@ class Settings(BaseSettings):
         return self
 
     @property
+    def ai_enabled(self) -> bool:
+        """AI is on only when ``AI_API_KEY`` is set and not blank."""
+        key = self.ai_api_key
+        return key is not None and bool(key.get_secret_value().strip())
+
+    @property
     def allowed_origins(self) -> frozenset[str]:
         """Origins accepted on unsafe requests: the site origin, plus CORS_ORIGINS in local dev."""
         if self.env == "local":
