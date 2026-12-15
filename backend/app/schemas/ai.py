@@ -94,8 +94,51 @@ FAILURE_ANALYSIS_JSON_SCHEMA: dict[str, Any] = {
 }
 
 
-def parse_failure_analysis(text: str | None) -> FailureAnalysis | None:
-    """The analysis in the model's text, or ``None`` when it is not exactly the schema.
+HIGHLIGHTS_MAX_ITEMS = 10
+TITLE_MAX = 200
+NOTES_HIGHLIGHTS_MAX_ITEMS = 20
+
+
+class LogSummary(BaseModel):
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    summary: _Summary
+    highlights: list[_Item] = Field(min_length=1, max_length=HIGHLIGHTS_MAX_ITEMS)
+
+
+class ReleaseNotes(BaseModel):
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    title: Annotated[
+        str,
+        StringConstraints(strip_whitespace=True, min_length=1, max_length=TITLE_MAX),
+        AfterValidator(_storable),
+    ]
+    summary: _Summary
+    highlights: list[_Item] = Field(max_length=NOTES_HIGHLIGHTS_MAX_ITEMS)
+
+
+LOG_SUMMARY_JSON_SCHEMA: dict[str, Any] = {
+    "type": "object",
+    "properties": {"summary": _STRING, "highlights": {"type": "array", "items": _STRING}},
+    "required": ["summary", "highlights"],
+    "additionalProperties": False,
+}
+
+RELEASE_NOTES_JSON_SCHEMA: dict[str, Any] = {
+    "type": "object",
+    "properties": {
+        "title": _STRING,
+        "summary": _STRING,
+        "highlights": {"type": "array", "items": _STRING},
+    },
+    "required": ["title", "summary", "highlights"],
+    "additionalProperties": False,
+}
+
+
+def _parse[M: BaseModel](model: type[M], text: str | None) -> M | None:
+    """The model in the model's text, or ``None`` when it is not exactly the schema.
 
     Logs the reason code only, never the text or the validation error (they echo the input).
     """
@@ -103,7 +146,19 @@ def parse_failure_analysis(text: str | None) -> FailureAnalysis | None:
         logger.warning("AI output rejected", reason="invalid_output")
         return None
     try:
-        return FailureAnalysis.model_validate(json.loads(text))
+        return model.model_validate(json.loads(text))
     except (ValidationError, ValueError, RecursionError):
         logger.warning("AI output rejected", reason="invalid_output")
         return None
+
+
+def parse_failure_analysis(text: str | None) -> FailureAnalysis | None:
+    return _parse(FailureAnalysis, text)
+
+
+def parse_log_summary(text: str | None) -> LogSummary | None:
+    return _parse(LogSummary, text)
+
+
+def parse_release_notes(text: str | None) -> ReleaseNotes | None:
+    return _parse(ReleaseNotes, text)
