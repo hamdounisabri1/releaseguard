@@ -6,6 +6,9 @@ os.environ["ENV"] = "local"
 os.environ["SITE_ORIGIN"] = "http://testserver"
 os.environ["CORS_ORIGINS"] = ""
 os.environ["LOG_LEVEL"] = "INFO"
+# AI is off unless a test turns it on, so a developer's key never reaches the tests (a Failed or
+# Unhealthy deployment then enqueues no ai_analysis job).
+os.environ["AI_API_KEY"] = ""
 # Tests never touch the development database: TEST_DATABASE_URL (or this default) is migrated
 # from scratch at the start of the run.
 os.environ["DATABASE_URL"] = os.environ.get(

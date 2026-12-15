@@ -17,6 +17,10 @@ from app.core.security import normalize_origin
 # backend/app/core/config.py -> parents[3] is the repository root. Ignored if the file is absent
 # (containers, CI), where the environment is the only source.
 REPO_ROOT_ENV_FILE = Path(__file__).resolve().parents[3] / ".env"
+# The ai_analysis job shares one lease between the failed job's log fetch and the model call:
+# the fetch gets at least this long, and both end this long before the runner's 90% cut-off.
+AI_LOG_FETCH_MIN_SECONDS = 5.0
+AI_LEASE_MARGIN_SECONDS = 5.0
 
 Environment = Literal["local", "ci", "production"]
 LogLevel = Literal["DEBUG", "INFO", "WARNING", "ERROR", "CRITICAL"]
@@ -182,11 +186,15 @@ class Settings(BaseSettings):
 
     @model_validator(mode="after")
     def _ai_call_fits_in_the_job_lease(self) -> Self:
-        # The runner cancels a handler at 90% of the lease; an AI call (no SDK retry) must end
-        # first, so a slow provider gives a `timeout` report rather than a cancelled job.
-        enabled = self.ai_api_key is not None and self.ai_api_key.get_secret_value()
-        if enabled and self.ai_timeout_seconds >= self.worker_job_lease_seconds * 0.9:
-            raise ValueError("AI_TIMEOUT_SECONDS must be below 90% of WORKER_JOB_LEASE_SECONDS")
+        # The runner cancels a handler at 90% of the lease; the log fetch (at least
+        # AI_LOG_FETCH_MIN_SECONDS), the AI call (no SDK retry) and a margin must all end first,
+        # so a slow provider gives a `timeout` report rather than a cancelled, retried job.
+        budget = self.worker_job_lease_seconds * 0.9
+        needed = self.ai_timeout_seconds + AI_LOG_FETCH_MIN_SECONDS + AI_LEASE_MARGIN_SECONDS
+        if self.ai_enabled and needed > budget:
+            raise ValueError(
+                "AI_TIMEOUT_SECONDS + 10 must not exceed 90% of WORKER_JOB_LEASE_SECONDS"
+            )
         return self
 
     @property

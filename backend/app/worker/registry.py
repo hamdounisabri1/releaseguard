@@ -7,10 +7,12 @@ GitHub kinds then wait instead of failing).
 
 from datetime import timedelta
 
-from app.core.config import Settings
+from app.core.config import AI_LEASE_MARGIN_SECONDS, AI_LOG_FETCH_MIN_SECONDS, Settings
 from app.core.logging import get_logger
 from app.schemas.jobs import JobKind
+from app.services.ai.service import build_ai_service
 from app.services.github_client import GitHubAppClient
+from app.worker.handlers.ai import ai_analysis_spec
 from app.worker.handlers.deployments import dispatch_spec, reconcile_spec, verify_spec
 from app.worker.handlers.github_installation import verify_installation_spec
 from app.worker.handlers.github_repositories import sync_repositories_spec
@@ -29,6 +31,25 @@ def build_registry(settings: Settings, github: GitHubAppClient | None) -> dict[s
             allow_private=settings.health_check_allow_private
         ),
     }
+    ai = build_ai_service(settings)
+    if ai.enabled:
+        # The log fetch and the model call share the job's lease (the runner cancels at 90%);
+        # Settings guarantees this leaves the fetch at least AI_LOG_FETCH_MIN_SECONDS.
+        fetch_timeout = max(
+            AI_LOG_FETCH_MIN_SECONDS,
+            settings.worker_job_lease_seconds * 0.9
+            - settings.ai_timeout_seconds
+            - AI_LEASE_MARGIN_SECONDS,
+        )
+        jobs[JobKind.AI_ANALYSIS] = ai_analysis_spec(
+            ai,
+            github,
+            provider=settings.ai_provider,
+            model_id=settings.ai_model,
+            fetch_timeout=fetch_timeout,
+        )
+    else:
+        logger.info("AI not configured: ai_analysis jobs wait in pending")
     if github is None:
         logger.warning(
             "GitHub App not configured: GitHub jobs wait in pending",

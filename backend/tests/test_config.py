@@ -90,10 +90,14 @@ def test_an_ai_timeout_longer_than_the_job_lease_is_refused() -> None:
     with pytest.raises(ValidationError, match="AI_TIMEOUT_SECONDS") as error:
         _ai_settings(ai_api_key=key, worker_job_lease_seconds=100)
     assert "sk-ant-xyz" not in str(error.value)
-    # 108 s is exactly 90% of 120 s, when the runner cancels the handler: refused.
+    # The runner cancels at 90% of 120 s = 108 s, which must hold the AI call, the 5 s minimum
+    # log fetch and a 5 s margin: 98 s fits, 99 s doesn't.
     with pytest.raises(ValidationError):
-        _ai_settings(ai_api_key=key, ai_timeout_seconds=108, worker_job_lease_seconds=120)
-    _ai_settings(ai_api_key=key, ai_timeout_seconds=100, worker_job_lease_seconds=120)
+        _ai_settings(ai_api_key=key, ai_timeout_seconds=99, worker_job_lease_seconds=120)
+    _ai_settings(ai_api_key=key, ai_timeout_seconds=98, worker_job_lease_seconds=120)
+    # Below 90% alone isn't enough: 50 s + the fetch overruns the 54 s cut-off of a 60 s lease.
+    with pytest.raises(ValidationError):
+        _ai_settings(ai_api_key=key, ai_timeout_seconds=50, worker_job_lease_seconds=60)
     _ai_settings(worker_job_lease_seconds=100)  # AI disabled: the timeout is unused
 
 

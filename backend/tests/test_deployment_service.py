@@ -34,7 +34,8 @@ FORBIDDEN = [
     (a, b) for a in DeploymentStatus for b in DeploymentStatus if b not in ALLOWED_TRANSITIONS[a]
 ]
 # The job each target state enqueues (backend.md); every other state enqueues none. Failed and
-# Unhealthy gain the AI analysis job in Sprint 5.
+# Unhealthy enqueue the AI analysis job only when AI is enabled (off in tests: tests/conftest.py;
+# tests/test_ai_analysis_job.py covers it on).
 FOLLOW_UP = {S.QUEUED: JobKind.DISPATCH_DEPLOYMENT, S.VERIFYING: JobKind.VERIFY_DEPLOYMENT}
 # The audit action of each allowed transition (SCRUM-58), written out so a change to
 # ``audit_action`` shows up here.

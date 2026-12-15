@@ -48,6 +48,9 @@ class ClaimedJob:
     max_attempts: int
     # The error class of the previous attempt (``None`` on the first one).
     last_error: str | None = None
+    # When the job was enqueued (database time), so a handler can tell what an earlier, cancelled
+    # attempt of the same job already wrote. ``None`` only in tests that build a job by hand.
+    created_at: datetime | None = None
 
     @classmethod
     def of(cls, job: Job) -> "ClaimedJob":
@@ -59,6 +62,7 @@ class ClaimedJob:
             attempt=job.attempts,
             max_attempts=job.max_attempts,
             last_error=job.last_error,
+            created_at=job.created_at,
         )
 
 
