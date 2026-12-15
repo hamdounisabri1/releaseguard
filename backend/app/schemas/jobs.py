@@ -27,6 +27,9 @@ class JobKind(StrEnum):
     REFRESH_SETUP_PR = "github.refresh_setup_pr"
     # Enqueued by the ``health_checks_due`` sweep for an environment whose check is due (SCRUM-68).
     HEALTH_CHECK = "health.check"
+    # Enqueued by ``deployment_service`` when a deployment becomes Failed or Unhealthy and AI is
+    # enabled (SCRUM-86). Read-only: it only stores a report, never touches the deployment.
+    AI_ANALYSIS = "ai_analysis"
 
 
 class JobPayload(BaseModel):

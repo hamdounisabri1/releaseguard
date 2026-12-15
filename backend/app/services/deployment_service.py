@@ -19,6 +19,7 @@ from typing import Any
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
+from app.core.config import get_settings
 from app.core.errors import ConflictError, ForbiddenError, UnprocessableError
 from app.core.logging import get_logger
 from app.core.permissions import Capability, Role
@@ -166,7 +167,13 @@ def _follow_up(db: Session, deployment: Deployment, status: DeploymentStatus) ->
             raise LookupError("deployment without its environment")
         environment.current_deployment_id = deployment.id
         _job(db, deployment, JobKind.VERIFY_DEPLOYMENT)
-    # Failed / Unhealthy: the AI analysis job joins here once AIService exists (Sprint 5).
+    elif status in (S.FAILED, S.UNHEALTHY) and _ai_enabled():
+        # Read-only explanation; the deployment never waits on it (ai.md).
+        _job(db, deployment, JobKind.AI_ANALYSIS)
+
+
+def _ai_enabled() -> bool:
+    return get_settings().ai_enabled
 
 
 _FINISHED = frozenset({S.SUCCEEDED, S.FAILED, S.UNHEALTHY})

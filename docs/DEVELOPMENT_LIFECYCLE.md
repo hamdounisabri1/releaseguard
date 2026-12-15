@@ -955,7 +955,7 @@ Add it only after manual rollback is proven. A conservative first rule: create a
 
 ## 12. AI deployment assistant
 
-All AI calls go through a dedicated **`AIService`**, and they run only as **worker jobs** (`kind = ai_analysis` / `ai_release_notes`). When a deployment becomes Failed or Unhealthy and AI is enabled, `transition()` enqueues an analysis job; users can also request one. **Deployments never depend on the AI provider.** A deployment succeeds or fails normally even if AI is down.
+All AI calls go through a dedicated **`AIService`**, and they run only as **worker jobs** (`kind = ai_analysis` / `ai_release_notes`). When a deployment becomes Failed or Unhealthy and AI is enabled, `transition()` enqueues an `ai_analysis` job (`ai_analysis:<deployment_id>`); users can also request one. The job reads its evidence by stage (a failed run's job log, the verification checks, or the dispatch events), sanitizes it, calls the model with no transaction open and stores one `ai_failure_reports` row; it never writes to the deployment, its events or the audit log, and a dead job leaves an `unavailable` report (`provider_error`). **Deployments never depend on the AI provider.** A deployment succeeds or fails normally even if AI is down.
 
 ### 12.1 Service methods
 
@@ -1175,7 +1175,7 @@ docker compose -f infra/docker-compose.yml up -d --wait   # db + backend (migrat
 | `DEPLOY_TIMEOUT_SECONDS` | worker | The longest a deployment may stay Deploying after its dispatch before it fails (`run_failed`, reason `deploy_timeout`; default 3600) |
 | `DISPATCH_TIMEOUT_SECONDS`, `RECONCILE_AFTER_SECONDS` | worker | How long after the dispatch GitHub may still not know the run before `run_not_found` (default 600), and how long a Deploying deployment may go without an event before the reconcile sweep reads its run from the API (default 300) |
 | `HEALTH_CHECK_ALLOW_PRIVATE` | worker | `true` only in local dev, to allow health URLs on private addresses (default `false`; the API and worker refuse to start with it `true` when `ENV=production`) |
-| `AI_PROVIDER`, `AI_API_KEY`, `AI_MODEL`, `AI_TIMEOUT_SECONDS` | worker | AI can be disabled by leaving the key empty (secret: never `NEXT_PUBLIC_*`). `AI_PROVIDER` is `anthropic`; `AI_MODEL` defaults to `claude-opus-5-5`; `AI_TIMEOUT_SECONDS` defaults to 120 (5..600) and, with a key set, must be below 90% of `WORKER_JOB_LEASE_SECONDS` (the SDK never retries: one call fits in the job's lease) |
+| `AI_PROVIDER`, `AI_API_KEY`, `AI_MODEL`, `AI_TIMEOUT_SECONDS` | worker | AI can be disabled by leaving the key empty (secret: never `NEXT_PUBLIC_*`). `AI_PROVIDER` is `anthropic`; `AI_MODEL` defaults to `claude-opus-5-5`; `AI_TIMEOUT_SECONDS` defaults to 120 (5..600) and, with a key set, `AI_TIMEOUT_SECONDS` + 10 (a 5 s minimum log fetch and a 5 s margin) must not exceed 90% of `WORKER_JOB_LEASE_SECONDS` (the SDK never retries: the fetch and one call fit in the job's lease) |
 | `NEXT_PUBLIC_API_BASE_URL` | frontend | The only public variable (`/api/v1` behind Caddy) |
 | `LOGIN_MAX_FAILURES_PER_ACCOUNT`, `LOGIN_MAX_FAILURES_PER_IP`, `LOGIN_THROTTLE_WINDOW_SECONDS` | backend | Login throttling (defaults 5, 30, 900 s) |
 | `TRUSTED_PROXIES` | backend | Comma-separated IPs/CIDRs of the reverse proxy (Caddy) whose `X-Forwarded-For` gives the client IP. Empty: the socket peer is used. **Required in production** (a warning is logged without it). Never `*`; run uvicorn with `--no-proxy-headers` |
