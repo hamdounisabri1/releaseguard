@@ -5,6 +5,7 @@ import { ArrowLeft, ExternalLink } from "lucide-react";
 import Link from "next/link";
 import { useParams } from "next/navigation";
 
+import { AIAnalysisPanel } from "@/components/deployments/ai-analysis-panel";
 import { DeploymentApprovals } from "@/components/deployments/deployment-approvals";
 import { DeploymentHealthChecks } from "@/components/deployments/deployment-health-checks";
 import { DeploymentRollbackLinks } from "@/components/deployments/deployment-rollback-links";
@@ -194,6 +195,9 @@ export function DeploymentDetails() {
           </Tabs>
         </Card>
       </div>
+      {deployment.status === "failed" || deployment.status === "unhealthy" ? (
+        <AIAnalysisPanel deploymentId={deployment.id} />
+      ) : null}
       <div>
         <Button asChild variant="outline" size="sm">
           <Link href={`/audit?target_type=deployment&target_id=${deployment.id}`}>

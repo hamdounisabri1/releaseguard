@@ -72,6 +72,7 @@ function event(
   };
 }
 
+const AI_OFF = { status: 200, body: { enabled: false, in_progress: false, report: null } };
 const CREATED = event("ev1", null, "queued", "user");
 const EMPTY_PAGE = { items: [], total: 0, page: 1, page_size: 20 };
 const ORIGINAL_ID = "33333333-3333-4333-8333-333333333333";
@@ -108,6 +109,7 @@ function walk(steps: Array<{ deployment: Partial<Deployment>; events: Deployment
     },
     "GET /api/v1/deployments": { status: 200, body: EMPTY_PAGE },
     "GET /api/v1/environments/e-staging/health-checks": { status: 200, body: [] },
+    [`GET /api/v1/deployments/${DID}/ai-analysis`]: AI_OFF,
   });
 }
 
@@ -291,6 +293,7 @@ describe("DeploymentDetails", () => {
     const fetchMock = stubApi({
       [`GET /api/v1/deployments/${ORIGINAL_ID}`]: { status: 200, body: ORIGINAL },
       [`GET /api/v1/deployments/${ORIGINAL_ID}/events`]: { status: 200, body: [CREATED] },
+      [`GET /api/v1/deployments/${ORIGINAL_ID}/ai-analysis`]: AI_OFF,
       "GET /api/v1/deployments": {
         status: 200,
         body: { ...EMPTY_PAGE, items: [ROLLBACK], total: 1 },
@@ -305,6 +308,21 @@ describe("DeploymentDetails", () => {
     expect(related.textContent).toContain("Succeeded");
     const [request] = requestsTo(fetchMock, "GET /api/v1/deployments");
     expect(new URL(request.url).searchParams.get("rollback_of_deployment_id")).toBe(ORIGINAL_ID);
+  });
+
+  it("asks for an AI analysis only for a Failed or Unhealthy deployment", async () => {
+    params = { deploymentId: DID };
+    const ok = walk([{ deployment: { status: "succeeded" }, events: [CREATED] }]);
+    renderWithClient(<DeploymentDetails />);
+    await screen.findByRole("heading", { level: 1 });
+    expect(screen.queryByText("AI analysis")).toBeNull();
+    expect(requestsTo(ok, `GET /api/v1/deployments/${DID}/ai-analysis`)).toHaveLength(0);
+    cleanup();
+
+    walk([{ deployment: { status: "failed" }, events: [CREATED] }]);
+    renderWithClient(<DeploymentDetails />);
+    expect(await screen.findByText("AI analysis")).toBeTruthy();
+    expect(await screen.findByText("AI assistant isn't configured")).toBeTruthy();
   });
 
   it("shows no related deployments for a plain deployment", async () => {
