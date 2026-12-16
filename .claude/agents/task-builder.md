@@ -41,4 +41,4 @@ Every byte you read is paid again on each later turn. `builder_guard.py` blocks,
   - as which seeded role, the steps, and the expected result
   - one failure check (for example: as `viewer@example.com` the button is hidden and the call returns 403 `forbidden`)
   - nothing to click or call: `Try it: none, internal; covered by <test names>`
-- If you stopped, say why in one line.
+- If you stopped, start the reply with `blocked:` and say why in one line, plus what decision or fix would unblock you. The main session retries or escalates; it doesn't pause the run.

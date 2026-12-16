@@ -39,20 +39,24 @@ If `py -3 .claude/scripts/task.py status` finds a saved plan for the current bra
    Then ExitPlanMode. The user approves with **"clear context"** (`showClearContextOnPlanAccept`), so the build runs without the planning reads.
 
 ## Build loop (after approval, fully automatic)
-1. Run the start command from the plan's last line. It refuses when a blocker isn't Done, or when the plan is over the builder budget: report that and stop. It saves the plan read-only in the git dir (never committed), with the key order and a sha256. **Never edit the saved plan.** A scope change needs the user's OK and goes in the PR body.
-   **Then stop, unless this session started with `/bulk` and holds no planning reads** (approved with "clear context"). Tell the user in one line: run `/clear`, then `/bulk`. Builders and the Finish phase run only in a fresh session (the resume path below). An orchestrator that kept its planning context cost 8 to 17M tokens per run in Sprint 2.
+**Never stop, pause or check in mid-run.** No status messages between Tasks, no "shall I continue". The build loop and the Finish phase run as one go, from the first builder to the open PR and the Try-it block. The only stops:
+- the run is finished (pushed, PR open, CI watched, final message)
+- a very important question or a decision that is the user's to make (scope change, a blocker no retry can clear, a refused `start`)
+
+1. Run the start command from the plan's last line. It refuses when a blocker isn't Done, or when the plan is over the builder budget: that is a decision, so report it and stop. It saves the plan read-only in the git dir (never committed), with the key order and a sha256. **Never edit the saved plan.** A scope change needs the user's OK and goes in the PR body.
+   Then go straight on to step 2. If this session still holds planning reads (not approved with "clear context"), add one line to the final message: next time approve with "clear context" (an orchestrator that kept its planning context cost 8 to 17M tokens per run in Sprint 2). Don't stop for it.
 2. For each key, in order, **one at a time** (they share one branch):
    1. Spawn `Agent(subagent_type="task-builder", description="Build <key>", prompt="Build <key> of the bulk run on <branch>. Run every command in the foreground with a time limit; no background commands.", effort=<the row's effort>)`, adding `model` only when the row names one other than `sonnet`.
    2. Wait for its completion notification. Don't poll it, and don't read its files or the diff. Keep its reply: its DoD line is evidence for `/dod-check`, and its **Try it** lines go into the PR and the final message.
    3. Check: `task.py status` shows the key as done **and** `git status --porcelain` is empty. If the reply says the agent is still "waiting on" background work, or the check fails because of it, don't go on: wait for it or stop it first (`TaskStop`). **Never run two test runs at once** (builders, the gate and reviewers share one test database), and start no gate while a builder's run is open.
-   4. If the check fails: send **one** `SendMessage` to the same agent with the failure. If it still fails, stop and report to the user (what's done, what failed, the agent's reply).
+   4. If the check fails, or the reply says "blocked": send **one** `SendMessage` to the same agent with the failure. If it still fails, spawn **one** fresh builder for that Task with the failure in its prompt. Only if that also fails, stop and report to the user (what's done, what failed, the replies): that is a real blocker.
 
-   **No push between Tasks.** If the session must end mid-set, ask before pushing a backup.
+   **No push between Tasks.** Never push mid-set, not even as a backup: the run's one push comes in the Finish phase.
 
 ## Finish phase (main session, once for the whole set)
 1. `py -3 .claude/scripts/check.py tier`: the tier, the reviews, and whether `/security-review` is needed.
 2. **In one message, in parallel:** `py -3 .claude/scripts/check.py gate` (Bash, `run_in_background`), the `release-safety-reviewer` agent (tier 3 only; it runs in the background) and `/code-review <the tier's level>`. Then `/security-review` if `tier` said yes. Review the combined diff, once.
-3. Fix findings as `--fixup` commits on their Task's commit, then autosquash (it keeps the `Bulk-Task` trailers). Re-run `check.py gate`; don't run a second full review. When a tier-3 finding was fixed, `SendMessage` the fix-up diff to the same safety reviewer.
+3. Fix findings without asking, as `--fixup` commits on their Task's commit, then autosquash (it keeps the `Bulk-Task` trailers). Re-run `check.py gate`; don't run a second full review. When a tier-3 finding was fixed, `SendMessage` the fix-up diff to the same safety reviewer.
 4. `/dod-check` (it starts from `check.py dod`), then **one push** and **one PR** from `.github/pull_request_template.md`, titled with every key. Its **How to test** section has one sub-heading per Task, from the builders' Try-it lines (and any fix made in review). Run `gh pr checks <n> --watch` in the background, then say the PR is ready to merge (Claude never merges). The Tasks stay In Progress until `/bulk done`.
 5. **End that message with a "Try it yourself" block** (below): the setup in one line, then per Task where to go, as which role, the steps, the expected result and one failure check. A Task with nothing to click or call says so in one line, with the tests that cover it.
 6. While CI runs and the user reviews, the next run can be planned in a new session (plan mode is read-only); its start waits until this PR is merged and finished.
