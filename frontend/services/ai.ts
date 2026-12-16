@@ -15,9 +15,28 @@ export function fetchAIAnalysis(deploymentId: string): Promise<AIAnalysis> {
   );
 }
 
+/** How often an analysis in progress is refetched. */
+export const AI_POLL_MS = 3000;
+
+export function aiAnalysisQueryKey(deploymentId: string) {
+  return ["deployments", "ai-analysis", deploymentId] as const;
+}
+
+/** Asks for a new analysis (202; the body already has `in_progress=true`). */
+export function requestAIAnalysis(deploymentId: string): Promise<AIAnalysis> {
+  return unwrap(
+    api.POST("/api/v1/deployments/{deployment_id}/ai-analysis", {
+      params: { path: { deployment_id: deploymentId } },
+    }),
+  );
+}
+
 export function aiAnalysisQueryOptions(deploymentId: string) {
   return queryOptions({
-    queryKey: ["deployments", "ai-analysis", deploymentId],
+    queryKey: aiAnalysisQueryKey(deploymentId),
     queryFn: () => fetchAIAnalysis(deploymentId),
+    // Never poll when AI is off: a queued job would wait in `pending` for good.
+    refetchInterval: (query) =>
+      query.state.data?.enabled && query.state.data.in_progress ? AI_POLL_MS : false,
   });
 }
