@@ -261,7 +261,7 @@ Each Task carries its size in hours next to its key, *(1 h)*. Each sprint headin
 - [ ] SCRUM-142 *(1 h)* AI release notes: `GET`/`POST /releases/{id}/release-notes` and API types (blocks SCRUM-89)
 
 **Frontend**
-- [ ] SCRUM-88 *(1 h)* AI analysis panel on failed or unhealthy deployments: summary, category, severity, probable cause (labeled **"AI-generated hypothesis"**), evidence excerpts, recommendations
+- [x] SCRUM-88 *(1 h)* AI analysis panel on failed or unhealthy deployments: summary, category, severity, probable cause (labeled **"AI-generated hypothesis"**), evidence excerpts, recommendations
 - [ ] SCRUM-89 *(15 min)* "Generate release notes" on release details
 - [ ] SCRUM-90 *(30 min)* States for unavailable, in progress and retry
 - [x] SCRUM-140 *(1 h)* Bug: the connection checklist looks stuck (a spinner on every to-do step) and offers no actions. Progress header, static icons, done items folded, per-item "How to do it" with role-gated Do it / Check / Guide; the connect wizard opens `?step=`
@@ -336,7 +336,7 @@ Jira project **`SCRUM`** is the only work tracker (one board sprint plus one Epi
 <!-- Claude rewrites this block in the first session of each day (jira-workflow.md §1), keys only, no prose. -->
 - **Date:** Fri 11 Dec 2026 (Sprint 4 closed today; Sprint 5 started Fri 11 Dec)
 - **Today's Tasks:** SCRUM-126 → 139 (139 split from 126)
-- **Done today:** none yet · SCRUM-126 · SCRUM-139 · SCRUM-74 · SCRUM-75 · SCRUM-76 · SCRUM-112 · SCRUM-73 · SCRUM-78 · SCRUM-79 · SCRUM-81 · SCRUM-83 · SCRUM-82 · SCRUM-91 · SCRUM-80 · SCRUM-140 · SCRUM-84 · SCRUM-86 · SCRUM-87 · SCRUM-92 · SCRUM-85
+- **Done today:** none yet · SCRUM-126 · SCRUM-139 · SCRUM-74 · SCRUM-75 · SCRUM-76 · SCRUM-112 · SCRUM-73 · SCRUM-78 · SCRUM-79 · SCRUM-81 · SCRUM-83 · SCRUM-82 · SCRUM-91 · SCRUM-80 · SCRUM-140 · SCRUM-84 · SCRUM-86 · SCRUM-87 · SCRUM-92 · SCRUM-85 · SCRUM-88
 - **Carried over:** none
 - **Blocked:** none
 - **Next:** SCRUM-88 + SCRUM-90 (AI panel) · SCRUM-141 → SCRUM-142 → SCRUM-89 (release notes)
