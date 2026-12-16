@@ -16,7 +16,7 @@ from sqlalchemy.orm import Session
 from app.core.config import get_settings
 from app.core.errors import ConflictError
 from app.core.permissions import Capability
-from app.models.enums import DeploymentStatus
+from app.models.enums import AIFailureCategory, AISeverity, DeploymentStatus
 from app.repositories import ai_reports as report_repository
 from app.repositories import applications as application_repository
 from app.repositories import deployments as deployment_repository
@@ -24,7 +24,12 @@ from app.repositories import health_checks as health_check_repository
 from app.repositories import integrations as integration_repository
 from app.repositories import jobs as job_repository
 from app.repositories.ai_reports import ReportErrorCode
-from app.schemas.ai import AIAnalysisOut, AIReportOut, FailureAnalysis
+from app.schemas.ai import (
+    AIAnalysisOut,
+    AIReportOut,
+    FailureAnalysis,
+    PastFailure,
+)
 from app.schemas.jobs import DeploymentJobPayload, JobKind
 from app.services.ai.prompts import ANALYSIS_VERSION, FailureEvidence
 from app.services.ai.sanitizer import SanitizedLog, sanitize_log
@@ -251,6 +256,29 @@ def get_analysis(db: Session, principal: Principal, deployment_id: uuid.UUID) ->
     ensure_can(principal, Capability.VIEW)
     found(deployment_repository.get(db, principal.workspace_id, deployment_id))
     return _view(db, principal.workspace_id, deployment_id)
+
+
+def comparable_failures(
+    db: Session, principal: Principal, deployment_id: uuid.UUID
+) -> list[PastFailure]:
+    """Earlier ``ok`` reports of the same application, in the caller's workspace only (Viewer).
+    The deployment is looked up in that workspace first, so another workspace's deployment is
+    a 404 before any history is read. Empty when there is nothing to compare with."""
+    ensure_can(principal, Capability.VIEW)
+    row = found(deployment_repository.get_with_context(db, principal.workspace_id, deployment_id))
+    return [
+        PastFailure(
+            deployment_id=report.deployment_id,
+            version=version,
+            category=AIFailureCategory(report.category or ""),
+            severity=AISeverity(report.severity or ""),
+            summary=report.summary or "",
+            probable_cause=report.probable_cause or "",
+        )
+        for report, version in report_repository.list_ok_for_application(
+            db, principal.workspace_id, row.application_id, exclude_deployment_id=deployment_id
+        )
+    ]
 
 
 def request_analysis(db: Session, principal: Principal, deployment_id: uuid.UUID) -> AIAnalysisOut:

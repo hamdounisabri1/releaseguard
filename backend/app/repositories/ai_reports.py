@@ -6,9 +6,10 @@ import uuid
 from typing import Literal, get_args
 
 from sqlalchemy import select
+from sqlalchemy.dialects.postgresql import distinct_on
 from sqlalchemy.orm import Session
 
-from app.models import AIFailureReport
+from app.models import AIFailureReport, Deployment, Release
 from app.models.enums import AIReportStatus
 from app.schemas.ai import FailureAnalysis
 from app.services.ai.providers import AIErrorCode
@@ -75,6 +76,58 @@ def insert_report(
     db.add(report)
     db.flush()
     return report
+
+
+def list_ok_for_application(
+    db: Session,
+    workspace_id: uuid.UUID,
+    application_id: uuid.UUID,
+    *,
+    exclude_deployment_id: uuid.UUID,
+    limit: int = 10,
+) -> list[tuple[AIFailureReport, str]]:
+    """Newest ``ok`` report of each other deployment of the application, with its release
+    version, newest first. Every join is on the workspace, so another workspace's rows (even
+    for an application of the same name) never show up."""
+    newest = (
+        select(AIFailureReport.id)
+        .join(
+            Deployment,
+            (Deployment.id == AIFailureReport.deployment_id)
+            & (Deployment.workspace_id == AIFailureReport.workspace_id),
+        )
+        .join(
+            Release,
+            (Release.id == Deployment.release_id)
+            & (Release.workspace_id == Deployment.workspace_id),
+        )
+        .where(
+            AIFailureReport.workspace_id == workspace_id,
+            AIFailureReport.status == AIReportStatus.OK.value,
+            AIFailureReport.deployment_id != exclude_deployment_id,
+            Release.application_id == application_id,
+        )
+        .order_by(AIFailureReport.deployment_id, AIFailureReport.created_at.desc())
+        .ext(distinct_on(AIFailureReport.deployment_id))
+        .subquery()
+    )
+    rows = db.execute(
+        select(AIFailureReport, Release.version)
+        .join(
+            Deployment,
+            (Deployment.id == AIFailureReport.deployment_id)
+            & (Deployment.workspace_id == AIFailureReport.workspace_id),
+        )
+        .join(
+            Release,
+            (Release.id == Deployment.release_id)
+            & (Release.workspace_id == Deployment.workspace_id),
+        )
+        .where(AIFailureReport.workspace_id == workspace_id, AIFailureReport.id.in_(select(newest)))
+        .order_by(AIFailureReport.created_at.desc())
+        .limit(limit)
+    ).all()
+    return [(report, version) for report, version in rows]
 
 
 def latest_for_deployment(

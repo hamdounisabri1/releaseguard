@@ -140,6 +140,59 @@ RELEASE_NOTES_JSON_SCHEMA: dict[str, Any] = {
 }
 
 
+SIMILAR_MAX_ITEMS = 10
+
+
+class PastFailure(BaseModel):
+    """One earlier ``ok`` report of the same application, as the comparison prompt sees it."""
+
+    model_config = ConfigDict(frozen=True)
+
+    deployment_id: uuid.UUID
+    version: str
+    category: AIFailureCategory
+    severity: AISeverity
+    summary: str
+    probable_cause: str
+
+
+class SimilarFailure(BaseModel):
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    deployment_id: uuid.UUID
+    reason: _Item
+
+
+class FailureComparison(BaseModel):
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    summary: _Summary
+    similar: list[SimilarFailure] = Field(max_length=SIMILAR_MAX_ITEMS)
+    recurring_pattern: _Item | None
+
+
+FAILURE_COMPARISON_JSON_SCHEMA: dict[str, Any] = {
+    "type": "object",
+    "properties": {
+        "summary": _STRING,
+        "similar": {
+            "type": "array",
+            "items": {
+                "type": "object",
+                "properties": {"deployment_id": _STRING, "reason": _STRING},
+                "required": ["deployment_id", "reason"],
+                "additionalProperties": False,
+            },
+        },
+        "recurring_pattern": {"type": ["string", "null"]},
+    },
+    "required": ["summary", "similar", "recurring_pattern"],
+    "additionalProperties": False,
+}
+
+NO_COMPARABLE_FAILURES = "No comparable failures."
+
+
 def _parse[M: BaseModel](model: type[M], text: str | None) -> M | None:
     """The model in the model's text, or ``None`` when it is not exactly the schema.
 
@@ -165,6 +218,10 @@ def parse_log_summary(text: str | None) -> LogSummary | None:
 
 def parse_release_notes(text: str | None) -> ReleaseNotes | None:
     return _parse(ReleaseNotes, text)
+
+
+def parse_failure_comparison(text: str | None) -> FailureComparison | None:
+    return _parse(FailureComparison, text)
 
 
 class AIReportOut(BaseModel):
