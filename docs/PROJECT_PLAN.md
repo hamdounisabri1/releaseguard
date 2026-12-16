@@ -254,7 +254,7 @@ Each Task carries its size in hours next to its key, *(1 h)*. Each sprint headin
 - [x] SCRUM-82 *(30 min)* Pydantic schema for the structured response; reject and store "unavailable" on invalid output
 - [x] SCRUM-83 *(30 min)* Migration: `ai_failure_reports` (`status`, `model_provider`, `model_id`, `analysis_version`, evidence)
 - [x] SCRUM-84 *(1 h)* `analyze_deployment_failure`, `summarize_pipeline_logs`, `generate_release_notes`
-- [ ] SCRUM-85 *(30 min)* `compare_deployment_failures` (`p2`)
+- [x] SCRUM-85 *(30 min)* `compare_deployment_failures` (`p2`)
 - [x] SCRUM-86 *(30 min)* Runs as `ai_analysis` / `ai_release_notes` jobs, auto-enqueued on Failed or Unhealthy; a deployment never waits on AI
 - [x] SCRUM-87 *(15 min)* Authorization: users see analysis only for deployments in their workspace
 
@@ -334,7 +334,7 @@ Jira project **`SCRUM`** is the only work tracker (one board sprint plus one Epi
 <!-- Claude rewrites this block in the first session of each day (jira-workflow.md §1), keys only, no prose. -->
 - **Date:** Fri 11 Dec 2026 (Sprint 4 closed today; Sprint 5 started Fri 11 Dec)
 - **Today's Tasks:** SCRUM-126 → 139 (139 split from 126)
-- **Done today:** none yet · SCRUM-126 · SCRUM-139 · SCRUM-74 · SCRUM-75 · SCRUM-76 · SCRUM-112 · SCRUM-73 · SCRUM-78 · SCRUM-79 · SCRUM-81 · SCRUM-83 · SCRUM-82 · SCRUM-91 · SCRUM-80 · SCRUM-140 · SCRUM-84 · SCRUM-86 · SCRUM-87 · SCRUM-92
+- **Done today:** none yet · SCRUM-126 · SCRUM-139 · SCRUM-74 · SCRUM-75 · SCRUM-76 · SCRUM-112 · SCRUM-73 · SCRUM-78 · SCRUM-79 · SCRUM-81 · SCRUM-83 · SCRUM-82 · SCRUM-91 · SCRUM-80 · SCRUM-140 · SCRUM-84 · SCRUM-86 · SCRUM-87 · SCRUM-92 · SCRUM-85
 - **Carried over:** none
 - **Blocked:** none
 - **Next:** Sprint 5 planning (SCRUM-78…92)

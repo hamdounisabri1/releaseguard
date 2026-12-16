@@ -4,7 +4,8 @@ Disabled (no ``AI_API_KEY``): ``complete`` returns ``None`` and nothing else cha
 failure never raises: it becomes an outcome carrying a reason code.
 """
 
-from collections.abc import Callable
+import uuid
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from typing import Any
 
@@ -12,19 +13,26 @@ from app.core.config import Settings
 from app.core.logging import get_logger
 from app.schemas.ai import (
     FAILURE_ANALYSIS_JSON_SCHEMA,
+    FAILURE_COMPARISON_JSON_SCHEMA,
     LOG_SUMMARY_JSON_SCHEMA,
+    NO_COMPARABLE_FAILURES,
     RELEASE_NOTES_JSON_SCHEMA,
     FailureAnalysis,
+    FailureComparison,
     LogSummary,
+    PastFailure,
     ReleaseNotes,
     parse_failure_analysis,
+    parse_failure_comparison,
     parse_log_summary,
     parse_release_notes,
 )
 from app.services.ai.prompts import (
+    COMPARE_VERSION,
     FailureEvidence,
     Prompt,
     ReleaseNotesEvidence,
+    build_compare_prompt,
     build_failure_prompt,
     build_release_notes_prompt,
     build_summary_prompt,
@@ -127,6 +135,37 @@ class AIService:
         return await self._structured(
             build_release_notes_prompt(evidence), RELEASE_NOTES_JSON_SCHEMA, parse_release_notes
         )
+
+    async def compare_deployment_failures(
+        self, current: FailureAnalysis, history: Sequence[PastFailure]
+    ) -> AIResult[FailureComparison] | None:
+        """Compare a failure with earlier ``ok`` reports of the same application (``history``,
+        loaded by the caller after its authorization check). No history means no model call.
+        Ids the model returns that are not in ``history`` are dropped."""
+        provider = self._provider
+        if provider is None:
+            return None
+        if not history:
+            empty = FailureComparison(
+                summary=NO_COMPARABLE_FAILURES, similar=[], recurring_pattern=None
+            )
+            return AIResult(empty, None, provider.name, provider.model_id, COMPARE_VERSION)
+        result = await self._structured(
+            build_compare_prompt(current, history),
+            FAILURE_COMPARISON_JSON_SCHEMA,
+            parse_failure_comparison,
+        )
+        if result is None or result.value is None:
+            return result
+        known = {item.deployment_id for item in history}
+        seen: set[uuid.UUID] = set()
+        similar = []
+        for item in result.value.similar:
+            if item.deployment_id in known and item.deployment_id not in seen:
+                seen.add(item.deployment_id)
+                similar.append(item)
+        value = result.value.model_copy(update={"similar": similar})
+        return AIResult(value, None, result.provider, result.model_id, result.version)
 
 
 def build_ai_service(settings: Settings) -> AIService:
