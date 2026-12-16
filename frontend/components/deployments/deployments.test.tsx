@@ -13,7 +13,7 @@ import {
 } from "@/lib/deployment-status";
 import { makeQueryClient } from "@/lib/query-client";
 import type { Deployment, DeploymentEvent } from "@/services/deployments";
-import { errorReply, renderWithClient, requestsTo, stubApi } from "@/test-utils/api-stub";
+import { errorReply, meReply, renderWithClient, requestsTo, stubApi } from "@/test-utils/api-stub";
 
 vi.mock("@/lib/env", () => ({ apiBaseUrl: "http://api.test/api/v1" }));
 
@@ -110,6 +110,7 @@ function walk(steps: Array<{ deployment: Partial<Deployment>; events: Deployment
     "GET /api/v1/deployments": { status: 200, body: EMPTY_PAGE },
     "GET /api/v1/environments/e-staging/health-checks": { status: 200, body: [] },
     [`GET /api/v1/deployments/${DID}/ai-analysis`]: AI_OFF,
+    "GET /api/v1/auth/me": meReply("developer"),
   });
 }
 
@@ -294,6 +295,7 @@ describe("DeploymentDetails", () => {
       [`GET /api/v1/deployments/${ORIGINAL_ID}`]: { status: 200, body: ORIGINAL },
       [`GET /api/v1/deployments/${ORIGINAL_ID}/events`]: { status: 200, body: [CREATED] },
       [`GET /api/v1/deployments/${ORIGINAL_ID}/ai-analysis`]: AI_OFF,
+      "GET /api/v1/auth/me": meReply("developer"),
       "GET /api/v1/deployments": {
         status: 200,
         body: { ...EMPTY_PAGE, items: [ROLLBACK], total: 1 },

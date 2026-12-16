@@ -1,15 +1,24 @@
 "use client";
 
-import { useQuery } from "@tanstack/react-query";
-import { Sparkles } from "lucide-react";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { Loader2, Sparkles } from "lucide-react";
 
 import { ApiErrorState } from "@/components/states/api-error-state";
 import { EmptyState } from "@/components/states/empty-state";
 import { LoadingState } from "@/components/states/loading-state";
 import { Badge } from "@/components/ui/badge";
+import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { formatDateTime } from "@/lib/format";
-import { type AIReport, aiAnalysisQueryOptions } from "@/services/ai";
+import { can } from "@/lib/permissions";
+import {
+  type AIReport,
+  aiAnalysisQueryKey,
+  aiAnalysisQueryOptions,
+  requestAIAnalysis,
+} from "@/services/ai";
+import { ApiError } from "@/services/api";
+import { meQueryOptions } from "@/services/auth";
 
 const CATEGORY_LABELS: Record<NonNullable<AIReport["category"]>, string> = {
   build: "Build",
@@ -44,6 +53,20 @@ const UNAVAILABLE_REASONS: Record<string, string> = {
 
 function unavailableReason(code: string | null): string {
   return (code && UNAVAILABLE_REASONS[code]) || "No analysis could be produced.";
+}
+
+function retryErrorMessage(error: unknown): string {
+  if (!(error instanceof ApiError)) {
+    return "Couldn't reach ReleaseGuard. Check your connection and try again.";
+  }
+  if (error.status === 403) return "Viewers can't request an analysis.";
+  if (error.status === 409 && error.code === "ai_disabled") {
+    return "The AI assistant isn't configured.";
+  }
+  if (error.status === 409 && error.code === "analysis_not_applicable") {
+    return "This deployment has no failure to analyze.";
+  }
+  return error.message;
 }
 
 function Section({ title, children }: { title: string; children: React.ReactNode }) {
@@ -124,10 +147,18 @@ function Report({ report }: { report: AIReport }) {
  */
 export function AIAnalysisPanel({ deploymentId }: { deploymentId: string }) {
   const query = useQuery(aiAnalysisQueryOptions(deploymentId));
+  const me = useQuery(meQueryOptions);
+  const queryClient = useQueryClient();
+  const retry = useMutation({
+    mutationFn: () => requestAIAnalysis(deploymentId),
+    onSuccess: (view) => queryClient.setQueryData(aiAnalysisQueryKey(deploymentId), view),
+  });
   const data = query.data;
   const report = data?.report ?? null;
+  const canRetry = can(me.data?.role, "request_ai_analysis");
 
   let body: React.ReactNode;
+  let controls: React.ReactNode = null;
   if (query.isPending) {
     body = <LoadingState label="Loading AI analysis…" rows={2} />;
   } else if (data === undefined) {
@@ -140,6 +171,25 @@ export function AIAnalysisPanel({ deploymentId }: { deploymentId: string }) {
         description="An administrator can enable it on the server. Deployments don't depend on it."
       />
     );
+  } else if (data.in_progress) {
+    body = (
+      <>
+        <div
+          role="status"
+          aria-live="polite"
+          className="flex items-center gap-2 rounded-lg border bg-muted/40 p-4 text-sm"
+        >
+          <Loader2 className="size-4 animate-spin" aria-hidden />
+          <span>Analyzing the failure…</span>
+        </div>
+        {report ? (
+          <section className="flex flex-col gap-2">
+            <h3 className="text-xs font-medium text-muted-foreground">Previous analysis</h3>
+            <Report report={report} />
+          </section>
+        ) : null}
+      </>
+    );
   } else if (report === null) {
     body = (
       <EmptyState
@@ -150,6 +200,30 @@ export function AIAnalysisPanel({ deploymentId }: { deploymentId: string }) {
     );
   } else {
     body = <Report report={report} />;
+  }
+
+  if (data?.enabled && !data.in_progress) {
+    const label = report?.status === "ok" ? "Analyze again" : "Retry analysis";
+    controls = canRetry ? (
+      <div className="flex flex-col items-start gap-2">
+        <Button
+          type="button"
+          variant="outline"
+          size="sm"
+          disabled={retry.isPending}
+          onClick={() => retry.mutate()}
+        >
+          {label}
+        </Button>
+        {retry.isError ? (
+          <p role="alert" className="text-sm text-destructive">
+            {retryErrorMessage(retry.error)}
+          </p>
+        ) : null}
+      </div>
+    ) : (
+      <p className="text-xs text-muted-foreground">Ask an Admin, Developer or Reviewer to retry</p>
+    );
   }
 
   return (
@@ -165,6 +239,7 @@ export function AIAnalysisPanel({ deploymentId }: { deploymentId: string }) {
       </CardHeader>
       <CardContent className="flex flex-col gap-4">
         {body}
+        {controls}
         {report && report.status === "ok" ? (
           <p className="text-xs text-muted-foreground">
             {report.model_provider} · {report.model_id} · {formatDateTime(report.created_at)}

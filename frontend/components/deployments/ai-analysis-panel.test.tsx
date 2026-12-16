@@ -1,10 +1,10 @@
 // @vitest-environment jsdom
-import { cleanup, screen } from "@testing-library/react";
+import { act, cleanup, fireEvent, screen } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { AIAnalysisPanel } from "@/components/deployments/ai-analysis-panel";
 import type { AIAnalysis, AIReport } from "@/services/ai";
-import { errorReply, renderWithClient, stubApi } from "@/test-utils/api-stub";
+import { errorReply, meReply, renderWithClient, requestsTo, stubApi } from "@/test-utils/api-stub";
 
 vi.mock("@/lib/env", () => ({ apiBaseUrl: "http://api.test/api/v1" }));
 
@@ -34,9 +34,27 @@ function reply(body: Partial<AIAnalysis>) {
   return { status: 200, body: { enabled: true, in_progress: false, report: null, ...body } };
 }
 
+const POST = `POST /api/v1/deployments/${DID}/ai-analysis`;
+const ME = "GET /api/v1/auth/me";
+const UNAVAILABLE: AIReport = {
+  ...OK_REPORT,
+  status: "unavailable",
+  error_code: "timeout",
+  summary: null,
+  category: null,
+  severity: null,
+  probable_cause: null,
+  evidence: null,
+  recommendations: null,
+};
+
+function stub(routes: Parameters<typeof stubApi>[0], role: "developer" | "viewer" = "developer") {
+  return stubApi({ [ME]: meReply(role), ...routes });
+}
+
 describe("AIAnalysisPanel", () => {
-  it("shows an ok report, labelled AI-generated and read-only, with no controls", async () => {
-    stubApi({ [ROUTE]: reply({ report: OK_REPORT }) });
+  it("shows an ok report, labelled AI-generated and read-only, with no edit controls", async () => {
+    stub({ [ROUTE]: reply({ report: OK_REPORT }) }, "viewer");
     renderWithClient(<AIAnalysisPanel deploymentId={DID} />);
 
     expect(await screen.findByText(/unauthorized: authentication required/)).toBeTruthy();
@@ -53,13 +71,13 @@ describe("AIAnalysisPanel", () => {
   });
 
   it("shows No excerpts when the report has no evidence", async () => {
-    stubApi({ [ROUTE]: reply({ report: { ...OK_REPORT, evidence: [] } }) });
+    stub({ [ROUTE]: reply({ report: { ...OK_REPORT, evidence: [] } }) });
     renderWithClient(<AIAnalysisPanel deploymentId={DID} />);
     expect(await screen.findByText("No excerpts")).toBeTruthy();
   });
 
   it("shows an unavailable analysis as a status, never an error", async () => {
-    stubApi({
+    stub({
       [ROUTE]: reply({
         report: {
           ...OK_REPORT,
@@ -85,19 +103,19 @@ describe("AIAnalysisPanel", () => {
   });
 
   it("says the assistant isn't configured when AI is disabled", async () => {
-    stubApi({ [ROUTE]: reply({ enabled: false }) });
+    stub({ [ROUTE]: reply({ enabled: false }) });
     renderWithClient(<AIAnalysisPanel deploymentId={DID} />);
     expect(await screen.findByText("AI assistant isn't configured")).toBeTruthy();
   });
 
   it("shows an empty state when there is no report yet", async () => {
-    stubApi({ [ROUTE]: reply({}) });
+    stub({ [ROUTE]: reply({}) });
     renderWithClient(<AIAnalysisPanel deploymentId={DID} />);
     expect(await screen.findByText("No analysis yet")).toBeTruthy();
   });
 
   it("keeps a failed load inside the card, with a retry", async () => {
-    stubApi({ [ROUTE]: errorReply(500, "internal_error", "Boom.") });
+    stub({ [ROUTE]: errorReply(500, "internal_error", "Boom.") });
     renderWithClient(<AIAnalysisPanel deploymentId={DID} />);
     expect(
       await screen.findByRole("button", { name: "Try again" }, { timeout: 8000 }),
@@ -105,8 +123,90 @@ describe("AIAnalysisPanel", () => {
     expect(screen.getByText("AI analysis")).toBeTruthy();
   }, 15000);
 
+  it("polls while in progress until the report arrives, then stops", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      let calls = 0;
+      const fetchMock = stub({
+        [ROUTE]: () =>
+          calls++ === 0 ? reply({ in_progress: true }) : reply({ report: OK_REPORT }),
+      });
+      renderWithClient(<AIAnalysisPanel deploymentId={DID} />);
+      const status = await screen.findByText("Analyzing the failure…");
+      expect(status.closest("[role=status]")?.getAttribute("aria-live")).toBe("polite");
+      expect(screen.queryByRole("button", { name: /retry|analyze again/i })).toBeNull();
+
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(3000);
+      });
+      expect(await screen.findByText(/unauthorized: authentication required/)).toBeTruthy();
+      expect(screen.queryByText("Analyzing the failure…")).toBeNull();
+
+      const count = requestsTo(fetchMock, ROUTE).length;
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(9000);
+      });
+      expect(requestsTo(fetchMock, ROUTE)).toHaveLength(count);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("lets a Developer retry an unavailable analysis", async () => {
+    let posted = false;
+    const fetchMock = stub({
+      [ROUTE]: () => reply(posted ? { report: OK_REPORT } : { report: UNAVAILABLE }),
+      [POST]: () => {
+        posted = true;
+        return { status: 202, body: { enabled: true, in_progress: true, report: UNAVAILABLE } };
+      },
+    });
+    renderWithClient(<AIAnalysisPanel deploymentId={DID} />);
+    fireEvent.click(await screen.findByRole("button", { name: "Retry analysis" }));
+
+    expect(await screen.findByText("Analyzing the failure…")).toBeTruthy();
+    expect(requestsTo(fetchMock, POST)).toHaveLength(1);
+    expect(screen.getByText("Previous analysis")).toBeTruthy();
+    expect(screen.queryByRole("button", { name: /retry|analyze again/i })).toBeNull();
+  });
+
+  it("offers Analyze again on an ok report", async () => {
+    stub({ [ROUTE]: reply({ report: OK_REPORT }) });
+    renderWithClient(<AIAnalysisPanel deploymentId={DID} />);
+    expect(await screen.findByRole("button", { name: "Analyze again" })).toBeTruthy();
+  });
+
+  it("gives a Viewer no retry button", async () => {
+    stub({ [ROUTE]: reply({ report: UNAVAILABLE }) }, "viewer");
+    renderWithClient(<AIAnalysisPanel deploymentId={DID} />);
+    expect(await screen.findByText(/Ask an Admin, Developer or Reviewer to retry/)).toBeTruthy();
+    expect(screen.queryAllByRole("button")).toHaveLength(0);
+  });
+
+  it("shows a 403 on retry as an alert", async () => {
+    stub({
+      [ROUTE]: reply({ report: UNAVAILABLE }),
+      [POST]: errorReply(403, "forbidden", "No."),
+    });
+    renderWithClient(<AIAnalysisPanel deploymentId={DID} />);
+    fireEvent.click(await screen.findByRole("button", { name: "Retry analysis" }));
+    const alert = await screen.findByRole("alert");
+    expect(alert.textContent).toContain("Viewers can't request an analysis.");
+  });
+
+  it("shows a 409 ai_disabled on retry as an alert", async () => {
+    stub({
+      [ROUTE]: reply({ report: UNAVAILABLE }),
+      [POST]: errorReply(409, "ai_disabled", "AI is off."),
+    });
+    renderWithClient(<AIAnalysisPanel deploymentId={DID} />);
+    fireEvent.click(await screen.findByRole("button", { name: "Retry analysis" }));
+    const alert = await screen.findByRole("alert");
+    expect(alert.textContent).toContain("isn't configured");
+  });
+
   it("shows not found for a 404", async () => {
-    stubApi({ [ROUTE]: errorReply(404, "not_found", "No such deployment.") });
+    stub({ [ROUTE]: errorReply(404, "not_found", "No such deployment.") });
     renderWithClient(<AIAnalysisPanel deploymentId={DID} />);
     expect(await screen.findByText("Not found")).toBeTruthy();
   });
