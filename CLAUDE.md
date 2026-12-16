@@ -13,7 +13,7 @@ ReleaseGuard is a **deployment approval and rollback manager** for small teams. 
 - **Work tracking:**
   - Jira project **`SCRUM`** is the only tracker, through `py -3 .claude/scripts/jira.py` first.
   - Each Task follows the **Task lifecycle in [git-workflow.md](.claude/rules/git-workflow.md)**: plan mode → `task.py start` → build → review by tier → `jira.py tick` → PR, opened without asking → **the user merges by hand; Claude never merges** → `task.py finish`.
-  - Every run, one Task or several → `/bulk` (one fresh `task-builder` agent per Task, from a read-only saved plan; approve the plan with "clear context"; one session per run).
+  - Every run, one Task or several → `/bulk` (one fresh `task-builder` agent per Task, from a read-only saved plan; approve the plan with "clear context"; one session per run). **A run is uninterrupted:** it stops only at the open PR or for a decision that is the user's.
   - Daily planning, bugs and sprint close are in [jira-workflow.md](.claude/rules/jira-workflow.md), which you read at the day's first session.
   - `/sprint-status` shows the board, and `/project-progress` gives the full report.
 

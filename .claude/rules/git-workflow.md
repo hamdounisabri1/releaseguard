@@ -21,7 +21,9 @@ The user starts each run in plan mode, through `/bulk` (one or more Tasks; its f
 8. **The user merges every PR by hand. Claude never merges.** `settings.json` denies `gh pr merge` and the MCP merge tool, and `pre_bash.py` blocks merges through `gh api`.
 9. **Finish:** once the user has merged, run `py -3 .claude/scripts/task.py finish`. It checks the PR is `MERGED`, marks every key Done, pulls `main`, removes a linked worktree holding the branch, deletes the local branch with `-D` and checks whether the sprint can close.
 
-**Unfinished at session end:** remind the user and push only once they say so; the first push opens a **draft** PR.
+**A bulk run is uninterrupted** from the first builder to the open PR: no pauses or check-ins between Tasks, and review fixes are made without asking. It stops only when finished or for a very important question or decision that is the user's (`/bulk` § Build loop).
+
+**Unfinished at session end** (non-bulk work, or a bulk run stopped by a real blocker): remind the user and push only once they say so; the first push opens a **draft** PR.
 
 **A merged branch is finished:** delete it as soon as its PR shows `MERGED` (`task.py finish` does this), and never push it or open a PR from it again. Its old SHAs would restore the branch and show merged work as new, with conflicts. Follow-up work goes on a new branch from `main`. `pre_bash.py` blocks `git push` and `gh pr create` for a branch that has a merged PR.
 
