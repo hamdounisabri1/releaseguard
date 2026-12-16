@@ -266,7 +266,7 @@ Each Task carries its size in hours next to its key, *(1 h)*. Each sprint headin
 
 **Tests**
 - [x] SCRUM-91 *(45 min)* Sanitizer unit tests (secrets never leave the system); schema validation for good and bad payloads
-- [ ] SCRUM-92 *(30 min)* Provider timeout → deployment flow unaffected; prompt-injection fixture text doesn't change the output schema
+- [x] SCRUM-92 *(30 min)* Provider timeout → deployment flow unaffected; prompt-injection fixture text doesn't change the output schema
 
 **Definition of done:** the unhealthy TaskFlow deployment from S4 shows a structured, sensible explanation. With AI disabled, everything else still works.
 
@@ -334,7 +334,7 @@ Jira project **`SCRUM`** is the only work tracker (one board sprint plus one Epi
 <!-- Claude rewrites this block in the first session of each day (jira-workflow.md §1), keys only, no prose. -->
 - **Date:** Fri 11 Dec 2026 (Sprint 4 closed today; Sprint 5 started Fri 11 Dec)
 - **Today's Tasks:** SCRUM-126 → 139 (139 split from 126)
-- **Done today:** none yet · SCRUM-126 · SCRUM-139 · SCRUM-74 · SCRUM-75 · SCRUM-76 · SCRUM-112 · SCRUM-73 · SCRUM-78 · SCRUM-79 · SCRUM-81 · SCRUM-83 · SCRUM-82 · SCRUM-91 · SCRUM-80 · SCRUM-140 · SCRUM-84 · SCRUM-86 · SCRUM-87
+- **Done today:** none yet · SCRUM-126 · SCRUM-139 · SCRUM-74 · SCRUM-75 · SCRUM-76 · SCRUM-112 · SCRUM-73 · SCRUM-78 · SCRUM-79 · SCRUM-81 · SCRUM-83 · SCRUM-82 · SCRUM-91 · SCRUM-80 · SCRUM-140 · SCRUM-84 · SCRUM-86 · SCRUM-87 · SCRUM-92
 - **Carried over:** none
 - **Blocked:** none
 - **Next:** Sprint 5 planning (SCRUM-78…92)
