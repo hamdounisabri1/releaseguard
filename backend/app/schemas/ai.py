@@ -20,7 +20,7 @@ from pydantic import (
 )
 
 from app.core.logging import get_logger
-from app.models.ai import AIFailureReport
+from app.models.ai import AIFailureReport, AIReleaseNotes
 from app.models.enums import AIFailureCategory, AIReportStatus, AISeverity
 
 logger = get_logger(__name__)
@@ -280,4 +280,56 @@ class AIAnalysisOut(BaseModel):
     )
     report: AIReportOut | None = Field(
         description="The newest report, or null when none has been written yet."
+    )
+
+
+class AIReleaseNotesOut(BaseModel):
+    """One stored draft of release notes, as the API shows it. ``ok`` carries the draft;
+    ``unavailable`` has every result field ``null`` and a reason code in ``error_code`` (never
+    raw model output). A draft is AI-generated and read-only: it never replaces the notes CI
+    sent with the release.
+    """
+
+    id: uuid.UUID
+    release_id: uuid.UUID
+    status: AIReportStatus
+    error_code: str | None = Field(
+        description="Why there is no draft: `timeout`, `refused`, `truncated`, `empty`, "
+        "`provider_error` or `invalid_output`. Null when `status` is `ok`."
+    )
+    model_provider: str
+    model_id: str
+    analysis_version: int
+    title: str | None
+    summary: str | None
+    highlights: list[str] | None
+    created_at: datetime
+
+    @classmethod
+    def from_row(cls, row: AIReleaseNotes) -> "AIReleaseNotesOut":
+        return cls(
+            id=row.id,
+            release_id=row.release_id,
+            status=AIReportStatus(row.status),
+            error_code=row.error_code,
+            model_provider=row.model_provider,
+            model_id=row.model_id,
+            analysis_version=row.analysis_version,
+            title=row.title,
+            summary=row.summary,
+            highlights=list(row.highlights_json) if row.highlights_json is not None else None,
+            created_at=row.created_at,
+        )
+
+
+class ReleaseNotesViewOut(BaseModel):
+    enabled: bool = Field(
+        description="Whether the server has an AI provider configured. When false there are "
+        "never notes and a request is refused (`ai_disabled`)."
+    )
+    in_progress: bool = Field(
+        description="A release-notes job is waiting or running for this release."
+    )
+    notes: AIReleaseNotesOut | None = Field(
+        description="The newest draft, or null when none has been written yet."
     )

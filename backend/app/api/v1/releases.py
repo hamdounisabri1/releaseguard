@@ -8,9 +8,10 @@ from fastapi import APIRouter, Depends, Response, status
 
 from app.api.deps import CiClaims, DbSession, require_capability
 from app.core.permissions import Capability
+from app.schemas.ai import ReleaseNotesViewOut
 from app.schemas.errors import UNAUTHORIZED_RESPONSE, ErrorResponse
 from app.schemas.releases import ReleaseCiCreate, ReleaseCreate, ReleaseOut
-from app.services import release_service
+from app.services import release_notes_service, release_service
 from app.services.auth_service import Principal
 
 router = APIRouter(prefix="/releases", tags=["releases"])
@@ -73,3 +74,44 @@ def register_release(body: ReleaseCreate, principal: Registrar, db: DbSession) -
 )
 def get_release(release_id: uuid.UUID, principal: Viewer, db: DbSession) -> ReleaseOut:
     return ReleaseOut.model_validate(release_service.get_release(db, principal, release_id))
+
+
+@router.get(
+    "/{release_id}/release-notes",
+    responses={
+        **UNAUTHORIZED_RESPONSE,
+        404: {"model": ErrorResponse, "description": "Not found (or in another workspace)."},
+    },
+    summary="The release's newest AI release-notes draft, and whether one is being made",
+)
+def get_release_notes(
+    release_id: uuid.UUID, principal: Viewer, db: DbSession
+) -> ReleaseNotesViewOut:
+    """`notes` is null until the first draft is written. It is AI-generated and read-only: it
+    never replaces the notes CI sent with the release."""
+    return release_notes_service.get_release_notes(db, principal, release_id)
+
+
+@router.post(
+    "/{release_id}/release-notes",
+    status_code=status.HTTP_202_ACCEPTED,
+    responses={
+        **UNAUTHORIZED_RESPONSE,
+        403: {
+            "model": ErrorResponse,
+            "description": "Only Admins and Developers can ask for release notes.",
+        },
+        404: {"model": ErrorResponse, "description": "Not found (or in another workspace)."},
+        409: {
+            "model": ErrorResponse,
+            "description": "`ai_disabled`: no AI provider is configured.",
+        },
+    },
+    summary="Ask for AI release notes (Admin, Developer)",
+)
+def request_release_notes(
+    release_id: uuid.UUID, principal: Registrar, db: DbSession
+) -> ReleaseNotesViewOut:
+    """Queues one release-notes job and answers 202 at once; poll the GET for the draft. While
+    a job is waiting or running no second one is queued and the current state is returned."""
+    return release_notes_service.request_release_notes(db, principal, release_id)

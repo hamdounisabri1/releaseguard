@@ -12,11 +12,21 @@ from datetime import datetime
 
 from sqlalchemy.orm import Session
 
+from app.core.config import get_settings
+from app.core.permissions import Capability
 from app.repositories import ai_release_notes as notes_repository
+from app.repositories import jobs as job_repository
+from app.repositories import releases as release_repository
 from app.repositories.ai_release_notes import NotesErrorCode
-from app.schemas.ai import ReleaseNotes
+from app.schemas.ai import AIReleaseNotesOut, ReleaseNotes, ReleaseNotesViewOut
+from app.schemas.jobs import JobKind, ReleaseJobPayload
 from app.services.ai.prompts import RELEASE_NOTES_VERSION, ReleaseNotesEvidence
 from app.services.ai.service import AIResult
+from app.services.ai_analysis_service import AIDisabledError
+from app.services.audit import AuditTarget, record_audit
+from app.services.auth_service import Principal
+from app.services.authz import ensure_can, found
+from app.services.jobs import enqueue
 
 
 def prepare_notes(
@@ -24,10 +34,10 @@ def prepare_notes(
 ) -> ReleaseNotesEvidence | None:
     """What to summarise, or ``None`` when the release is gone or not in this workspace (the job
     then does nothing)."""
-    found = notes_repository.get_release_with_application(db, workspace_id, release_id)
-    if found is None:
+    row = notes_repository.get_release_with_application(db, workspace_id, release_id)
+    if row is None:
         return None
-    release, application_name = found
+    release, application_name = row
     previous = notes_repository.previous_release(db, workspace_id, release)
     return ReleaseNotesEvidence(
         application=application_name,
@@ -94,3 +104,70 @@ def record_unavailable(
         notes=None,
         error_code=code,
     )
+
+
+# --- API side (SCRUM-142): read the newest draft, ask for a new one ---------------------------
+
+
+def _ai_enabled() -> bool:
+    return get_settings().ai_enabled
+
+
+def _job_prefix(release_id: uuid.UUID) -> str:
+    # Every job the POST enqueues is `ai_release_notes:<release_id>:<uuid>`.
+    return f"{JobKind.AI_RELEASE_NOTES.value}:{release_id}"
+
+
+def _view(db: Session, workspace_id: uuid.UUID, release_id: uuid.UUID) -> ReleaseNotesViewOut:
+    row = notes_repository.latest_for_release(db, workspace_id, release_id)
+    return ReleaseNotesViewOut(
+        enabled=_ai_enabled(),
+        in_progress=job_repository.has_open(
+            db, workspace_id, JobKind.AI_RELEASE_NOTES.value, _job_prefix(release_id)
+        ),
+        notes=AIReleaseNotesOut.from_row(row) if row is not None else None,
+    )
+
+
+def get_release_notes(
+    db: Session, principal: Principal, release_id: uuid.UUID
+) -> ReleaseNotesViewOut:
+    """The release's newest AI notes draft and whether a new one is on its way (Viewer)."""
+    ensure_can(principal, Capability.VIEW)
+    found(release_repository.get(db, principal.workspace_id, release_id))
+    return _view(db, principal.workspace_id, release_id)
+
+
+def request_release_notes(
+    db: Session, principal: Principal, release_id: uuid.UUID
+) -> ReleaseNotesViewOut:
+    """Queue one ``ai_release_notes`` job for a release (Admin, Developer). Refusals (no
+    permission, unknown release, AI off) write nothing. The release row is then locked, which
+    serializes concurrent requests: while a job is pending or running nothing is queued and the
+    current view is returned. Never calls the model: the worker does.
+    """
+    ensure_can(principal, Capability.REGISTER_RELEASES)
+    workspace_id = principal.workspace_id
+    found(release_repository.get(db, workspace_id, release_id))
+    if not _ai_enabled():
+        raise AIDisabledError
+    found(release_repository.get_for_update(db, workspace_id, release_id))
+    prefix = _job_prefix(release_id)
+    if not job_repository.has_open(db, workspace_id, JobKind.AI_RELEASE_NOTES.value, prefix):
+        enqueue(
+            db,
+            workspace_id,
+            JobKind.AI_RELEASE_NOTES,
+            ReleaseJobPayload(release_id=release_id),
+            # A done or dead job keeps its key, so each request needs its own.
+            dedupe_key=f"{prefix}:{uuid.uuid4().hex}",
+        )
+        record_audit(
+            db,
+            principal.actor,
+            "release.ai_notes_requested",
+            AuditTarget("release", release_id),
+            {},
+        )
+    db.commit()
+    return _view(db, workspace_id, release_id)

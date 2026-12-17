@@ -23,6 +23,18 @@ def get(db: Session, workspace_id: uuid.UUID, release_id: uuid.UUID) -> Release 
     )
 
 
+def get_for_update(db: Session, workspace_id: uuid.UUID, release_id: uuid.UUID) -> Release | None:
+    """Like ``get``, holding a ``FOR NO KEY UPDATE`` lock until the transaction ends. It
+    serializes concurrent requests for the same release, yet doesn't make the foreign-key checks
+    of deployment inserts (which take ``FOR KEY SHARE``) wait."""
+    return db.scalar(
+        select(Release)
+        .where(Release.workspace_id == workspace_id, Release.id == release_id)
+        .with_for_update(key_share=True)
+        .execution_options(populate_existing=True)
+    )
+
+
 def get_by_version(
     db: Session, workspace_id: uuid.UUID, application_id: uuid.UUID, version: str
 ) -> Release | None:
