@@ -14,8 +14,9 @@ from sqlalchemy.orm import Session
 
 from app.core.logging import get_logger
 from app.repositories.ai_reports import ReportErrorCode
-from app.schemas.jobs import DeploymentJobPayload
-from app.services import ai_analysis_service
+from app.schemas.jobs import DeploymentJobPayload, ReleaseJobPayload
+from app.services import ai_analysis_service, release_notes_service
+from app.services.ai.prompts import ReleaseNotesEvidence
 from app.services.ai.service import AIService
 from app.services.github_client import GitHubAppClient, GitHubPermanentError
 from app.worker.runner import ClaimedJob, JobContext, JobSpec
@@ -127,6 +128,69 @@ def ai_analysis_spec(
             db,
             job.workspace_id,
             deployment_id,
+            provider=provider,
+            model_id=model_id,
+            code="provider_error",
+        )
+
+    return JobSpec(handler, on_dead)
+
+
+def ai_release_notes_spec(ai: AIService, *, provider: str, model_id: str) -> JobSpec:
+    """``ai_release_notes`` (SCRUM-141): draft notes for one release from stored rows only.
+
+    Same shape as the analysis job: read → commit → ask the model with no transaction open → one
+    ``ai_release_notes`` row in a new transaction. ``provider`` and ``model_id`` label the row
+    ``on_dead`` stores when the model never answered. A row written since the job was enqueued
+    ends it."""
+
+    async def handler(context: JobContext) -> None:
+        job = context.job
+        if job.workspace_id is None:
+            raise ValueError("ai release notes job without a workspace")
+        workspace_id = job.workspace_id
+        release_id = ReleaseJobPayload.model_validate(job.payload).release_id
+
+        def read() -> ReleaseNotesEvidence | None:
+            with context.session() as db:
+                if release_notes_service.notes_since(db, workspace_id, release_id, job.created_at):
+                    return None
+                evidence = release_notes_service.prepare_notes(db, workspace_id, release_id)
+                db.commit()
+                return evidence
+
+        evidence = await asyncio.to_thread(read)
+        if evidence is None:
+            logger.info("ai release notes skipped", release_id=str(release_id))
+            return
+
+        result = await ai.generate_release_notes(evidence)
+        if result is None:  # AI disabled since the job was queued
+            return
+
+        def write() -> None:
+            with context.session() as db:
+                release_notes_service.record_result(db, workspace_id, release_id, result)
+                db.commit()
+
+        await asyncio.to_thread(write)
+        logger.info(
+            "ai release notes stored",
+            release_id=str(release_id),
+            ok=result.value is not None,
+            reason=result.error_code,
+        )
+
+    def on_dead(db: Session, job: ClaimedJob) -> None:
+        if job.workspace_id is None:
+            return
+        release_id = ReleaseJobPayload.model_validate(job.payload).release_id
+        if release_notes_service.notes_since(db, job.workspace_id, release_id, job.created_at):
+            return
+        release_notes_service.record_unavailable(
+            db,
+            job.workspace_id,
+            release_id,
             provider=provider,
             model_id=model_id,
             code="provider_error",

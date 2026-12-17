@@ -12,7 +12,7 @@ from app.core.logging import get_logger
 from app.schemas.jobs import JobKind
 from app.services.ai.service import build_ai_service
 from app.services.github_client import GitHubAppClient
-from app.worker.handlers.ai import ai_analysis_spec
+from app.worker.handlers.ai import ai_analysis_spec, ai_release_notes_spec
 from app.worker.handlers.deployments import dispatch_spec, reconcile_spec, verify_spec
 from app.worker.handlers.github_installation import verify_installation_spec
 from app.worker.handlers.github_repositories import sync_repositories_spec
@@ -48,8 +48,11 @@ def build_registry(settings: Settings, github: GitHubAppClient | None) -> dict[s
             model_id=settings.ai_model,
             fetch_timeout=fetch_timeout,
         )
+        jobs[JobKind.AI_RELEASE_NOTES] = ai_release_notes_spec(
+            ai, provider=settings.ai_provider, model_id=settings.ai_model
+        )
     else:
-        logger.info("AI not configured: ai_analysis jobs wait in pending")
+        logger.info("AI not configured: ai_analysis and ai_release_notes jobs wait in pending")
     if github is None:
         logger.warning(
             "GitHub App not configured: GitHub jobs wait in pending",
