@@ -627,6 +627,32 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/releases/{release_id}/release-notes": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * The release's newest AI release-notes draft, and whether one is being made
+         * @description `notes` is null until the first draft is written. It is AI-generated and read-only: it
+         *     never replaces the notes CI sent with the release.
+         */
+        get: operations["get_release_notes_api_v1_releases__release_id__release_notes_get"];
+        put?: never;
+        /**
+         * Ask for AI release notes (Admin, Developer)
+         * @description Queues one release-notes job and answers 202 at once; poll the GET for the draft. While
+         *     a job is waiting or running no second one is queued and the current state is returned.
+         */
+        post: operations["request_release_notes_api_v1_releases__release_id__release_notes_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/rollbacks": {
         parameters: {
             query?: never;
@@ -742,6 +768,48 @@ export interface components {
          * @enum {string}
          */
         AIFailureCategory: "build" | "test" | "dependency" | "configuration" | "permissions" | "infrastructure" | "network" | "application_startup" | "health_check" | "timeout" | "unknown";
+        /**
+         * AIReleaseNotesOut
+         * @description One stored draft of release notes, as the API shows it. ``ok`` carries the draft;
+         *     ``unavailable`` has every result field ``null`` and a reason code in ``error_code`` (never
+         *     raw model output). A draft is AI-generated and read-only: it never replaces the notes CI
+         *     sent with the release.
+         */
+        AIReleaseNotesOut: {
+            /** Analysis Version */
+            analysis_version: number;
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+            /**
+             * Error Code
+             * @description Why there is no draft: `timeout`, `refused`, `truncated`, `empty`, `provider_error` or `invalid_output`. Null when `status` is `ok`.
+             */
+            error_code: string | null;
+            /** Highlights */
+            highlights: string[] | null;
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /** Model Id */
+            model_id: string;
+            /** Model Provider */
+            model_provider: string;
+            /**
+             * Release Id
+             * Format: uuid
+             */
+            release_id: string;
+            status: components["schemas"]["AIReportStatus"];
+            /** Summary */
+            summary: string | null;
+            /** Title */
+            title: string | null;
+        };
         /**
          * AIReportOut
          * @description One stored report, as the API shows it. ``ok`` carries the analysis; ``unavailable`` has
@@ -1865,6 +1933,21 @@ export interface components {
              * @description Release version, e.g. `1.4.0` or `2026.11.28-3`.
              */
             version: string;
+        };
+        /** ReleaseNotesViewOut */
+        ReleaseNotesViewOut: {
+            /**
+             * Enabled
+             * @description Whether the server has an AI provider configured. When false there are never notes and a request is refused (`ai_disabled`).
+             */
+            enabled: boolean;
+            /**
+             * In Progress
+             * @description A release-notes job is waiting or running for this release.
+             */
+            in_progress: boolean;
+            /** @description The newest draft, or null when none has been written yet. */
+            notes: components["schemas"]["AIReleaseNotesOut"] | null;
         };
         /** ReleaseOut */
         ReleaseOut: {
@@ -4617,6 +4700,131 @@ export interface operations {
             };
             /** @description Not found (or in another workspace). */
             404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Validation error. */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    get_release_notes_api_v1_releases__release_id__release_notes_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                release_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ReleaseNotesViewOut"];
+                };
+            };
+            /** @description Missing, invalid or expired session. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Forbidden (role, or foreign `Origin`). */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Not found (or in another workspace). */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Validation error. */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    request_release_notes_api_v1_releases__release_id__release_notes_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                release_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ReleaseNotesViewOut"];
+                };
+            };
+            /** @description Missing, invalid or expired session. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Only Admins and Developers can ask for release notes. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Not found (or in another workspace). */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description `ai_disabled`: no AI provider is configured. */
+            409: {
                 headers: {
                     [name: string]: unknown;
                 };
