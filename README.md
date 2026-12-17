@@ -5,7 +5,7 @@ Next.js · FastAPI · PostgreSQL · Docker · GitHub Actions · AI-assisted fail
 
 ReleaseGuard is not a CI/CD engine. GitHub Actions builds and deploys. ReleaseGuard decides whether a release may proceed, records every approval, triggers the approved workflows, verifies health and coordinates rollback to a known-good image digest.
 
-> 🚧 **Status: Sprint 5 in progress.** Sprints 1 to 4 are done: sign-in, roles and workspace isolation, applications and environments, release registration from CI, the worker, deployment tracking with a live timeline, the GitHub integration, connecting your own repository from the UI, the approval gate (approvals inbox, environment policy, cancel, idempotent requests and the audit log), and health checks and rollback (SSRF-guarded health checks, verification, the health URL test, health history and rollback to an earlier digest). Sprint 5 (AI failure analysis) is under way. There is no deadline: each sprint runs until its Tasks are done, and the MVP `v1.0.0` ships when Sprint 6 closes.
+> 🚧 **Status: Sprint 6 in progress.** Sprints 1 to 5 are done: sign-in, roles and workspace isolation, applications and environments, release registration from CI, the worker, deployment tracking with a live timeline, the GitHub integration, connecting your own repository from the UI, the approval gate (approvals inbox, environment policy, cancel, idempotent requests and the audit log), health checks and rollback (SSRF-guarded health checks, verification, the health URL test, health history and rollback to an earlier digest), and the read-only AI assistant (failure analysis from sanitized logs and AI release notes). Sprint 6 (production delivery, self-hosting and polish) is under way. There is no deadline: each sprint runs until its Tasks are done, and the MVP `v1.0.0` ships when Sprint 6 closes.
 
 ## How it works
 
@@ -24,8 +24,8 @@ ReleaseGuard is not a CI/CD engine. GitHub Actions builds and deploys. ReleaseGu
 | 2 Releases and tracking ✅ | 28 Nov 2026 | 8 Dec 2026 | GitHub integration, OIDC releases, worker, webhooks, dev and staging deployments, repository picker, connect your own repository from the UI (setup pull request, live checklist) | `v0.2.0` |
 | 3 Approval engine ✅ | 8 Dec 2026 | 9 Dec 2026 | Approval gate, production dispatch, concurrency | `v0.3.0` |
 | 4 Health and rollback ✅ | 9 Dec 2026 | 11 Dec 2026 | Verification, health checks, health URL test, rollback | `v0.4.0` |
-| 5 AI assistant (in progress) | 11 Dec 2026 | | Sanitized failure analysis | `v0.5.0` |
-| 6 Delivery and polish | | | Production Docker setup, self-hosting (clone, one command, finish setup in the browser), E2E tests, demo | `v1.0.0` |
+| 5 AI assistant ✅ | 11 Dec 2026 | 17 Dec 2026 | Sanitized failure analysis, AI release notes | `v0.5.0` |
+| 6 Delivery and polish (in progress) | 17 Dec 2026 | | Production Docker setup, self-hosting (clone, one command, finish setup in the browser), E2E tests, demo | `v1.0.0` |
 
 Only real dates are recorded: a sprint starts when the previous one closes.
 

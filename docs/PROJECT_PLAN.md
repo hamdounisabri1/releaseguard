@@ -60,8 +60,8 @@ Only **real** dates are recorded: when a sprint starts and when it closes, from 
 | 2 Releases and tracking | SCRUM-13 | Sat 28 Nov 2026 | Tue 8 Dec 2026 | `v0.2.0` |
 | 3 Approval engine | SCRUM-14 | Tue 8 Dec 2026 | Wed 9 Dec 2026 | `v0.3.0` |
 | 4 Health and rollback | SCRUM-15 | Wed 9 Dec 2026 | Fri 11 Dec 2026 | `v0.4.0` |
-| 5 AI assistant | SCRUM-16 | Fri 11 Dec 2026 | open | `v0.5.0` |
-| 6 DevOps delivery and polish | SCRUM-17 | not started | | `v1.0.0` |
+| 5 AI assistant | SCRUM-16 | Fri 11 Dec 2026 | Thu 17 Dec 2026 | `v0.5.0` |
+| 6 DevOps delivery and polish | SCRUM-17 | Thu 17 Dec 2026 | open | `v1.0.0` |
 
 ### Plan history
 
@@ -243,7 +243,7 @@ Each Task carries its size in hours next to its key, *(1 h)*. Each sprint headin
 
 ---
 
-### Sprint 5: AI assistant (started Fri 11 Dec 2026) → `v0.5.0` · Epic SCRUM-16
+### Sprint 5: AI assistant (Fri 11 Dec – Thu 17 Dec 2026, closed) → `v0.5.0` · Epic SCRUM-16
 **Goal:** a failed deployment shows a useful AI explanation without controlling any operations.
 
 **Backend and worker**
@@ -274,7 +274,7 @@ Each Task carries its size in hours next to its key, *(1 h)*. Each sprint headin
 
 ---
 
-### Sprint 6: DevOps delivery and polish (not started) → `v1.0.0` · Epic SCRUM-17
+### Sprint 6: DevOps delivery and polish (started Thu 17 Dec 2026) → `v1.0.0` · Epic SCRUM-17
 **Goal:** the platform is deployed, anyone can run their own instance from a clone with one command and a browser wizard, and the end-to-end demo can be repeated.
 
 **DevOps**
@@ -334,12 +334,12 @@ Jira project **`SCRUM`** is the only work tracker (one board sprint plus one Epi
 
 ### Today
 <!-- Claude rewrites this block in the first session of each day (jira-workflow.md §1), keys only, no prose. -->
-- **Date:** Fri 11 Dec 2026 (Sprint 4 closed today; Sprint 5 started Fri 11 Dec)
-- **Today's Tasks:** SCRUM-126 → 139 (139 split from 126)
-- **Done today:** none yet · SCRUM-126 · SCRUM-139 · SCRUM-74 · SCRUM-75 · SCRUM-76 · SCRUM-112 · SCRUM-73 · SCRUM-78 · SCRUM-79 · SCRUM-81 · SCRUM-83 · SCRUM-82 · SCRUM-91 · SCRUM-80 · SCRUM-140 · SCRUM-84 · SCRUM-86 · SCRUM-87 · SCRUM-92 · SCRUM-85 · SCRUM-88 · SCRUM-90 · SCRUM-141 · SCRUM-142 · SCRUM-89
+- **Date:** Thu 17 Dec 2026 (Sprint 5 closed today; Sprint 6 started Thu 17 Dec)
+- **Today's Tasks:** SCRUM-88 + 90 · SCRUM-141 → 142 → 89
+- **Done today:** SCRUM-88 · SCRUM-90 · SCRUM-141 · SCRUM-142 · SCRUM-89
 - **Carried over:** none
 - **Blocked:** none
-- **Next:** SCRUM-88 + SCRUM-90 (AI panel) · SCRUM-141 → SCRUM-142 → SCRUM-89 (release notes)
+- **Next:** Sprint 6 planning (SCRUM-93…109, 127…137)
 
 ### Labels
 | Group | Labels |
