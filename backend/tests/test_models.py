@@ -54,6 +54,7 @@ TABLES = {
     "approval_decisions",
     "health_checks",
     "ai_failure_reports",
+    "ai_release_notes",
 }
 
 

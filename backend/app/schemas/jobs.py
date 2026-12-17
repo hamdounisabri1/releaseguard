@@ -30,6 +30,8 @@ class JobKind(StrEnum):
     # Enqueued by ``deployment_service`` when a deployment becomes Failed or Unhealthy and AI is
     # enabled (SCRUM-86). Read-only: it only stores a report, never touches the deployment.
     AI_ANALYSIS = "ai_analysis"
+    # Release notes for one release (SCRUM-141); enqueued by the endpoint of SCRUM-142.
+    AI_RELEASE_NOTES = "ai_release_notes"
 
 
 class JobPayload(BaseModel):
@@ -64,6 +66,10 @@ class HealthCheckPayload(JobPayload):
 
 class DeploymentJobPayload(JobPayload):
     deployment_id: uuid.UUID
+
+
+class ReleaseJobPayload(JobPayload):
+    release_id: uuid.UUID
 
 
 class VerifyDeploymentPayload(DeploymentJobPayload):

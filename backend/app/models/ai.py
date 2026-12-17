@@ -60,3 +60,46 @@ class AIFailureReport(Base):
     evidence_json: Mapped[list[Any] | None] = mapped_column(JSONB(none_as_null=True))
     recommendations_json: Mapped[list[Any] | None] = mapped_column(JSONB(none_as_null=True))
     created_at: Mapped[CreatedAt]
+
+
+# Same rule as above: ``ok`` ⇔ the whole notes are stored (``highlights_json`` may be ``[]``) and
+# there is no error code; ``unavailable`` ⇔ nothing is stored and ``error_code`` says why.
+NOTES_RESULT_MATCHES_STATUS = (
+    "(status = 'ok' AND error_code IS NULL AND title IS NOT NULL AND summary IS NOT NULL "
+    "AND highlights_json IS NOT NULL) "
+    "OR (status = 'unavailable' AND error_code IS NOT NULL AND title IS NULL "
+    "AND summary IS NULL AND highlights_json IS NULL)"
+)
+
+
+class AIReleaseNotes(Base):
+    """One generation of release notes for a release (or the record that none was possible).
+    Read-only evidence for people: it never changes the release. Append-only: a trigger refuses
+    UPDATE, DELETE and TRUNCATE.
+    """
+
+    __tablename__ = "ai_release_notes"
+    __table_args__ = (
+        ForeignKeyConstraint(
+            ["release_id", "workspace_id"],
+            ["releases.id", "releases.workspace_id"],
+        ),
+        check_in("status", AIReportStatus),
+        CheckConstraint("analysis_version >= 1", name="analysis_version"),
+        CheckConstraint(NOTES_RESULT_MATCHES_STATUS, name="result_matches_status"),
+        Index("ix_ai_release_notes_release_created", "release_id", text("created_at DESC")),
+    )
+
+    id: Mapped[UuidPk]
+    workspace_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("workspaces.id"))
+    release_id: Mapped[uuid.UUID]
+    status: Mapped[str] = mapped_column(String(12))
+    # A reason code (``invalid_output``, ``provider_error``, …), never an exception message.
+    error_code: Mapped[str | None] = mapped_column(String(32))
+    model_provider: Mapped[str] = mapped_column(String(32))
+    model_id: Mapped[str] = mapped_column(String(100))
+    analysis_version: Mapped[int]
+    title: Mapped[str | None] = mapped_column(String(200))
+    summary: Mapped[str | None] = mapped_column(Text)
+    highlights_json: Mapped[list[Any] | None] = mapped_column(JSONB(none_as_null=True))
+    created_at: Mapped[CreatedAt]

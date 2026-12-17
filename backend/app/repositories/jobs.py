@@ -4,7 +4,7 @@ import uuid
 from datetime import datetime
 from typing import Any
 
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.exc import OperationalError
 from sqlalchemy.orm import Session
@@ -24,8 +24,13 @@ def add(
     run_after: datetime | None,
     max_attempts: int,
 ) -> uuid.UUID | None:
-    """Insert a pending job; ``None`` when a job with the same ``dedupe_key`` already exists."""
+    """Insert a pending job; ``None`` when a job with the same ``dedupe_key`` already exists.
+
+    ``created_at`` is the insert's own clock (``clock_timestamp()``), not the transaction's start
+    (``now()``): the AI jobs skip when a result row was written at or after it, and a row an
+    earlier job committed while this transaction waited (on a lock, say) must count as older."""
     values: dict[str, Any] = {
+        "created_at": func.clock_timestamp(),
         "workspace_id": workspace_id,
         "kind": kind,
         "payload": payload,
