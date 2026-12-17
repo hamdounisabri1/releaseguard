@@ -7,6 +7,7 @@ import { useParams } from "next/navigation";
 
 import { RequestDeploymentDialog } from "@/components/deployments/request-deployment-dialog";
 import { DeploymentsTable } from "@/components/deployments/deployments-table";
+import { ReleaseNotesPanel } from "@/components/releases/release-notes-panel";
 import { ReleaseSourceBadge } from "@/components/releases/release-source-badge";
 import { ApiErrorState } from "@/components/states/api-error-state";
 import { LoadingState } from "@/components/states/loading-state";
@@ -149,6 +150,7 @@ export function ReleaseDetails() {
           </CardContent>
         </Card>
       ) : null}
+      <ReleaseNotesPanel releaseId={release.id} />
       <section className="flex flex-col gap-3">
         <h2 className="text-lg font-semibold">Deployments</h2>
         <DeploymentsTable
