@@ -31,6 +31,41 @@ export function requestAIAnalysis(deploymentId: string): Promise<AIAnalysis> {
   );
 }
 
+export type ReleaseNotesView = components["schemas"]["ReleaseNotesViewOut"];
+export type AIReleaseNotes = components["schemas"]["AIReleaseNotesOut"];
+
+/** The newest AI-drafted release notes of a release (Viewer and up). */
+export function fetchReleaseNotes(releaseId: string): Promise<ReleaseNotesView> {
+  return unwrap(
+    api.GET("/api/v1/releases/{release_id}/release-notes", {
+      params: { path: { release_id: releaseId } },
+    }),
+  );
+}
+
+export function releaseNotesQueryKey(releaseId: string) {
+  return ["releases", "ai-release-notes", releaseId] as const;
+}
+
+/** Asks for a new draft (202; the body already has `in_progress=true`). */
+export function requestReleaseNotes(releaseId: string): Promise<ReleaseNotesView> {
+  return unwrap(
+    api.POST("/api/v1/releases/{release_id}/release-notes", {
+      params: { path: { release_id: releaseId } },
+    }),
+  );
+}
+
+export function releaseNotesQueryOptions(releaseId: string) {
+  return queryOptions({
+    queryKey: releaseNotesQueryKey(releaseId),
+    queryFn: () => fetchReleaseNotes(releaseId),
+    // Never poll when AI is off: a queued job would wait in `pending` for good.
+    refetchInterval: (query) =>
+      query.state.data?.enabled && query.state.data.in_progress ? AI_POLL_MS : false,
+  });
+}
+
 export function aiAnalysisQueryOptions(deploymentId: string) {
   return queryOptions({
     queryKey: aiAnalysisQueryKey(deploymentId),
