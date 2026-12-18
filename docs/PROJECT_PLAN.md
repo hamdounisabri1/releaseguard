@@ -285,9 +285,9 @@ Each Task carries its size in hours next to its key, *(1 h)*. Each sprint headin
 - [ ] SCRUM-98 *(30 min)* Prometheus `/metrics` and a Grafana dashboard (`p2`)
 
 **Self-hosting** (added 2 Dec 2026; nobody edits `.env` or registers the GitHub App by hand, and the worker starts with the stack)
-- [ ] SCRUM-127 *(30 min)* ADR-0009: instance settings (GitHub App credentials, AI key) stored **encrypted in Postgres** with one `SECRETS_ENCRYPTION_KEY` from the env; env values win when set; key rotation; the one-time setup token. Updates `security.md` (App credentials no longer only in the env file)
-- [ ] SCRUM-128 *(1.5 h)* Encrypted instance settings store: `instance_settings` (not a tenant table), AES-GCM with `SECRETS_ENCRYPTION_KEY`, read by the API and the worker, never returned by the API. Failure paths: a wrong or missing key with encrypted values stored stops startup with a clear error that prints no values
-- [ ] SCRUM-129 *(1.5 h)* First-run setup API: while no workspace exists, a **setup token** is generated, stored as SHA-256 and printed once to the backend log; `GET /setup/status`; `POST /setup` (token required, throttled like login) creates the workspace and the first Admin and uses the token up in the same transaction; afterwards every setup route answers 404. Failure paths: a wrong, reused or missing token → 403, a second setup → 404, nothing written
+- [x] SCRUM-127 *(30 min)* ADR-0009: instance settings (GitHub App credentials, AI key) stored **encrypted in Postgres** with one `SECRETS_ENCRYPTION_KEY` from the env; env values win when set; key rotation; the one-time setup token. Updates `security.md` (App credentials no longer only in the env file)
+- [x] SCRUM-128 *(1.5 h)* Encrypted instance settings store: `instance_settings` (not a tenant table), AES-GCM with `SECRETS_ENCRYPTION_KEY`, read by the API and the worker, never returned by the API. Failure paths: a wrong or missing key with encrypted values stored stops startup with a clear error that prints no values
+- [x] SCRUM-129 *(1.5 h)* First-run setup API: while no workspace exists, a **setup token** is generated, stored as SHA-256 and printed once to the backend log; `GET /setup/status`; `POST /setup` (token required, throttled like login) creates the workspace and the first Admin and uses the token up in the same transaction; afterwards every setup route answers 404. Failure paths: a wrong, reused or missing token → 403, a second setup → 404, nothing written
 - [ ] SCRUM-130 *(2 h)* GitHub App **manifest flow**: Admin gets a manifest built from `SITE_ORIGIN` (webhook URL, setup URL, callback, permissions and events exactly as `security.md` allows, including ADR-0008's, OAuth during installation on) plus a single-use, session-bound state; GitHub's callback `code` is converted by a **worker job** (`POST /app-manifests/{code}/conversions`; the API never calls GitHub) and the App id, slug, client id and secret, webhook secret and private key are stored encrypted. Failure paths: replayed or foreign state → 403, expired code or failed conversion → shown on the page, an env-configured App → the flow is hidden
 - [ ] SCRUM-131 *(1 h)* Worker heartbeat + `GET /system/status` (Admin): worker last seen, migrations at head, GitHub App configured (from env or the store) and reachable, last valid webhook delivery, AI on or off. Failure paths: no heartbeat for 60 s → worker shown as down, with the command to start it
 - [ ] SCRUM-132 *(1 h)* `setup.sh`: checks Docker and the Compose plugin, asks only for the domain (or `localhost`), writes `.env` from `.env.example` with random secrets (database password, `SECRETS_ENCRYPTION_KEY`), `chmod 600`, starts the stack and prints the setup URL and where the token is. Refuses to overwrite an existing `.env`. Blocked by SCRUM-94
@@ -334,12 +334,12 @@ Jira project **`SCRUM`** is the only work tracker (one board sprint plus one Epi
 
 ### Today
 <!-- Claude rewrites this block in the first session of each day (jira-workflow.md §1), keys only, no prose. -->
-- **Date:** Thu 17 Dec 2026 (Sprint 5 closed today; Sprint 6 started Thu 17 Dec)
-- **Today's Tasks:** SCRUM-88 + 90 · SCRUM-141 → 142 → 89
-- **Done today:** SCRUM-88 · SCRUM-90 · SCRUM-141 · SCRUM-142 · SCRUM-89
+- **Date:** Fri 18 Dec 2026 (Sprint 6 started Thu 17 Dec)
+- **Today's Tasks:** SCRUM-127 → 128 → 129
+- **Done today:** SCRUM-127 · SCRUM-128 · SCRUM-129
 - **Carried over:** none
 - **Blocked:** none
-- **Next:** Sprint 6 planning (SCRUM-93…109, 127…137)
+- **Next:** SCRUM-130 · SCRUM-131 · SCRUM-133
 
 ### Labels
 | Group | Labels |

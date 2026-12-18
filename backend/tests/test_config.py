@@ -1,3 +1,4 @@
+import base64
 from collections.abc import Iterator
 from pathlib import Path
 
@@ -99,6 +100,41 @@ def test_an_ai_timeout_longer_than_the_job_lease_is_refused() -> None:
     with pytest.raises(ValidationError):
         _ai_settings(ai_api_key=key, ai_timeout_seconds=50, worker_job_lease_seconds=60)
     _ai_settings(worker_job_lease_seconds=100)  # AI disabled: the timeout is unused
+
+
+def _b64(byte: bytes) -> str:
+    return base64.b64encode(byte * 32).decode()
+
+
+FIRST_B64, SECOND_B64 = _b64(b"A"), _b64(b"B")  # 32 bytes of "A" and of "B"
+
+
+def test_encryption_keys_are_decoded_and_blank_means_unset() -> None:
+    assert _ai_settings().secrets_encryption_keys == (None, None)
+    assert _ai_settings(secrets_encryption_key="  ").secrets_encryption_keys == (None, None)
+    pair = {
+        "secrets_encryption_key": FIRST_B64,
+        "secrets_encryption_key_previous": SECOND_B64,
+    }
+    current, previous = _ai_settings(**pair).secrets_encryption_keys
+    assert current == b"A" * 32
+    assert previous == b"B" * 32
+
+
+@pytest.mark.parametrize("bad", ["c2hvcnQ=", "not base64 at all!!", "A" * 100])
+def test_a_malformed_encryption_key_is_refused_without_echoing_it(bad: str) -> None:
+    with pytest.raises(ValidationError, match="32 random bytes") as error:
+        _ai_settings(secrets_encryption_key=bad)
+    assert bad not in str(error.value)
+
+
+def test_the_previous_key_needs_a_different_current_key() -> None:
+    with pytest.raises(ValidationError, match="SECRETS_ENCRYPTION_KEY_PREVIOUS") as error:
+        _ai_settings(secrets_encryption_key_previous=SECOND_B64)
+    assert SECOND_B64 not in str(error.value)
+    same = {"secrets_encryption_key": FIRST_B64, "secrets_encryption_key_previous": FIRST_B64}
+    with pytest.raises(ValidationError, match="SECRETS_ENCRYPTION_KEY_PREVIOUS"):
+        _ai_settings(**same)
 
 
 @pytest.mark.parametrize(
