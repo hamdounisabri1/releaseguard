@@ -77,7 +77,7 @@ CI gates that block a merge ([`.github/workflows/ci.yml`](.github/workflows/ci.y
 
 ## Architecture (big picture)
 
-A **modular monolith**: one Next.js app, one FastAPI backend, one PostgreSQL database, and one worker process that shares the backend code. There's no Redis or message broker in v1. The design was reviewed on 23 Nov 2026: see [docs/ARCHITECTURE_REVIEW.md](docs/ARCHITECTURE_REVIEW.md) and ADRs [0001–0007](docs/adr/).
+A **modular monolith**: one Next.js app, one FastAPI backend, one PostgreSQL database, and one worker process that shares the backend code. There's no Redis or message broker in v1. The design was reviewed on 23 Nov 2026: see [docs/ARCHITECTURE_REVIEW.md](docs/ARCHITECTURE_REVIEW.md) and ADRs [0001–0009](docs/adr/).
 
 - **Layering:** route (thin, Pydantic in and out) → **service** (permissions, rules, transitions, transactions) → repository (data access only) → DB. **The API process never calls GitHub, the LLM or health URLs.** It writes state plus a job in one transaction; the worker does all outbound I/O.
 - **Deployment status is a state machine** owned by `deployment_service` alone: `ALLOWED_TRANSITIONS` plus `transition()`, which writes a `deployment_events` row and an audit entry and enqueues the follow-up job. No other code sets `status`. States: `awaiting_approval`, `queued`, `deploying`, `verifying` (active), then `succeeded`, `failed`, `unhealthy`, `rejected`, `expired`, `cancelled` (terminal). Every non-terminal state has an owner and a timeout (guide §8).
@@ -87,7 +87,7 @@ A **modular monolith**: one Next.js app, one FastAPI backend, one PostgreSQL dat
 - **GitHub integration:** a GitHub App (Actions RW, Contents RW, Pull requests RW, Workflows RW, Metadata R; `workflow_run` events only; the write permissions are used only by the setup-PR job's repository-scoped token, SCRUM-119, enforced in code, ADR-0008). The worker dispatches `deploy.yml` with exactly `release_id`, `image_digest`, `environment` and `deployment_id` (REST API `2026-03-10`, which returns the run's id and URL), then stores the run id. Webhook events are matched by repo, workflow and `run-name: deploy-<deployment_id>`. A reconcile sweep recovers lost webhooks. An installation is linked only after the worker checks, with a one-time user token from OAuth during installation, that the Admin can access it (`GET /user/installations`, SCRUM-113). CI registers releases at `POST /releases/ci` with a **GitHub OIDC token** bound to the repository id, workflow and SHA.
 - **Worker:** one async loop over a Postgres `jobs` table (`FOR UPDATE SKIP LOCKED`), which is also the outbox, plus sweeps for approval expiry, run reconciliation, due health checks and retention. No APScheduler.
 - **AI** is isolated behind `AIService`, runs only as worker jobs, and is **read-only**. It never approves, dispatches or rolls back. A deployment never waits on AI.
-- **Tenancy:** every tenant table has `workspace_id` (with composite FKs), and every query is scoped to the caller's workspace (404 for another workspace; see `security.md`).
+- **Tenancy:** every tenant table has `workspace_id` (with composite FKs), and every query is scoped to the caller's workspace (404 for another workspace; see `security.md`). `instance_settings` and `setup_tokens` are instance-level (no `workspace_id`, ADR-0009).
 - **Browser security:** one origin through Caddy (`/` and `/api`), server-side sessions, `SameSite=Lax`, and an Origin check on unsafe methods. Health URLs go through an SSRF guard.
 
 ## Rules folder: `.claude/rules/`
