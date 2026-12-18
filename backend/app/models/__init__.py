@@ -5,7 +5,14 @@ from app.models.applications import Application, Environment, SetupPullRequest
 from app.models.audit import AuditLog
 from app.models.deployments import ApprovalDecision, Deployment, DeploymentEvent
 from app.models.health import HealthCheck
-from app.models.identity import LoginAttempt, User, UserSession, Workspace, WorkspaceMember
+from app.models.identity import (
+    LoginAttempt,
+    SetupToken,
+    User,
+    UserSession,
+    Workspace,
+    WorkspaceMember,
+)
 from app.models.integrations import InstallationRepository, Integration, WebhookDelivery
 from app.models.jobs import Job
 from app.models.releases import Release
@@ -26,6 +33,7 @@ __all__ = [
     "LoginAttempt",
     "Release",
     "SetupPullRequest",
+    "SetupToken",
     "User",
     "UserSession",
     "WebhookDelivery",

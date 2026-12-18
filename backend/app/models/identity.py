@@ -10,6 +10,7 @@ from sqlalchemy import (
     ForeignKeyConstraint,
     Index,
     LargeBinary,
+    SmallInteger,
     String,
     text,
 )
@@ -113,3 +114,22 @@ class LoginAttempt(Base):
     client_ip: Mapped[str] = mapped_column(String(64))
     succeeded: Mapped[bool] = mapped_column(Boolean)
     created_at: Mapped[CreatedAt]
+
+
+class SetupToken(Base):
+    """The first-run setup token (SCRUM-129, ADR-0009): one row, only its SHA-256 is stored.
+
+    Not a tenant table: it exists before any workspace does. It is replaced on every API start
+    while no workspace exists, and ``POST /setup`` uses it up (``used_at``) atomically.
+    """
+
+    __tablename__ = "setup_tokens"
+    __table_args__ = (
+        CheckConstraint("id = 1", name="single_row"),
+        CheckConstraint("octet_length(token_hash) = 32", name="token_hash_length"),
+    )
+
+    id: Mapped[int] = mapped_column(SmallInteger, primary_key=True, autoincrement=False, default=1)
+    token_hash: Mapped[bytes] = mapped_column(LargeBinary)
+    created_at: Mapped[CreatedAt]
+    used_at: Mapped[Timestamp | None]

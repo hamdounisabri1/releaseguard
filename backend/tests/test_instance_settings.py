@@ -7,7 +7,7 @@ from typing import Any
 import pytest
 from pydantic import SecretStr
 from sqlalchemy import select, text
-from sqlalchemy.exc import OperationalError
+from sqlalchemy.exc import OperationalError, ProgrammingError
 from sqlalchemy.orm import Session
 
 from app.core.config import Settings
@@ -311,6 +311,39 @@ async def test_the_api_rotates_on_startup_and_starts_without_a_database(db: Sess
     down.state.session_factory = unreachable
     async with down.router.lifespan_context(down):  # warns, doesn't stop: /readyz reports it
         pass
+
+
+class _PgError(Exception):
+    """Stands in for a psycopg error: the driver class and SQLSTATE the lifespan may log."""
+
+    def __init__(self, sqlstate: str, message: str) -> None:
+        super().__init__(message)
+        self.sqlstate = sqlstate
+
+
+async def test_the_api_starts_on_an_unmigrated_database() -> None:
+    def unmigrated() -> Any:
+        raise ProgrammingError("select", {}, _PgError("42P01", 'relation "x" does not exist'))
+
+    app = build_app(secrets_encryption_key=KEY_B)
+    app.state.session_factory = unmigrated
+    async with app.router.lifespan_context(app):  # warns, doesn't stop: /readyz reports it
+        pass
+
+
+async def test_another_database_error_stops_startup_without_its_message() -> None:
+    detail = "DETAIL: Key (token_hash)=(\\x5ec7e7) already exists."
+
+    def broken() -> Any:
+        raise ProgrammingError("insert", {}, _PgError("42501", detail))
+
+    app = build_app(secrets_encryption_key=KEY_B)
+    app.state.session_factory = broken
+    with pytest.raises(RuntimeError) as error:
+        async with app.router.lifespan_context(app):
+            pass
+    assert "5ec7e7" not in str(error.value)
+    assert error.value.__suppress_context__
 
 
 def test_the_worker_check_runs_before_the_loop(db: Session) -> None:

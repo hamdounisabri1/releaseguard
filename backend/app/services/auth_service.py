@@ -17,10 +17,11 @@ import uuid
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from app.core.config import Settings
-from app.core.errors import TooManyRequestsError, UnauthorizedError
+from app.core.errors import ForbiddenError, NotFoundError, TooManyRequestsError, UnauthorizedError
 from app.core.logging import get_logger
 from app.core.passwords import (
     burn_verification_time,
@@ -41,6 +42,10 @@ ABSOLUTE_LIFETIME = timedelta(days=7)
 LAST_SEEN_RESOLUTION = timedelta(minutes=1)
 # Login attempts older than this are deleted on the login path (no worker sweep needed).
 LOGIN_ATTEMPT_RETENTION = timedelta(hours=24)
+# The throttle "email" of failed setup attempts: no "@", so it can't be a real account's email.
+SETUP_THROTTLE_KEY = "setup"
+# An unused setup token younger than this is kept at startup (several API processes).
+SETUP_TOKEN_REISSUE_AFTER = timedelta(minutes=1)
 # Failures strictly after a success count toward the (email, IP) cap.
 _AFTER = timedelta(microseconds=1)
 
@@ -64,6 +69,13 @@ class TooManyAttemptsError(TooManyRequestsError):
 class SessionExpiredError(UnauthorizedError):
     code = "session_expired"
     message = "Your session has expired. Sign in again."
+
+
+class InvalidSetupTokenError(ForbiddenError):
+    """A missing, wrong or already used setup token; one message for all three."""
+
+    code = "invalid_setup_token"
+    message = "The setup token is missing, wrong or already used."
 
 
 @dataclass(frozen=True, slots=True)
@@ -284,6 +296,113 @@ def login(
     record_audit(db, Actor.user(workspace.id, user.id), "auth.login", AuditTarget("user", user.id))
     db.commit()
     return LoginResult(token, CurrentUser(user, workspace, Role(membership.role)))
+
+
+@dataclass(frozen=True)
+class IssuedSetupToken:
+    """``token`` is None when another API process issued the current one moments ago."""
+
+    token: str | None
+
+
+def ensure_setup_token(db: Session, *, now: datetime | None = None) -> IssuedSetupToken | None:
+    """Make a new setup token while no workspace exists (None once set up).
+
+    Called at every API start (SCRUM-129, ADR-0009): the token replaces the previous one, so a
+    stale line in an old log can't open a fresh instance, unless an unused one was issued less
+    than ``SETUP_TOKEN_REISSUE_AFTER`` ago (several API processes starting together): that one
+    stays valid and this call returns ``IssuedSetupToken(None)``. Only its SHA-256 is stored;
+    the caller prints the value once and never logs it.
+    """
+    if identity.any_workspace_exists(db):
+        return None
+    now = now or _now()
+    token = secrets.token_urlsafe(32)
+    stored = identity.store_setup_token_hash(
+        db, hash_token(token), now, keep_unused_after=now - SETUP_TOKEN_REISSUE_AFTER
+    )
+    db.commit()
+    return IssuedSetupToken(token if stored else None)
+
+
+def setup_status(db: Session) -> None:
+    """Return when setup is open; 404 once any workspace exists (nothing to find)."""
+    if identity.any_workspace_exists(db):
+        raise NotFoundError()
+
+
+def complete_setup(
+    db: Session,
+    *,
+    token: str | None,
+    workspace_name: str,
+    workspace_slug: str,
+    admin_email: str,
+    admin_display_name: str,
+    admin_password: str,
+    client_ip: str,
+    throttle: LoginThrottle | None = None,
+    now: datetime | None = None,
+) -> LoginResult:
+    """Create the first workspace and its Admin, and sign the Admin in (one transaction).
+
+    404 once a workspace exists; 429 after too many wrong tokens (the throttle runs first, under
+    the key ``setup``); 403 ``invalid_setup_token`` for a missing, wrong or used token. The
+    token is claimed (single use) before anything is created.
+    """
+    now = now or _now()
+    throttle = throttle or LoginThrottle()
+    if identity.any_workspace_exists(db):
+        raise NotFoundError()
+    identity.purge_login_attempts(db, before=now - LOGIN_ATTEMPT_RETENTION)
+    db.commit()
+    _check_throttle(db, SETUP_THROTTLE_KEY, client_ip, throttle, now)
+
+    try:
+        with db.begin_nested():
+            if not token or not identity.claim_setup_token(db, hash_token(token), now):
+                raise InvalidSetupTokenError()
+            workspace = Workspace(
+                name=workspace_name,
+                slug=workspace_slug,
+                settings={"block_self_approval": True},
+            )
+            identity.add(db, workspace)
+            user = User(
+                email=admin_email,
+                display_name=admin_display_name,
+                password_hash=hash_password(admin_password),
+            )
+            identity.add(db, user)
+            identity.add(
+                db,
+                WorkspaceMember(workspace_id=workspace.id, user_id=user.id, role=Role.ADMIN.value),
+            )
+    except InvalidSetupTokenError:
+        if identity.any_workspace_exists(db):
+            # A concurrent setup won: it held the token's row lock and used it up. Not a wrong
+            # token, so no throttle failure; the same 404 as any setup after the first.
+            raise NotFoundError() from None
+        identity.add_login_attempt(
+            db, email=SETUP_THROTTLE_KEY, client_ip=client_ip, succeeded=False, at=now
+        )
+        db.commit()
+        logger.info("setup refused", reason="invalid_setup_token")
+        raise
+    except IntegrityError:
+        # A workspace slug or email taken between the check and the insert: someone else
+        # finished setup first. The savepoint rolled the claim back with it.
+        raise NotFoundError() from None
+
+    token_value = create_session(db, user.id, workspace.id, now=now)
+    record_audit(
+        db,
+        Actor.user(workspace.id, user.id),
+        "workspace.setup_completed",
+        AuditTarget("workspace", workspace.id),
+    )
+    db.commit()
+    return LoginResult(token_value, CurrentUser(user, workspace, Role.ADMIN))
 
 
 def _expired(session: UserSession, now: datetime) -> bool:
