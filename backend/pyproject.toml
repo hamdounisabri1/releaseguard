@@ -12,6 +12,7 @@ dependencies = [
     "psycopg[binary]>=3.2",
     "pydantic-settings>=2.16.3",
     "pyjwt[crypto]>=2.10",
+    "cryptography>=44",
     "sqlalchemy>=2.1",
     "structlog>=25.1",
     "tenacity>=9.1",
