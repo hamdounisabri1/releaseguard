@@ -673,6 +673,46 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/setup": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Create the first workspace and its Admin
+         * @description Public, once. Needs the one-time setup token the backend prints on its stderr at start. Creates the workspace, its Admin and a session (sets the `rg_session` cookie). A missing, wrong or used token is 403 `invalid_setup_token`; after 5 failures from one client IP in the throttle window it is 429 `too_many_attempts` with `Retry-After`. Once a workspace exists it is 404 `not_found`.
+         */
+        post: operations["complete_setup_api_v1_setup_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/setup/status": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Is first-run setup still open?
+         * @description Public. Returns `{setup_required: true}` while the instance has no workspace, and 404 `not_found` once one exists.
+         */
+        get: operations["setup_status_api_v1_setup_status_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/workspace": {
         parameters: {
             query?: never;
@@ -2164,6 +2204,34 @@ export interface components {
          * @enum {string}
          */
         SetupPullRequestStatus: "requested" | "opened" | "needs_permission" | "failed";
+        /**
+         * SetupRequest
+         * @description First-run setup (SCRUM-129). A missing token is accepted here and refused as 403 by the
+         *     service, so "no token" and "wrong token" look the same and are throttled the same.
+         */
+        SetupRequest: {
+            /** Admin Display Name */
+            admin_display_name: string;
+            /** Admin Email */
+            admin_email: string;
+            /** Admin Password */
+            admin_password: string;
+            /** Token */
+            token?: string | null;
+            /** Workspace Name */
+            workspace_name: string;
+            /** Workspace Slug */
+            workspace_slug: string;
+        };
+        /** SetupStatus */
+        SetupStatus: {
+            /**
+             * Setup Required
+             * @default true
+             * @constant
+             */
+            setup_required: true;
+        };
         /** UserOut */
         UserOut: {
             /** Display Name */
@@ -4902,6 +4970,115 @@ export interface operations {
                 };
             };
             /** @description Environment of another application (`environment_mismatch`), no current deployment (`nothing_to_roll_back`), or a release that isn't the current one and has no succeeded deployment here (`rollback_target_ineligible`, `details.reason` is `current` or `not_succeeded_here`). */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    complete_setup_api_v1_setup_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SetupRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MeResponse"];
+                };
+            };
+            /** @description Missing, wrong or used setup token (`invalid_setup_token`). */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Setup is already done. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Validation error. */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Too many failed attempts; retry after `Retry-After` seconds. */
+            429: {
+                headers: {
+                    /** @description Seconds until a new attempt is allowed. */
+                    "Retry-After"?: number;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    setup_status_api_v1_setup_status_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SetupStatus"];
+                };
+            };
+            /** @description Forbidden (role, or foreign `Origin`). */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Setup is already done. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Validation error. */
             422: {
                 headers: {
                     [name: string]: unknown;

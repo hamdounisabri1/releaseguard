@@ -1,12 +1,13 @@
 """ASGI entrypoint: ``uvicorn app.main:app``."""
 
 import asyncio
+import sys
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
-from sqlalchemy.exc import OperationalError
+from sqlalchemy.exc import DBAPIError, OperationalError, ProgrammingError
 from uvicorn.middleware.proxy_headers import ProxyHeadersMiddleware
 
 from app.api.health import router as health_router
@@ -19,7 +20,7 @@ from app.core.request_id import REQUEST_ID_HEADER, RequestIdMiddleware
 from app.core.security import OriginCheckMiddleware
 from app.db.session import create_db_engine, create_session_factory
 from app.schemas.errors import COMMON_ERROR_RESPONSES
-from app.services import instance_settings_service
+from app.services import auth_service, instance_settings_service
 
 API_VERSION = "0.1.0"
 
@@ -31,17 +32,68 @@ def _check_instance_settings(app: FastAPI) -> None:
         instance_settings_service.rotate(db, app.state.settings)
 
 
+def _announce_setup_token(app: FastAPI) -> None:
+    """While no workspace exists, make a fresh setup token and print it once (ADR-0009).
+
+    A single line on stderr, never through structlog (a `token` field is redacted there, and
+    log shippers keep logs): whoever runs the backend reads it from the console or the container
+    log. It replaces the previous token, so an old line can't open the instance.
+    """
+    with app.state.session_factory() as db:
+        issued = auth_service.ensure_setup_token(db)
+    if issued is None:
+        return
+    if issued.token is None:
+        # Another API process (several workers, or a restart moments ago) issued it: its banner
+        # holds the valid token, and printing a new one would make that line stale.
+        print(
+            "ReleaseGuard first-run setup: a token was issued by another API process less than "
+            "a minute ago; use the token on that process's banner line.",
+            file=sys.stderr,
+            flush=True,
+        )
+        return
+    print(f"ReleaseGuard first-run setup token: {issued.token}", file=sys.stderr, flush=True)
+    get_logger(__name__).warning("setup.token_issued", hint="read the setup token on stderr")
+
+
+def _startup(app: FastAPI) -> None:
+    _check_instance_settings(app)
+    _announce_setup_token(app)
+
+
+# A schema that isn't migrated yet: the tables the startup checks read don't exist.
+_UNDEFINED_TABLE = "42P01"
+
+
 @asynccontextmanager
 async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     # A wrong or missing SECRETS_ENCRYPTION_KEY with rows stored raises SecretsKeyError (fixed
-    # message, no values) and the API doesn't start. An unreachable database only warns: the app
-    # starts without one and /readyz reports it.
+    # message, no values) and the API doesn't start. An unreachable or unmigrated database only
+    # warns: the app starts without one and /readyz reports it, and every later read of the
+    # stored settings decrypts each row, so a wrong key still fails there. Any other database
+    # error stops startup with its class and SQLSTATE only: Postgres's message can echo values.
     try:
-        await asyncio.to_thread(_check_instance_settings, app)
-    except OperationalError:
-        get_logger(__name__).warning(
-            "instance_settings.check_skipped", reason="database_unreachable"
-        )
+        await asyncio.to_thread(_startup, app)
+    except DBAPIError as error:
+        sqlstate = getattr(error.orig, "sqlstate", None)
+        logger = get_logger(__name__)
+        if isinstance(error, OperationalError) or (
+            isinstance(error, ProgrammingError) and sqlstate == _UNDEFINED_TABLE
+        ):
+            logger.warning(
+                "startup.checks_skipped",
+                reason="database_unreachable"
+                if isinstance(error, OperationalError)
+                else "schema_not_migrated",
+                hint="no key check ran and no setup token was issued: restart the backend "
+                "once the database is reachable and migrated",
+            )
+        else:
+            logger.error("startup.failed", error_name=type(error.orig).__name__, sqlstate=sqlstate)
+            raise RuntimeError(
+                "startup checks failed with a database error (see the startup.failed log line)"
+            ) from None
     yield
 
 

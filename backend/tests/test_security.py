@@ -52,7 +52,13 @@ FOREIGN_ORIGIN = {"Origin": "https://evil.example"}
 ORIGIN = {"Origin": SITE_ORIGIN}
 
 # Routes that work without a session: login creates one, logout without one is a no-op.
-PUBLIC = {("POST", "/api/v1/auth/login"), ("POST", "/api/v1/auth/logout")}
+# The setup routes are public until the first workspace exists, then 404 (tests/test_setup.py).
+PUBLIC = {
+    ("POST", "/api/v1/auth/login"),
+    ("POST", "/api/v1/auth/logout"),
+    ("GET", "/api/v1/setup/status"),
+    ("POST", "/api/v1/setup"),
+}
 # Cookie-less endpoints authenticated by HMAC / OIDC instead (security.md). The session sweeps
 # skip them; test_cookieless_routes_refuse_a_request_without_their_credential covers them.
 CSRF_EXEMPT = {("POST", "/api/v1/github/webhooks"), ("POST", "/api/v1/releases/ci")}
@@ -63,6 +69,14 @@ NO_SESSION = PUBLIC | CSRF_EXEMPT
 BODIES: dict[tuple[str, str], dict[str, Any] | None] = {
     ("POST", "/api/v1/auth/login"): {"email": "nobody@example.com", "password": "x"},
     ("POST", "/api/v1/auth/logout"): None,
+    ("POST", "/api/v1/setup"): {
+        "token": "sweep",
+        "workspace_name": "Sweep",
+        "workspace_slug": "sweep",
+        "admin_email": "sweep-admin@example.com",
+        "admin_display_name": "Sweep Admin",
+        "admin_password": "sweep-password-123",
+    },
     ("POST", "/api/v1/applications"): {
         "name": "Sweep",
         "repository_owner": "octo",

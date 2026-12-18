@@ -1,9 +1,9 @@
 """Auth request and response bodies."""
 
 import uuid
-from typing import Annotated
+from typing import Annotated, Literal
 
-from pydantic import AfterValidator, BaseModel, ConfigDict, Field
+from pydantic import AfterValidator, BaseModel, ConfigDict, Field, StringConstraints
 
 from app.core.permissions import Role
 from app.services.auth_service import CurrentUser
@@ -26,6 +26,39 @@ class LoginRequest(BaseModel):
     email: Annotated[str, Field(max_length=4 * EMAIL_MAX_LENGTH), AfterValidator(_normalize_email)]
     # Capped so a huge body can't make argon2 hash megabytes.
     password: str = Field(min_length=1, max_length=1024)
+
+
+def _must_contain_at(value: str) -> str:
+    if "@" not in value:
+        raise ValueError("must be an email address")
+    return value
+
+
+class SetupRequest(BaseModel):
+    """First-run setup (SCRUM-129). A missing token is accepted here and refused as 403 by the
+    service, so "no token" and "wrong token" look the same and are throttled the same."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    token: str | None = Field(default=None, max_length=128)
+    workspace_name: Annotated[
+        str, StringConstraints(strip_whitespace=True, min_length=1, max_length=100)
+    ]
+    workspace_slug: str = Field(pattern=r"^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$")
+    admin_email: Annotated[
+        str,
+        Field(max_length=4 * EMAIL_MAX_LENGTH),
+        AfterValidator(_normalize_email),
+        AfterValidator(_must_contain_at),
+    ]
+    admin_display_name: Annotated[
+        str, StringConstraints(strip_whitespace=True, min_length=1, max_length=100)
+    ]
+    admin_password: str = Field(min_length=12, max_length=1024)
+
+
+class SetupStatus(BaseModel):
+    setup_required: Literal[True] = True
 
 
 class UserOut(BaseModel):

@@ -20,7 +20,7 @@ paths:
 - `environments.current_deployment_id` ↔ `deployments.environment_id` is a cycle: add that FK in a later step of the migration, nullable.
 - Foreign keys on every relationship. Never cascade-delete deployment, approval or audit history.
 - `releases.image_digest` is the artifact identity (`CHECK (image_digest ~ '^sha256:[0-9a-f]{64}$')`). Treat a release row as immutable after registration (except release notes).
-- **Non-tenant tables** have no `workspace_id` and say so in their docstring: `webhook_deliveries`, `login_attempts`, `jobs` (claims) and `instance_settings` (SCRUM-128, ADR-0009: the installation's own credentials, primary key = the allowlisted `name` (CHECK), `octet_length(nonce) = 12`, AES-256-GCM `ciphertext`; written only through `instance_settings_service`, which encrypts, never by hand).
+- **Non-tenant tables** have no `workspace_id` and say so in their docstring: `webhook_deliveries`, `login_attempts`, `setup_tokens` (SCRUM-129: one row, CHECK `id = 1`, only the SHA-256 of the first-run setup token), `jobs` (claims) and `instance_settings` (SCRUM-128, ADR-0009: the installation's own credentials, primary key = the allowlisted `name` (CHECK), `octet_length(nonce) = 12`, AES-256-GCM `ciphertext`; written only through `instance_settings_service`, which encrypts, never by hand).
 - Retention: only scheduled `health_checks` (14 days) and `done` jobs (7 days) are ever deleted, by the worker, plus `login_attempts` (24 h), purged on the login path.
 
 ## Migrations

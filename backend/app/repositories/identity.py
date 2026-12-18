@@ -8,10 +8,11 @@ import uuid
 from datetime import datetime
 from typing import Any
 
-from sqlalchemy import delete, func, select, update
+from sqlalchemy import delete, func, or_, select, update
+from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.orm import Session
 
-from app.models import LoginAttempt, User, UserSession, Workspace, WorkspaceMember
+from app.models import LoginAttempt, SetupToken, User, UserSession, Workspace, WorkspaceMember
 from app.models.enums import MembershipStatus, UserStatus
 
 
@@ -25,6 +26,47 @@ def get_user(db: Session, user_id: uuid.UUID) -> User | None:
 
 def get_workspace(db: Session, workspace_id: uuid.UUID) -> Workspace | None:
     return db.get(Workspace, workspace_id)
+
+
+def any_workspace_exists(db: Session) -> bool:
+    return db.scalar(select(Workspace.id).limit(1)) is not None
+
+
+def store_setup_token_hash(
+    db: Session, token_hash: bytes, now: datetime, *, keep_unused_after: datetime
+) -> bool:
+    """Replaces the one setup token (SCRUM-129): a new start invalidates the previous token.
+
+    An unused token created after ``keep_unused_after`` is kept (another API process just
+    issued it); returns whether ``token_hash`` was stored.
+    """
+    statement = insert(SetupToken).values(id=1, token_hash=token_hash, created_at=now)
+    stored = db.scalar(
+        statement.on_conflict_do_update(
+            index_elements=[SetupToken.id],
+            set_={"token_hash": token_hash, "created_at": now, "used_at": None},
+            where=or_(
+                SetupToken.used_at.is_not(None),
+                SetupToken.created_at <= keep_unused_after,
+            ),
+        ).returning(SetupToken.id)
+    )
+    return stored is not None
+
+
+def claim_setup_token(db: Session, token_hash: bytes, now: datetime) -> bool:
+    """Atomically uses up the setup token: ``True`` only for the current, unused one."""
+    claimed = db.scalar(
+        update(SetupToken)
+        .where(
+            SetupToken.id == 1,
+            SetupToken.token_hash == token_hash,
+            SetupToken.used_at.is_(None),
+        )
+        .values(used_at=now)
+        .returning(SetupToken.id)
+    )
+    return claimed is not None
 
 
 def get_workspace_by_slug(db: Session, slug: str) -> Workspace | None:
