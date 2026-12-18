@@ -22,6 +22,9 @@ UNSCOPED_REPOSITORIES = {
     # (run-name), and the deployment row names the workspace; the sweeps serve every workspace;
     # writes after the lookup use the scoped repositories.
     "app.repositories.run_tracking",
+    # `instance_settings` belongs to the installation (the GitHub App's credentials, the AI key),
+    # not to a workspace: it has no workspace_id (ADR-0009).
+    "app.repositories.instance_settings",
 }
 
 

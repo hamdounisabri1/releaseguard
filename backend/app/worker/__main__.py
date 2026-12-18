@@ -6,22 +6,34 @@ import asyncio
 import signal
 from contextlib import suppress
 
-from app.core.config import get_settings
+from sqlalchemy.orm import Session, sessionmaker
+
+from app.core.config import Settings, get_settings
 from app.core.logging import configure_logging
 from app.db.session import create_db_engine, create_session_factory
+from app.services import instance_settings_service
 from app.services.github_client import GitHubAppClient
 from app.worker.registry import build_registry
 from app.worker.runner import Worker, WorkerConfig
 from app.worker.sweeps import default_sweeps
 
 
+def _check_instance_settings(session_factory: sessionmaker[Session], settings: Settings) -> None:
+    with session_factory() as db:
+        instance_settings_service.check_key(db, settings)
+
+
 async def main() -> None:
     settings = get_settings()
     configure_logging(settings.log_level)
     engine = create_db_engine(settings.database_url)
+    session_factory = create_session_factory(engine)
+    # A wrong or missing SECRETS_ENCRYPTION_KEY with rows stored raises SecretsKeyError (fixed
+    # message, no values) and the worker doesn't start. The API process does the rotation.
+    await asyncio.to_thread(_check_instance_settings, session_factory, settings)
     github = GitHubAppClient.from_settings(settings)
     worker = Worker(
-        session=create_session_factory(engine),
+        session=session_factory,
         jobs=build_registry(settings, github),
         sweeps=default_sweeps(settings),
         config=WorkerConfig.from_settings(settings),

@@ -4,6 +4,8 @@ A missing or invalid required setting raises ``pydantic.ValidationError`` when `
 built, which happens when ``app.main`` is imported, so the API refuses to start.
 """
 
+import base64
+import binascii
 import ipaddress
 from functools import lru_cache
 from pathlib import Path
@@ -34,6 +36,19 @@ def _parse_origin(value: str) -> str:
             "and no path, query or credentials"
         )
     return origin
+
+
+def decode_encryption_key(value: str) -> bytes:
+    """A base64 (standard or URL-safe) string of exactly 32 bytes. The message never echoes it."""
+    message = "must be 32 random bytes in base64 (openssl rand -base64 32)"
+    text = value.strip().replace("-", "+").replace("_", "/")
+    try:
+        key = base64.b64decode(text + "=" * (-len(text) % 4), validate=True)
+    except (binascii.Error, ValueError):
+        raise ValueError(message) from None
+    if len(key) != 32:
+        raise ValueError(message)
+    return key
 
 
 class Settings(BaseSettings):
@@ -117,6 +132,11 @@ class Settings(BaseSettings):
     ai_model: str = Field(default="claude-opus-5-5", pattern=r"^[a-z0-9][a-z0-9.-]{0,99}$")
     ai_api_key: SecretStr | None = None
     ai_timeout_seconds: float = Field(default=120, ge=5, le=600)
+    # Key for the encrypted instance settings (ADR-0009): 32 random bytes, base64
+    # (`openssl rand -base64 32`). Unset: nothing is stored encrypted and env values are used.
+    # PREVIOUS is the key being rotated away from: accepted for decryption only.
+    secrets_encryption_key: SecretStr | None = None
+    secrets_encryption_key_previous: SecretStr | None = None
 
     @field_validator("site_origin")
     @classmethod
@@ -160,12 +180,35 @@ class Settings(BaseSettings):
         "github_app_client_secret",
         "github_webhook_secret",
         "ai_api_key",
+        "secrets_encryption_key",
+        "secrets_encryption_key_previous",
         mode="before",
     )
     @classmethod
     def _blank_is_unset(cls, value: object) -> object:
         # .env.example ships `GITHUB_APP_ID=` empty: that means "not configured", not an error.
         return None if isinstance(value, str) and not value.strip() else value
+
+    @field_validator("secrets_encryption_key", "secrets_encryption_key_previous")
+    @classmethod
+    def _validate_encryption_key(cls, value: SecretStr | None) -> SecretStr | None:
+        if value is not None:
+            decode_encryption_key(value.get_secret_value())
+        return value
+
+    @model_validator(mode="after")
+    def _previous_key_needs_a_different_current_key(self) -> Self:
+        current, previous = self.secrets_encryption_key, self.secrets_encryption_key_previous
+        if previous is not None and current is None:
+            raise ValueError("SECRETS_ENCRYPTION_KEY_PREVIOUS needs SECRETS_ENCRYPTION_KEY")
+        if (
+            previous is not None
+            and current is not None
+            and decode_encryption_key(previous.get_secret_value())
+            == decode_encryption_key(current.get_secret_value())
+        ):
+            raise ValueError("SECRETS_ENCRYPTION_KEY_PREVIOUS must differ from the current key")
+        return self
 
     @field_validator("log_level", mode="before")
     @classmethod
@@ -196,6 +239,15 @@ class Settings(BaseSettings):
                 "AI_TIMEOUT_SECONDS + 10 must not exceed 90% of WORKER_JOB_LEASE_SECONDS"
             )
         return self
+
+    @property
+    def secrets_encryption_keys(self) -> tuple[bytes | None, bytes | None]:
+        """The (current, previous) AES keys as raw bytes; each ``None`` when unset."""
+        current, previous = self.secrets_encryption_key, self.secrets_encryption_key_previous
+        return (
+            decode_encryption_key(current.get_secret_value()) if current is not None else None,
+            decode_encryption_key(previous.get_secret_value()) if previous is not None else None,
+        )
 
     @property
     def ai_enabled(self) -> bool:

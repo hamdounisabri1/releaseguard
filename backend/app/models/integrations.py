@@ -1,6 +1,7 @@
 """The GitHub App installation linked to a workspace, and idempotent webhook intake."""
 
 import uuid
+from enum import StrEnum
 from typing import Any
 
 from sqlalchemy import (
@@ -10,6 +11,7 @@ from sqlalchemy import (
     ForeignKey,
     ForeignKeyConstraint,
     Index,
+    LargeBinary,
     String,
     UniqueConstraint,
     text,
@@ -104,6 +106,38 @@ class InstallationRepository(Base):
     private: Mapped[bool] = mapped_column(Boolean)
     archived: Mapped[bool] = mapped_column(Boolean)
     synced_at: Mapped[Timestamp]
+
+
+class InstanceSettingName(StrEnum):
+    """The instance settings that may be stored encrypted (ADR-0009)."""
+
+    GITHUB_APP_ID = "github_app_id"
+    GITHUB_APP_SLUG = "github_app_slug"
+    GITHUB_APP_CLIENT_ID = "github_app_client_id"
+    GITHUB_APP_CLIENT_SECRET = "github_app_client_secret"  # noqa: S105 (a name, not a secret)
+    GITHUB_APP_PRIVATE_KEY = "github_app_private_key"
+    GITHUB_WEBHOOK_SECRET = "github_webhook_secret"  # noqa: S105
+    AI_API_KEY = "ai_api_key"
+
+
+class InstanceSetting(Base):
+    """One instance-level setting, AES-256-GCM encrypted (``app/core/crypto.py``).
+
+    Not a tenant table: it belongs to the installation, not a workspace. The API never returns
+    the value; ``name`` is the associated data of the ciphertext.
+    """
+
+    __tablename__ = "instance_settings"
+    __table_args__ = (
+        check_in("name", InstanceSettingName),
+        CheckConstraint("octet_length(nonce) = 12", name="nonce_length"),
+    )
+
+    name: Mapped[str] = mapped_column(String(64), primary_key=True)
+    key_id: Mapped[str] = mapped_column(String(16))
+    nonce: Mapped[bytes] = mapped_column(LargeBinary)
+    ciphertext: Mapped[bytes] = mapped_column(LargeBinary)
+    updated_at: Mapped[CreatedAt]
 
 
 class WebhookDelivery(Base):

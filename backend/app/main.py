@@ -1,7 +1,12 @@
 """ASGI entrypoint: ``uvicorn app.main:app``."""
 
+import asyncio
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
+
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
+from sqlalchemy.exc import OperationalError
 from uvicorn.middleware.proxy_headers import ProxyHeadersMiddleware
 
 from app.api.health import router as health_router
@@ -14,8 +19,30 @@ from app.core.request_id import REQUEST_ID_HEADER, RequestIdMiddleware
 from app.core.security import OriginCheckMiddleware
 from app.db.session import create_db_engine, create_session_factory
 from app.schemas.errors import COMMON_ERROR_RESPONSES
+from app.services import instance_settings_service
 
 API_VERSION = "0.1.0"
+
+
+def _check_instance_settings(app: FastAPI) -> None:
+    """Stored settings must be readable with the configured key; move rows off PREVIOUS."""
+    with app.state.session_factory() as db:
+        instance_settings_service.check_key(db, app.state.settings)
+        instance_settings_service.rotate(db, app.state.settings)
+
+
+@asynccontextmanager
+async def lifespan(app: FastAPI) -> AsyncIterator[None]:
+    # A wrong or missing SECRETS_ENCRYPTION_KEY with rows stored raises SecretsKeyError (fixed
+    # message, no values) and the API doesn't start. An unreachable database only warns: the app
+    # starts without one and /readyz reports it.
+    try:
+        await asyncio.to_thread(_check_instance_settings, app)
+    except OperationalError:
+        get_logger(__name__).warning(
+            "instance_settings.check_skipped", reason="database_unreachable"
+        )
+    yield
 
 
 def create_app(settings: Settings | None = None) -> FastAPI:
@@ -27,6 +54,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         description="Deployment approval and rollback manager.",
         # Documents the real error shape on every route (and replaces FastAPI's default 422).
         responses=COMMON_ERROR_RESPONSES,
+        lifespan=lifespan,
     )
     app.state.settings = settings
     # Lazy: nothing connects until the first query, so the app starts without a database

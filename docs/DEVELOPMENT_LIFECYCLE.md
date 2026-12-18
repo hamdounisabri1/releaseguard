@@ -755,6 +755,7 @@ Two infrastructure tables sit outside the diagram:
 - `environments.current_deployment_id` is the deployment whose artifact is live: it is set when a deployment **enters Verifying**. (It and `deployments.environment_id` form a cycle; create the FK after both tables, nullable.)
 - A health check belongs to an environment and, when one exists, to the environment's current deployment at check time.
 - Audit logs identify the workspace, the actor (user, system or CI) and enough context to explain the action later.
+- `instance_settings` (SCRUM-128, ADR-0009) is **not** a tenant table: it holds the installation's own GitHub App credentials and AI key, one row per allowlisted `name` (primary key) with `key_id`, a 12-byte `nonce` and the AES-256-GCM `ciphertext`; the `name` is the associated data, so a ciphertext can't be moved to another row. The key is `SECRETS_ENCRYPTION_KEY` (optional; the API never returns a value). A stored row with a missing or wrong key stops startup with an error that names no value (`app/core/crypto.py`, `app/services/instance_settings_service.py`).
 
 ### 7.3 Integrity, indexing and conventions
 - Foreign keys on every relationship; never cascade-delete deployment, decision, event or audit history.
@@ -1186,6 +1187,7 @@ docker compose -f infra/docker-compose.yml up -d --wait   # db + backend (migrat
 | `GITHUB_WEB_URL` | worker | GitHub's web host for the OAuth token exchange (default `https://github.com`) |
 | `GITHUB_APP_SLUG` | backend | The App's URL name (`github.com/apps/<slug>`); `GET /integrations/github/install-url` builds Settings → GitHub's **Connect** link from it. Not secret; empty means the page shows manual install steps |
 | `GITHUB_API_URL` | worker | GitHub REST base URL (default `https://api.github.com`). The worker runs the GitHub jobs only when `GITHUB_APP_ID` and `GITHUB_APP_PRIVATE_KEY_PATH` are both set; otherwise they wait in `pending` |
+| `SECRETS_ENCRYPTION_KEY`, `SECRETS_ENCRYPTION_KEY_PREVIOUS` | backend, worker | **Backend only; secret.** Optional. 32 random bytes in base64 (`openssl rand -base64 32`) that encrypt the `instance_settings` rows (AES-256-GCM, ADR-0009). Unset: nothing can be stored; with rows stored, an unset or wrong key stops startup with an error that prints no value. `_PREVIOUS` is the old key during a rotation (decrypt only, must differ from the current key). Back it up with `.env`: a lost key loses the stored secrets |
 | `GITHUB_OIDC_AUDIENCE` | backend | Expected `aud` of CI OIDC tokens (for example `releaseguard`); not secret. Unset: `POST /releases/ci` refuses every token (fails closed) |
 | `SITE_ORIGIN` | backend | The public origin (`https://<host>`) for the CSRF Origin check |
 | `WORKER_POLL_INTERVAL_SECONDS`, `WORKER_JOB_LEASE_SECONDS`, `WORKER_BACKOFF_BASE_SECONDS`, `WORKER_BACKOFF_MAX_SECONDS` | worker | Idle poll (1 s), job lease before another worker may re-run a crashed job (300 s), retry backoff base · 2^(attempt−1) capped (5 s, 600 s) |
