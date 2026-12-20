@@ -14,6 +14,7 @@ from app.services.ai.service import build_ai_service
 from app.services.github_client import GitHubAppClient
 from app.worker.handlers.ai import ai_analysis_spec, ai_release_notes_spec
 from app.worker.handlers.deployments import dispatch_spec, reconcile_spec, verify_spec
+from app.worker.handlers.github_app_manifest import convert_manifest_spec
 from app.worker.handlers.github_installation import verify_installation_spec
 from app.worker.handlers.github_repositories import sync_repositories_spec
 from app.worker.handlers.github_setup import open_setup_pr_spec, refresh_setup_pr_spec
@@ -30,6 +31,8 @@ def build_registry(settings: Settings, github: GitHubAppClient | None) -> dict[s
         JobKind.HEALTH_CHECK: scheduled_check_spec(
             allow_private=settings.health_check_allow_private
         ),
+        # The manifest conversion is how a GitHub App gets configured, so it needs none.
+        JobKind.CONVERT_GITHUB_APP_MANIFEST: convert_manifest_spec(settings),
     }
     ai = build_ai_service(settings)
     if ai.enabled:

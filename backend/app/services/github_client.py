@@ -26,7 +26,7 @@ import asyncio
 import re
 import time
 from collections.abc import Callable, Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any, Self
@@ -269,6 +269,96 @@ def _raise_for(response: httpx.Response) -> None:
     )
 
 
+_APP_SLUG = re.compile(r"^[a-z0-9](?:[a-z0-9-]{0,32}[a-z0-9])?$")
+_APP_CLIENT_ID = re.compile(r"^[A-Za-z0-9._-]{1,64}$")
+
+
+@dataclass(frozen=True)
+class AppCredentials:
+    """What GitHub returns when a manifest code is converted (SCRUM-143). The secrets are kept
+    out of ``repr`` so a log line or traceback can't print them.
+    """
+
+    id: int
+    slug: str
+    client_id: str
+    client_secret: str = field(repr=False)
+    webhook_secret: str | None = field(repr=False)
+    pem: str = field(repr=False)
+
+
+def _parse_app_credentials(body: object) -> AppCredentials:
+    """The converted App, or ``GitHubPermanentError`` (status 200: GitHub answered, but not
+    with an App we can use). Nothing from the body is put in the error.
+    """
+    if not isinstance(body, dict):
+        raise GitHubPermanentError(200)
+    app_id = body.get("id")
+    slug = body.get("slug")
+    client_id = body.get("client_id")
+    client_secret = body.get("client_secret")
+    webhook_secret = body.get("webhook_secret")
+    pem = body.get("pem")
+    if (
+        not isinstance(app_id, int)
+        or isinstance(app_id, bool)
+        or app_id < 1
+        or not isinstance(slug, str)
+        or _APP_SLUG.fullmatch(slug) is None
+        or not isinstance(client_id, str)
+        or _APP_CLIENT_ID.fullmatch(client_id) is None
+        or not isinstance(client_secret, str)
+        or not client_secret.strip()
+        or not (webhook_secret is None or (isinstance(webhook_secret, str) and webhook_secret))
+        or not isinstance(pem, str)
+        or not pem.lstrip().startswith("-----BEGIN")
+    ):
+        raise GitHubPermanentError(200)
+    return AppCredentials(
+        id=app_id,
+        slug=slug,
+        client_id=client_id,
+        client_secret=client_secret,
+        webhook_secret=webhook_secret,
+        pem=pem,
+    )
+
+
+async def convert_app_manifest(
+    code: str,
+    *,
+    base_url: str = DEFAULT_API_URL,
+    transport: httpx.AsyncBaseTransport | None = None,
+) -> AppCredentials:
+    """``POST /app-manifests/{code}/conversions``: trade the single-use manifest code for the
+    new App's credentials. The only GitHub call that carries no authentication (the code is the
+    credential), so it is its own function and never goes through ``GitHubAppClient``. Not
+    retried here: a retry after a lost answer would meet a spent code, and the job's own backoff
+    handles a transient failure. A 404/422 means the code is unknown, spent or expired.
+    """
+    try:
+        async with httpx.AsyncClient(
+            base_url=base_url,
+            transport=transport,
+            timeout=httpx.Timeout(10.0, connect=5.0),
+            follow_redirects=False,
+            headers={
+                "Accept": "application/vnd.github+json",
+                "X-GitHub-Api-Version": API_VERSION,
+                "User-Agent": "releaseguard",
+            },
+        ) as http:
+            response = await http.post(f"/app-manifests/{_segment(code)}/conversions")
+    except httpx.HTTPError:
+        raise GitHubTransientError(None) from None
+    _raise_for(response)
+    try:
+        body = response.json()
+    except ValueError:
+        raise GitHubPermanentError(response.status_code) from None
+    return _parse_app_credentials(body)
+
+
 class GitHubAppClient:
     def __init__(
         self,
@@ -311,12 +401,17 @@ class GitHubAppClient:
         its key file can't be read (e.g. a host path inside the compose worker container): the
         GitHub jobs then wait in ``pending`` instead of the worker crash-looping.
         """
-        if settings.github_app_id is None or settings.github_app_private_key_path is None:
+        if settings.github_app_id is None:
             return None
-        try:
-            private_key = Path(settings.github_app_private_key_path).read_text(encoding="utf-8")
-        except OSError as exc:
-            logger.error("GitHub App private key unreadable", error=type(exc).__name__)
+        if settings.github_app_private_key_path is not None:
+            try:
+                private_key = Path(settings.github_app_private_key_path).read_text(encoding="utf-8")
+            except OSError as exc:
+                logger.error("GitHub App private key unreadable", error=type(exc).__name__)
+                return None
+        elif settings.github_app_private_key is not None:
+            private_key = settings.github_app_private_key.get_secret_value()
+        else:
             return None
         secret = settings.github_app_client_secret
         return cls(

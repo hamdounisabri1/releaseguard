@@ -3,7 +3,7 @@
 import asyncio
 import sys
 from collections.abc import AsyncIterator
-from contextlib import asynccontextmanager
+from contextlib import asynccontextmanager, suppress
 
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
@@ -25,11 +25,41 @@ from app.services import auth_service, instance_settings_service
 API_VERSION = "0.1.0"
 
 
+SETTINGS_REFRESH_SECONDS = 15.0
+
+
 def _check_instance_settings(app: FastAPI) -> None:
     """Stored settings must be readable with the configured key; move rows off PREVIOUS."""
     with app.state.session_factory() as db:
-        instance_settings_service.check_key(db, app.state.settings)
-        instance_settings_service.rotate(db, app.state.settings)
+        instance_settings_service.check_key(db, app.state.env_settings)
+        instance_settings_service.rotate(db, app.state.env_settings)
+
+
+def _refresh_settings(app: FastAPI, *, force: bool = False) -> bool:
+    """Make ``app.state.settings`` the environment's plus the stored credentials (ADR-0009).
+
+    Only when the store changed since the last read (a GitHub App created from the manifest flow
+    is stored by the worker, SCRUM-143), so the API picks it up without a restart. Middleware,
+    made at startup, keeps the environment's values.
+    """
+    with app.state.session_factory() as db:
+        fingerprint = instance_settings_service.fingerprint(db)
+        if not force and fingerprint == app.state.settings_fingerprint:
+            return False
+        settings = instance_settings_service.effective_settings(db, app.state.env_settings)
+    app.state.settings = settings
+    app.state.settings_fingerprint = fingerprint
+    return True
+
+
+async def _refresh_settings_forever(app: FastAPI) -> None:
+    logger = get_logger(__name__)
+    while True:
+        await asyncio.sleep(SETTINGS_REFRESH_SECONDS)
+        try:
+            await asyncio.to_thread(_refresh_settings, app)
+        except Exception as exc:  # never stop the API over a refresh; class name only
+            logger.error("settings.refresh_failed", error=type(exc).__name__)
 
 
 def _announce_setup_token(app: FastAPI) -> None:
@@ -59,6 +89,7 @@ def _announce_setup_token(app: FastAPI) -> None:
 
 def _startup(app: FastAPI) -> None:
     _check_instance_settings(app)
+    _refresh_settings(app, force=True)
     _announce_setup_token(app)
 
 
@@ -94,7 +125,13 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
             raise RuntimeError(
                 "startup checks failed with a database error (see the startup.failed log line)"
             ) from None
-    yield
+    refresher = asyncio.create_task(_refresh_settings_forever(app))
+    try:
+        yield
+    finally:
+        refresher.cancel()
+        with suppress(asyncio.CancelledError):
+            await refresher
 
 
 def create_app(settings: Settings | None = None) -> FastAPI:
@@ -108,7 +145,11 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         responses=COMMON_ERROR_RESPONSES,
         lifespan=lifespan,
     )
+    # `settings` adds the credentials kept in instance_settings once the lifespan has read them;
+    # `env_settings` stays the environment's own (which App source is configured).
+    app.state.env_settings = settings
     app.state.settings = settings
+    app.state.settings_fingerprint = None
     # Lazy: nothing connects until the first query, so the app starts without a database
     # (/readyz reports it).
     app.state.engine = create_db_engine(settings.database_url)
