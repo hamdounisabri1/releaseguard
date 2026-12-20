@@ -288,8 +288,10 @@ Each Task carries its size in hours next to its key, *(1 h)*. Each sprint headin
 - [x] SCRUM-127 *(30 min)* ADR-0009: instance settings (GitHub App credentials, AI key) stored **encrypted in Postgres** with one `SECRETS_ENCRYPTION_KEY` from the env; env values win when set; key rotation; the one-time setup token. Updates `security.md` (App credentials no longer only in the env file)
 - [x] SCRUM-128 *(1.5 h)* Encrypted instance settings store: `instance_settings` (not a tenant table), AES-GCM with `SECRETS_ENCRYPTION_KEY`, read by the API and the worker, never returned by the API. Failure paths: a wrong or missing key with encrypted values stored stops startup with a clear error that prints no values
 - [x] SCRUM-129 *(1.5 h)* First-run setup API: while no workspace exists, a **setup token** is generated, stored as SHA-256 and printed once to the backend log; `GET /setup/status`; `POST /setup` (token required, throttled like login) creates the workspace and the first Admin and uses the token up in the same transaction; afterwards every setup route answers 404. Failure paths: a wrong, reused or missing token → 403, a second setup → 404, nothing written
-- [ ] SCRUM-130 *(2 h)* GitHub App **manifest flow**: Admin gets a manifest built from `SITE_ORIGIN` (webhook URL, setup URL, callback, permissions and events exactly as `security.md` allows, including ADR-0008's, OAuth during installation on) plus a single-use, session-bound state; GitHub's callback `code` is converted by a **worker job** (`POST /app-manifests/{code}/conversions`; the API never calls GitHub) and the App id, slug, client id and secret, webhook secret and private key are stored encrypted. Failure paths: replayed or foreign state → 403, expired code or failed conversion → shown on the page, an env-configured App → the flow is hidden
-- [ ] SCRUM-131 *(1 h)* Worker heartbeat + `GET /system/status` (Admin): worker last seen, migrations at head, GitHub App configured (from env or the store) and reachable, last valid webhook delivery, AI on or off. Failure paths: no heartbeat for 60 s → worker shown as down, with the command to start it
+- [ ] SCRUM-130 *(1.5 h)* GitHub App **manifest flow, API half**: Admin gets a manifest built from `SITE_ORIGIN` (webhook URL, setup URL, callback, permissions and events exactly as `security.md` allows, including ADR-0008's, OAuth during installation on) plus a single-use, session-bound state; the callback stores GitHub's `code` and queues the conversion job (the API never calls GitHub); `GET` shows the registration status. Failure paths: replayed or foreign state → 403, an App configured from env or the store → the flow is hidden and refused, no `SECRETS_ENCRYPTION_KEY` → refused
+- [ ] SCRUM-143 *(1.5 h)* Manifest **conversion job** (`POST /app-manifests/{code}/conversions`, worker) stores the App id, slug, client id and secret, webhook secret and private key encrypted; the API and worker use the stored credentials and reload them in process (no restart). Failure paths: expired code or failed conversion → registration `failed` with a reason, shown on the page; no key or an App configured meanwhile → failed before calling GitHub (split from SCRUM-130, 20 Dec)
+- [ ] SCRUM-131 *(1 h)* **Worker heartbeat** (every 15 s, its own task so a long job doesn't stall it) and GitHub reachability (app-JWT `GET /app` every 5 min) recorded in an instance-level table. Failure paths: GitHub 401 or timeout → unreachable with a reason code, no App → not configured, a heartbeat error never stops the worker
+- [ ] SCRUM-144 *(1 h)* `GET /system/status` (Admin): worker last seen, migrations at head, GitHub App configured (from env or the store) and reachable, last valid webhook delivery, AI on or off. Failure paths: no heartbeat for 60 s → worker shown as down, with the command to start it; non-Admin → 403 (split from SCRUM-131, 20 Dec)
 - [ ] SCRUM-132 *(1 h)* `setup.sh`: checks Docker and the Compose plugin, asks only for the domain (or `localhost`), writes `.env` from `.env.example` with random secrets (database password, `SECRETS_ENCRYPTION_KEY`), `chmod 600`, starts the stack and prints the setup URL and where the token is. Refuses to overwrite an existing `.env`. Blocked by SCRUM-94
 - [ ] SCRUM-133 *(1 h)* `/setup` page: setup token, workspace name, first Admin; then a "Create GitHub App" step (form post to GitHub with the manifest, for a personal account or an organization) with its status; empty, loading and error states
 - [ ] SCRUM-134 *(1 h)* Settings → System status page (Admin): the items from `GET /system/status`, each with what to do when it's red; on `localhost`, explains that GitHub can't reach the webhook and that the reconcile sweep keeps status moving
@@ -334,12 +336,12 @@ Jira project **`SCRUM`** is the only work tracker (one board sprint plus one Epi
 
 ### Today
 <!-- Claude rewrites this block in the first session of each day (jira-workflow.md §1), keys only, no prose. -->
-- **Date:** Fri 18 Dec 2026 (Sprint 6 started Thu 17 Dec)
-- **Today's Tasks:** SCRUM-127 → 128 → 129
-- **Done today:** SCRUM-127 · SCRUM-128 · SCRUM-129
+- **Date:** Sun 20 Dec 2026 (Sprint 6 started Thu 17 Dec)
+- **Today's Tasks:** SCRUM-130 → 143 → 131 → 144
+- **Done today:** none
 - **Carried over:** none
 - **Blocked:** none
-- **Next:** SCRUM-130 · SCRUM-131 · SCRUM-133
+- **Next:** SCRUM-133 · SCRUM-134 · SCRUM-93
 
 ### Labels
 | Group | Labels |
