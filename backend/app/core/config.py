@@ -100,6 +100,10 @@ class Settings(BaseSettings):
     # Path to the App's private key (.pem), outside the repository. The key itself never enters
     # the settings object.
     github_app_private_key_path: str | None = Field(default=None, min_length=1)
+    # The same key as a value (PEM text), for an App made by the manifest flow (SCRUM-143), whose
+    # key is kept encrypted in `instance_settings` and filled in here by `effective_settings`.
+    # The path wins when both are set. Never logged or returned.
+    github_app_private_key: SecretStr | None = None
     github_api_url: str = "https://api.github.com"
     # The App's OAuth client (worker only; SCRUM-113): the install callback's code is exchanged
     # with these for a user token, to check the Admin can access the installation. Either unset:
@@ -175,6 +179,7 @@ class Settings(BaseSettings):
     @field_validator(
         "github_app_id",
         "github_app_private_key_path",
+        "github_app_private_key",
         "github_app_slug",
         "github_app_client_id",
         "github_app_client_secret",

@@ -536,9 +536,11 @@ def test_the_worker_runs_github_jobs_only_with_a_configured_app() -> None:
 
     settings = Settings(site_origin="http://testserver", database_url="postgresql://x")
     # Jobs that need no GitHub access (verification, scheduled health checks) always run.
+    # The manifest conversion talks to GitHub with no App token, so it runs without an App too.
     assert set(build_registry(settings, None)) == {
         JobKind.VERIFY_DEPLOYMENT,
         JobKind.HEALTH_CHECK,
+        JobKind.CONVERT_GITHUB_APP_MANIFEST,
     }
     # Without the OAuth client, installation checks wait (they can't prove ownership).
     assert JobKind.VERIFY_GITHUB_INSTALLATION not in build_registry(
@@ -547,6 +549,7 @@ def test_the_worker_runs_github_jobs_only_with_a_configured_app() -> None:
     assert set(build_registry(settings, make_client())) == {
         JobKind.VERIFY_DEPLOYMENT,
         JobKind.HEALTH_CHECK,
+        JobKind.CONVERT_GITHUB_APP_MANIFEST,
         JobKind.VERIFY_GITHUB_INSTALLATION,
         JobKind.SYNC_GITHUB_REPOSITORIES,
         JobKind.OPEN_SETUP_PR,

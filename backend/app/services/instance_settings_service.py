@@ -8,6 +8,8 @@ Transactions: ``check_key`` and ``read_all`` only read; ``put`` never commits (t
 transaction); ``rotate`` commits its own work, since it runs at startup.
 """
 
+from datetime import datetime
+
 from pydantic import SecretStr
 from sqlalchemy.orm import Session
 
@@ -16,6 +18,7 @@ from app.core.crypto import Sealed, SecretBox, SecretsKeyError
 from app.core.logging import get_logger
 from app.models.integrations import InstanceSetting, InstanceSettingName
 from app.repositories import instance_settings as repo
+from app.services.github_client import AppCredentials
 
 logger = get_logger(__name__)
 
@@ -118,6 +121,40 @@ def put(db: Session, settings: Settings, values: dict[InstanceSettingName, str])
         )
 
 
+def store_github_app(db: Session, settings: Settings, credentials: AppCredentials) -> None:
+    """Store a manifest-made App's credentials (SCRUM-143), in the caller's transaction.
+
+    Six values (five when GitHub sent no webhook secret, e.g. an inactive local hook). Never
+    commits; ``SecretsKeyError('missing')`` without ``SECRETS_ENCRYPTION_KEY``.
+    """
+    values = {
+        InstanceSettingName.GITHUB_APP_ID: str(credentials.id),
+        InstanceSettingName.GITHUB_APP_SLUG: credentials.slug,
+        InstanceSettingName.GITHUB_APP_CLIENT_ID: credentials.client_id,
+        InstanceSettingName.GITHUB_APP_CLIENT_SECRET: credentials.client_secret,
+        InstanceSettingName.GITHUB_APP_PRIVATE_KEY: credentials.pem,
+    }
+    if credentials.webhook_secret is not None:
+        values[InstanceSettingName.GITHUB_WEBHOOK_SECRET] = credentials.webhook_secret
+    put(db, settings, values)
+
+
+def fingerprint(db: Session) -> tuple[int, datetime | None]:
+    """Cheap change marker of the stored settings (count, newest update); reads no value."""
+    return repo.fingerprint(db)
+
+
+# Every Settings field that belongs to one GitHub App (besides its id).
+_GITHUB_APP_FIELDS = (
+    "github_app_private_key_path",
+    "github_app_private_key",
+    "github_app_slug",
+    "github_app_client_id",
+    "github_app_client_secret",
+    "github_webhook_secret",
+)
+
+
 def effective_settings(db: Session, settings: Settings) -> Settings:
     """``settings`` with the stored values filling what the environment leaves unset."""
     stored = read_all(db, settings)
@@ -144,6 +181,18 @@ def effective_settings(db: Session, settings: Settings) -> Settings:
             update[field] = value
 
     fill("github_app_id", InstanceSettingName.GITHUB_APP_ID, int)
+    if "github_app_id" in update:
+        # The App itself comes from the store (the manifest flow): all of its fields do, so a
+        # leftover env key, slug, OAuth client or webhook secret of another App never mixes in.
+        settings = settings.model_copy(update=dict.fromkeys(_GITHUB_APP_FIELDS))
+    # The key is one setting with two spellings (a path or the PEM itself): stored text fills it
+    # only when the environment gave neither.
+    if settings.github_app_private_key_path is None:
+        fill(
+            "github_app_private_key",
+            InstanceSettingName.GITHUB_APP_PRIVATE_KEY,
+            SecretStr,
+        )
     fill("github_app_slug", InstanceSettingName.GITHUB_APP_SLUG)
     fill("github_app_client_id", InstanceSettingName.GITHUB_APP_CLIENT_ID)
     fill("github_app_client_secret", InstanceSettingName.GITHUB_APP_CLIENT_SECRET, SecretStr)

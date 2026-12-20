@@ -5,6 +5,7 @@ Unscoped on purpose: the table belongs to the installation, not a workspace (see
 """
 
 from collections.abc import Sequence
+from datetime import datetime
 
 from sqlalchemy import func, select
 from sqlalchemy.dialects.postgresql import insert
@@ -20,6 +21,15 @@ def list_all(db: Session) -> Sequence[InstanceSetting]:
         .order_by(InstanceSetting.name)
         .execution_options(populate_existing=True)
     ).all()
+
+
+def fingerprint(db: Session) -> tuple[int, datetime | None]:
+    """(row count, newest ``updated_at``): changes whenever a row is added or rewritten, so a
+    process can tell cheaply that the stored settings moved (no value is read or decrypted).
+    """
+    row = db.execute(select(func.count(InstanceSetting.name), func.max(InstanceSetting.updated_at)))
+    count, newest = row.one()
+    return int(count), newest
 
 
 def list_for_update(db: Session) -> Sequence[InstanceSetting]:

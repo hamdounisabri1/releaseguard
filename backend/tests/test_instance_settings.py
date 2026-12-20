@@ -205,6 +205,7 @@ def test_a_nonce_of_the_wrong_length_is_refused_by_the_database(db: Session) -> 
 def test_the_environment_wins_over_the_store_and_the_store_fills_the_rest(db: Session) -> None:
     base = make_settings(
         secrets_encryption_key=KEY_A,
+        github_app_id=99,
         github_app_slug="from-env",
         github_webhook_secret=SecretStr("env-webhook"),
     )
@@ -221,10 +222,10 @@ def test_the_environment_wins_over_the_store_and_the_store_fills_the_rest(db: Se
         },
     )
     effective = service.effective_settings(db, base)
+    assert effective.github_app_id == 99
     assert effective.github_app_slug == "from-env"
     assert effective.github_webhook_secret is not None
     assert effective.github_webhook_secret.get_secret_value() == "env-webhook"
-    assert effective.github_app_id == 4242
     assert effective.github_app_client_id == "Iv1.fixture"
     assert effective.github_app_client_secret is not None
     assert effective.github_app_client_secret.get_secret_value() == "store-client-secret"
@@ -232,8 +233,76 @@ def test_the_environment_wins_over_the_store_and_the_store_fills_the_rest(db: Se
     assert effective.ai_api_key.get_secret_value() == "sk-store"
     assert effective.ai_enabled
     # The original object is untouched, and secrets stay out of its repr.
-    assert base.github_app_id is None
+    assert base.github_app_client_secret is None
     assert "store-client-secret" not in repr(effective)
+
+
+def test_a_stored_app_takes_every_app_field_from_the_store(db: Session) -> None:
+    # Leftovers of another App in the env (no GITHUB_APP_ID) never mix with the stored App.
+    base = make_settings(
+        secrets_encryption_key=KEY_A,
+        github_app_private_key_path="/old/app.pem",
+        github_app_slug="old-app",
+        github_app_client_id="Iv1.old",
+        github_app_client_secret=SecretStr("old-client-secret"),
+        github_webhook_secret=SecretStr("old-webhook"),
+        ai_api_key=SecretStr("sk-env"),
+    )
+    service.put(
+        db,
+        base,
+        {
+            InstanceSettingName.GITHUB_APP_ID: "4242",
+            InstanceSettingName.GITHUB_APP_PRIVATE_KEY: "stored-pem",
+            InstanceSettingName.GITHUB_APP_SLUG: "new-app",
+            InstanceSettingName.GITHUB_APP_CLIENT_ID: "Iv1.new",
+            InstanceSettingName.GITHUB_APP_CLIENT_SECRET: "new-client-secret",
+        },
+    )
+    effective = service.effective_settings(db, base)
+    assert effective.github_app_id == 4242
+    assert effective.github_app_private_key_path is None
+    assert effective.github_app_private_key is not None
+    assert effective.github_app_private_key.get_secret_value() == "stored-pem"
+    assert effective.github_app_slug == "new-app"
+    assert effective.github_app_client_id == "Iv1.new"
+    assert effective.github_app_client_secret is not None
+    assert effective.github_app_client_secret.get_secret_value() == "new-client-secret"
+    # The stored App has no webhook secret: the old one is dropped, not reused.
+    assert effective.github_webhook_secret is None
+    # Settings outside the App keep the env-first rule.
+    assert effective.ai_api_key is not None
+    assert effective.ai_api_key.get_secret_value() == "sk-env"
+
+
+def test_the_stored_private_key_fills_in_only_when_no_key_or_path_is_set(db: Session) -> None:
+    base = make_settings(secrets_encryption_key=KEY_A)
+    service.put(db, base, {InstanceSettingName.GITHUB_APP_PRIVATE_KEY: "stored-pem"})
+    filled = service.effective_settings(db, base)
+    assert filled.github_app_private_key is not None
+    assert filled.github_app_private_key.get_secret_value() == "stored-pem"
+    assert "stored-pem" not in repr(filled)
+    with_env = make_settings(
+        secrets_encryption_key=KEY_A, github_app_private_key=SecretStr("env-pem")
+    )
+    kept = service.effective_settings(db, with_env)
+    assert kept.github_app_private_key is not None
+    assert kept.github_app_private_key.get_secret_value() == "env-pem"
+    with_path = make_settings(
+        secrets_encryption_key=KEY_A, github_app_private_key_path="/k/app.pem"
+    )
+    assert service.effective_settings(db, with_path).github_app_private_key is None
+
+
+def test_the_fingerprint_changes_when_a_setting_is_stored(db: Session) -> None:
+    settings = make_settings(secrets_encryption_key=KEY_A)
+    empty = service.fingerprint(db)
+    service.put(db, settings, {InstanceSettingName.GITHUB_APP_SLUG: "one"})
+    one = service.fingerprint(db)
+    assert one != empty
+    # (The test's transaction has one clock reading, so a second row stands in for a later edit.)
+    service.put(db, settings, {InstanceSettingName.GITHUB_APP_ID: "7"})
+    assert service.fingerprint(db) != one
 
 
 def test_a_malformed_stored_app_id_fails_without_echoing_it(db: Session) -> None:

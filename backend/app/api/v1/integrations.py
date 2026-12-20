@@ -65,7 +65,7 @@ def github_install_url(principal: Admin, request: Request) -> GitHubInstallUrlOu
 )
 def github_app_status(principal: Admin, db: DbSession, request: Request) -> GitHubAppStatusOut:
     available, source, latest = github_app_manifest_service.status(
-        db, principal, request.app.state.settings
+        db, principal, request.app.state.env_settings
     )
     return GitHubAppStatusOut(
         available=available,
@@ -95,7 +95,7 @@ def start_github_app_manifest(
     principal: Admin, db: DbSession, request: Request, body: ManifestStart | None = None
 ) -> ManifestStartOut:
     manifest, state, post_url, expires_at = github_app_manifest_service.start(
-        db, principal, request.app.state.settings, body.organization if body else None
+        db, principal, request.app.state.env_settings, body.organization if body else None
     )
     return ManifestStartOut(
         manifest=manifest, state=state, post_url=post_url, expires_at=expires_at
@@ -125,7 +125,7 @@ def github_app_callback(
     body: ManifestCallback, principal: Admin, db: DbSession, request: Request
 ) -> Response:
     github_app_manifest_service.complete_callback(
-        db, principal, request.app.state.settings, body.code, body.state
+        db, principal, request.app.state.env_settings, body.code, body.state
     )
     return Response(status_code=status.HTTP_202_ACCEPTED)
 

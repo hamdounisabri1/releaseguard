@@ -29,11 +29,15 @@ KEY = base64.b64encode(b"K" * 32).decode()
 CODE = "manifest-code-1"
 
 
+def _env(db_app: FastAPI, **update: Any) -> None:
+    """Change the environment's settings (the manifest routes read ``env_settings``)."""
+    db_app.state.env_settings = db_app.state.env_settings.model_copy(update=update)
+    db_app.state.settings = db_app.state.env_settings
+
+
 @pytest.fixture(autouse=True)
 def _configured(db_app: FastAPI) -> None:
-    db_app.state.settings = db_app.state.settings.model_copy(
-        update={"github_app_id": None, "secrets_encryption_key": SecretStr(KEY)}
-    )
+    _env(db_app, github_app_id=None, secrets_encryption_key=SecretStr(KEY))
 
 
 def _as(client: AsyncClient, db: Session, role: Role = Role.ADMIN) -> Any:
@@ -249,7 +253,7 @@ async def test_env_configured_app_refuses_start_and_callback_and_is_unavailable(
 ) -> None:
     _as(db_client, db)
     state = (await _start(db_client))["state"]
-    db_app.state.settings = db_app.state.settings.model_copy(update={"github_app_id": 123})
+    _env(db_app, github_app_id=123)
 
     status = await db_client.get(BASE)
     start = await db_client.post(f"{BASE}/manifest", headers=ORIGIN)
@@ -286,9 +290,7 @@ async def test_store_configured_app_refuses_start(
 async def test_start_without_an_encryption_key_is_409(
     db_client: AsyncClient, db: Session, db_app: FastAPI
 ) -> None:
-    db_app.state.settings = db_app.state.settings.model_copy(
-        update={"secrets_encryption_key": None}
-    )
+    _env(db_app, secrets_encryption_key=None)
     _as(db_client, db)
     before = table_counts(db)
 

@@ -139,9 +139,20 @@ If you run the compose stack, recreate the services after every `.env` change: `
 | The page stays on "Checking with GitHub" | The worker isn't verifying. Its log shows `GitHub App private key unreadable` (on compose, the key isn't in `~/.releaseguard`: set `GITHUB_APP_KEY_DIR` to its folder and recreate the worker), or a warning that `github.verify_installation` isn't registered (the client ID or secret is empty in the worker) |
 | "Couldn't be verified" | The installing user doesn't control the installation (see [Verify](#verify) step 4), or the code expired (more than 10 minutes on GitHub). Connect again |
 
-## Grant the setup pull request permissions (by hand until SCRUM-130)
+## Create the App from ReleaseGuard (manifest flow)
 
-An App created before ADR-0008 has the old permissions. Until the manifest flow requests them, change them by hand:
+An Admin can let ReleaseGuard register the App instead of the steps above (SCRUM-130, SCRUM-143, [ADR-0009](adr/0009-instance-settings-and-first-run-setup.md)). It needs `SECRETS_ENCRYPTION_KEY` and no App configured in `.env` or in the store.
+
+1. `POST /api/v1/integrations/github/app/manifest` returns the manifest (the permissions in the contract above, `workflow_run` only) and a one-time `state`. The browser posts the manifest to GitHub, you confirm, and GitHub redirects back with a `code`.
+2. `POST /api/v1/integrations/github/app/callback` claims the `state` and queues the `github.convert_app_manifest` job.
+3. The worker exchanges the `code` with GitHub (`POST /app-manifests/{code}/conversions`, the one GitHub call with no token), checks the answer, and stores the App id, slug, client id, client secret, private key and webhook secret **encrypted** in `instance_settings`, with the audit entry `github_app.created` (the app id and slug only). The registration (`GET /api/v1/integrations/github/app`) ends `succeeded`, or `failed` with `already_configured`, `encryption_key_missing`, `code_expired` or `conversion_failed`.
+4. The API and the worker re-read the store every 15 seconds, so the App is used without a restart. `.env` values still win over stored ones, and `GITHUB_APP_PRIVATE_KEY_PATH` wins over a stored key (the same `GITHUB_APP_PRIVATE_KEY` variable can hold the PEM itself).
+
+**Known limit:** GitHub's `code` is single use and valid for one hour. If the worker crashes, or the call times out, after GitHub accepted the conversion but before the credentials were committed, the retry gets 404 and the registration ends `failed` / `code_expired`. The App then exists on GitHub with credentials ReleaseGuard never saw: delete it in GitHub (Settings → Developer settings → GitHub Apps) and start the flow again. The job never sends a spent code twice for a finished registration.
+
+## Grant the setup pull request permissions (Apps created by hand)
+
+An App created before ADR-0008 has the old permissions (an App made by the manifest flow already has them). Change them by hand:
 
 Accept them only when you are about to open a setup pull request (SCRUM-119): only that job uses them, and they widen what a leaked key can do (keep the ADR-0008 mitigations in place).
 
