@@ -13,9 +13,9 @@ import pytest
 from sqlalchemy import Engine, delete, select, text
 from sqlalchemy.orm import Session, sessionmaker
 
-from app.models import Job
+from app.models import Job, WorkerHeartbeat
 from app.models.enums import JobStatus
-from app.repositories import job_queue
+from app.repositories import job_queue, system_status
 from app.schemas.jobs import JobKind, VerifyInstallationPayload
 from app.services.jobs import enqueue
 from app.worker.runner import (
@@ -296,6 +296,18 @@ async def test_retention_deletes_old_done_jobs_only(db: Session) -> None:
     assert db.get(Job, old_done) is None
     assert db.get(Job, new_done) is not None
     assert db.get(Job, old_dead) is not None
+
+
+async def test_retention_deletes_worker_heartbeats_not_seen_for_a_day(db: Session) -> None:
+    now = datetime.now(UTC)
+    for worker_id, seen in (("old", now - timedelta(days=2)), ("fresh", now)):
+        system_status.upsert_heartbeat(db, worker_id, started_at=seen, now=seen)
+
+    retention(db, now)
+
+    db.expire_all()
+    assert db.get(WorkerHeartbeat, "old") is None
+    assert db.get(WorkerHeartbeat, "fresh") is not None
 
 
 async def test_sweeps_run_on_their_interval_and_a_failure_does_not_stop_the_others(

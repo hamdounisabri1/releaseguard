@@ -108,6 +108,34 @@ async def test_a_network_error_is_transient(gh: respx.MockRouter) -> None:
         await make_client().get_run(INSTALLATION, owner="octo", repo="repo", run_id=5)
 
 
+async def test_ping_is_one_app_authenticated_call_that_answers_none(gh: respx.MockRouter) -> None:
+    route = gh.get("/app").mock(return_value=httpx.Response(200, json={"id": APP_ID}))
+
+    assert await make_client().ping() is None
+
+    assert route.call_count == 1
+    assert route.calls[0].request.headers["authorization"].startswith("Bearer ")
+
+
+@pytest.mark.parametrize("status", [401, 403, 503])
+async def test_ping_answers_a_reason_code_and_never_retries(
+    gh: respx.MockRouter, status: int
+) -> None:
+    route = gh.get("/app").mock(return_value=httpx.Response(status, json={"message": "ghs_x"}))
+
+    assert await make_client().ping() == f"http_{status}"
+
+    assert route.call_count == 1
+
+
+async def test_ping_tells_a_timeout_from_another_network_error(gh: respx.MockRouter) -> None:
+    gh.get("/app").mock(side_effect=httpx.ReadTimeout("slow"))
+    assert await make_client().ping() == "timeout"
+
+    gh.get("/app").mock(side_effect=httpx.ConnectError("refused"))
+    assert await make_client().ping() == "network"
+
+
 async def test_a_rate_limit_is_transient_and_other_refusals_are_permanent(
     gh: respx.MockRouter,
 ) -> None:

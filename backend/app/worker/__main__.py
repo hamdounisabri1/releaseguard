@@ -8,7 +8,9 @@ stored while the worker runs, so ``SettingsReloader`` re-reads the store every
 """
 
 import asyncio
+import os
 import signal
+import socket
 from contextlib import suppress
 from datetime import datetime
 
@@ -19,8 +21,9 @@ from app.core.logging import configure_logging, get_logger
 from app.db.session import create_db_engine, create_session_factory
 from app.services import instance_settings_service
 from app.services.github_client import GitHubAppClient
+from app.worker.heartbeat import Heartbeat, make_worker_id
 from app.worker.registry import build_registry
-from app.worker.runner import Worker, WorkerConfig, error_name
+from app.worker.runner import Worker, WorkerConfig, error_name, utc_now
 from app.worker.sweeps import default_sweeps
 
 logger = get_logger(__name__)
@@ -123,13 +126,24 @@ async def main() -> None:
         with suppress(NotImplementedError):
             loop.add_signal_handler(signum, stop.set)
     reload_task = asyncio.create_task(reloader.run(stop))
+    # Its own task, so a job that runs for minutes never delays a beat; it reads the CURRENT
+    # client each time, since the reload swaps it (SCRUM-131).
+    started_at = utc_now()
+    heartbeat = Heartbeat(
+        session=session_factory,
+        github=lambda: reloader.github,
+        worker_id=make_worker_id(socket.gethostname(), os.getpid(), started_at),
+        clock=utc_now,
+    )
+    heartbeat_task = asyncio.create_task(heartbeat.run(stop))
     try:
         await worker.run_forever(stop)
     finally:
         stop.set()
-        reload_task.cancel()
-        with suppress(asyncio.CancelledError):
-            await reload_task
+        for task in (reload_task, heartbeat_task):
+            task.cancel()
+            with suppress(asyncio.CancelledError):
+                await task
         await reloader.aclose()
         engine.dispose()
 

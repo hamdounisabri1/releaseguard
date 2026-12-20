@@ -28,6 +28,9 @@ UNSCOPED_REPOSITORIES = {
     # `github_app_registrations` is the installation's own App-creation attempt (manifest flow),
     # claimed by the session's state hash; it has no tenant data of its own.
     "app.repositories.github_app_registrations",
+    # `worker_heartbeats` is one row per worker process of the installation (SCRUM-131): no
+    # workspace_id, written by the worker and read by the system status endpoint.
+    "app.repositories.system_status",
 }
 
 

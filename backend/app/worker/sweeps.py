@@ -13,7 +13,7 @@ from sqlalchemy.orm import Session
 
 from app.core.config import Settings
 from app.core.logging import get_logger
-from app.repositories import job_queue, run_tracking
+from app.repositories import job_queue, run_tracking, system_status
 from app.schemas.jobs import DeploymentJobPayload, JobKind, RefreshSetupPullRequestPayload
 from app.services import deployment_service, health_check_service
 from app.services.jobs import enqueue
@@ -23,6 +23,7 @@ logger = get_logger(__name__)
 
 DONE_JOB_RETENTION = timedelta(days=7)
 SCHEDULED_CHECK_RETENTION = timedelta(days=14)
+HEARTBEAT_RETENTION = timedelta(days=1)
 RECONCILE_INTERVAL = timedelta(seconds=60)
 SETUP_PR_REFRESH_INTERVAL = timedelta(minutes=5)
 HEALTH_CHECKS_DUE_INTERVAL = timedelta(seconds=5)
@@ -30,9 +31,12 @@ HEALTH_CHECKS_DUE_INTERVAL = timedelta(seconds=5)
 
 def retention(db: Session, now: datetime) -> None:
     """Delete ``done`` jobs older than 7 days (dead jobs stay for inspection) and scheduled
-    health checks older than 14 days. Verification checks, deployment events and audit entries
-    are never deleted.
+    health checks older than 14 days, and worker heartbeats not seen for a day. Verification
+    checks, deployment events and audit entries are never deleted.
     """
+    beats = system_status.prune_heartbeats(db, before=now - HEARTBEAT_RETENTION)
+    if beats:
+        logger.info("retention purged worker heartbeats", count=beats)
     purged = job_queue.purge_done(db, before=now - DONE_JOB_RETENTION)
     if purged:
         logger.info("retention purged done jobs", count=purged)
