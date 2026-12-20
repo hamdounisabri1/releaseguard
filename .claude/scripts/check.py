@@ -201,7 +201,12 @@ def changed_lines(base: str, paths: list[str]) -> dict[str, list[str]]:
 # ---------- gate ----------
 
 AREAS = ["backend", "migrations", "api-types", "frontend", "tooling"]
-TOOLING_TESTS = [".claude/hooks", ".claude/scripts", ".claude/skills/project-progress/scripts"]
+TOOLING_TESTS = [
+    ".claude/hooks",
+    ".claude/scripts",
+    ".claude/skills/project-progress/scripts",
+    "infra/tests",
+]
 
 
 def areas_for(files: list[str]) -> list[str]:
