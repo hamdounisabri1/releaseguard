@@ -36,15 +36,16 @@ If `py -3 .claude/scripts/task.py status` finds a saved plan for the current bra
    - the expected review tier (`git-workflow.md`)
    - **last line, the literal start command** with this plan file's own path: `py -3 .claude/scripts/task.py start <keys> --branch <branch> --comment "<≤5-line plan>" --plan <path of this plan file>`
 
-   Then ExitPlanMode. The user approves with **"clear context"** (`showClearContextOnPlanAccept`), so the build runs without the planning reads.
+   Then ExitPlanMode. **The message just before it always ends with its own line: "Approve with **clear context**"** (`showClearContextOnPlanAccept`), so the build runs without the planning reads. Never skip that line; the user relies on it.
 
 ## Build loop (after approval, fully automatic)
 **Never stop, pause or check in mid-run.** No status messages between Tasks, no "shall I continue". The build loop and the Finish phase run as one go, from the first builder to the open PR and the Try-it block. The only stops:
 - the run is finished (pushed, PR open, CI watched, final message)
 - a very important question or a decision that is the user's to make (scope change, a blocker no retry can clear, a refused `start`)
+- the session still holds the planning reads (step 1)
 
 1. Run the start command from the plan's last line. It refuses when a blocker isn't Done, or when the plan is over the builder budget: that is a decision, so report it and stop. It saves the plan read-only in the git dir (never committed), with the key order and a sha256. **Never edit the saved plan.** A scope change needs the user's OK and goes in the PR body.
-   Then go straight on to step 2. If this session still holds planning reads (not approved with "clear context"), add one line to the final message: next time approve with "clear context" (an orchestrator that kept its planning context cost 8 to 17M tokens per run in Sprint 2). Don't stop for it.
+   **Then check the context.** Approved with "clear context" (the session holds only the approved plan): go straight on to step 2. **The session still holds the planning reads** (jira briefs, code or doc reads, earlier questions above the approval): **stop before the first builder.** Commit any edit of your own first (`git status --porcelain` must be empty), then tell the user, as the message's last line: "Run `/clear`, then `/bulk`: it resumes from the saved plan." `/bulk` with no arguments continues at `next` (§ No arguments). Why: an orchestrator that kept its planning context cost 8 to 17M tokens per run in Sprint 2, and on 2026-12-20 the old "add a line, don't stop" let a heavy session start building.
 2. For each key, in order, **one at a time** (they share one branch):
    1. Spawn `Agent(subagent_type="task-builder", description="Build <key>", prompt="Build <key> of the bulk run on <branch>. Run every command in the foreground with a time limit; no background commands.", effort=<the row's effort>)`, adding `model` only when the row names one other than `sonnet`.
    2. Wait for its completion notification. Don't poll it, and don't read its files or the diff. Keep its reply: its DoD line is evidence for `/dod-check`, and its **Try it** lines go into the PR and the final message.
