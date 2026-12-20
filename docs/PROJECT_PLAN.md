@@ -278,7 +278,7 @@ Each Task carries its size in hours next to its key, *(1 h)*. Each sprint headin
 **Goal:** the platform is deployed, anyone can run their own instance from a clone with one command and a browser wizard, and the end-to-end demo can be repeated.
 
 **DevOps**
-- [ ] SCRUM-93 *(45 min)* Multi-stage production Dockerfiles (backend, worker, frontend `output: standalone`), non-root users
+- [x] SCRUM-93 *(45 min)* Multi-stage production Dockerfiles (backend, worker, frontend `output: standalone`), non-root users
 - [ ] SCRUM-94 *(45 min)* Production `docker-compose.yml`: proxy (Caddy, automatic TLS, `/` → frontend and `/api` → backend on **one origin**), frontend, backend, worker, db (named volume, not exposed publicly)
 - [ ] SCRUM-96 *(1 h)* `release.yml`: build → **Trivy (fail on HIGH/CRITICAL)** → push to GHCR → SSH deploy (`compose pull`, `alembic upgrade head`, `up -d`) → smoke test `/healthz`
 - [ ] SCRUM-97 *(45 min)* `infra/scripts/backup.sh` (nightly `pg_dump`, retention, off-host copy) and `restore.sh`. **Run one restore test.**
@@ -338,7 +338,7 @@ Jira project **`SCRUM`** is the only work tracker (one board sprint plus one Epi
 <!-- Claude rewrites this block in the first session of each day (jira-workflow.md §1), keys only, no prose. -->
 - **Date:** Sun 20 Dec 2026 (Sprint 6 started Thu 17 Dec)
 - **Today's Tasks:** SCRUM-130 → 143 → 131 → 144
-- **Done today:** SCRUM-130 · SCRUM-143 · SCRUM-131 · SCRUM-144
+- **Done today:** SCRUM-130 · SCRUM-143 · SCRUM-131 · SCRUM-144 · SCRUM-93
 - **Carried over:** none
 - **Blocked:** none
 - **Next:** SCRUM-133 · SCRUM-134 · SCRUM-93
