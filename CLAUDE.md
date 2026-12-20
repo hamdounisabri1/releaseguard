@@ -31,6 +31,7 @@ docker compose -f infra/docker-compose.yml up -d db                # Postgres 17
 docker compose -f infra/docker-compose.yml up -d --wait            # db + backend (migrates + seeds, :8000) + worker + frontend (:3000); hot reload except the worker
 docker compose -f infra/docker-compose.yml up -d --force-recreate backend worker   # after editing .env (restart keeps the old values)
 docker compose -f infra/docker-compose.yml down                    # stop (add -v to drop the data volumes)
+docker compose --env-file .env -f infra/docker-compose.prod.yml up -d --build --wait   # production stack (SCRUM-94): Caddy on https://$SITE_DOMAIN, migrate one-shot, db internal only; .env chmod 600, ENV=production; health: curl -fsS https://$SITE_DOMAIN/healthz
 docker build -t releaseguard-backend backend && docker build -f worker/Dockerfile -t releaseguard-worker backend && docker build -t releaseguard-frontend frontend   # production images (SCRUM-93); CI scans them with Trivy in the `images` job
 
 # Backend (Python 3.12+, uv). Run from backend/; `uv run` uses the project venv.

@@ -1203,6 +1203,9 @@ docker compose -f infra/docker-compose.yml up -d --wait   # db + backend (migrat
 | `NEXT_PUBLIC_API_BASE_URL` | frontend | The only public variable (`/api/v1` behind Caddy) |
 | `LOGIN_MAX_FAILURES_PER_ACCOUNT`, `LOGIN_MAX_FAILURES_PER_IP`, `LOGIN_THROTTLE_WINDOW_SECONDS` | backend | Login throttling (defaults 5, 30, 900 s) |
 | `TRUSTED_PROXIES` | backend | Comma-separated IPs/CIDRs of the reverse proxy (Caddy) whose `X-Forwarded-For` gives the client IP. Empty: the socket peer is used. **Required in production** (a warning is logged without it). Never `*`; run uvicorn with `--no-proxy-headers` |
+| `SITE_DOMAIN` | production compose `proxy` | Host name Caddy serves and gets a certificate for (`localhost`: Caddy's local CA). Read by Compose interpolation, so run with `--env-file` (SCRUM-94) |
+| `BACKEND_IMAGE`, `WORKER_IMAGE`, `FRONTEND_IMAGE` | production compose | Image references, pinned by digest (`…@sha256:…`); unset, the images are built from the repo |
+| `RELEASEGUARD_ENV_FILE` | production compose | The env file the containers read (default `../.env`, required, `chmod 600`) |
 | `CORS_ORIGINS`, `LOG_LEVEL`, `ENV` | backend | `CORS_ORIGINS` is used only when `ENV=local` (frontend and API on different ports) |
 
 ### 14.7 Environments for ReleaseGuard itself

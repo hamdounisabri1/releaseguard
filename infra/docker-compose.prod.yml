@@ -1,0 +1,177 @@
+# Production stack (SCRUM-94): Caddy (automatic TLS) on one origin -> frontend (/) and backend
+# (/api, /healthz), plus the worker and Postgres. Not for development: see docker-compose.yml.
+#
+# Every command passes the env file twice: `--env-file` feeds Compose's own ${...} interpolation
+# (it does not read the root .env by itself) and RELEASEGUARD_ENV_FILE (default ../.env) feeds
+# the containers through env_file:
+#
+#   docker compose --env-file .env -f infra/docker-compose.prod.yml up -d --build --wait
+#
+# The env file holds the secrets: keep it chmod 600, owned by the deploy user. The proxy has NO
+# env_file, so no secret reaches Caddy; it only gets SITE_DOMAIN by interpolation, and the
+# database only gets POSTGRES_USER and POSTGRES_PASSWORD the same way.
+# `--build` is for images built from this checkout (the default tags). With the images pinned by
+# digest in the env file (BACKEND_IMAGE=ghcr.io/...@sha256:...), never build: run
+#   docker compose --env-file .env -f infra/docker-compose.prod.yml pull
+#   docker compose --env-file .env -f infra/docker-compose.prod.yml up -d --wait --no-build
+# so rolling ReleaseGuard itself back means changing the digest and running those two again.
+#
+# Networks: `edge` (proxy, backend, frontend; an ordinary bridge, so it also carries their
+# outbound traffic: ACME for Caddy, GitHub's OIDC keys for the backend), `internal` (db, migrate,
+# backend, worker; no route out) and `egress` (the worker's outbound calls). Proxy and backend
+# share only `edge`, so Caddy always reaches the backend from its fixed, trusted address.
+name: releaseguard-prod # never shares volumes with the dev stack (project `releaseguard`)
+
+services:
+  proxy:
+    image: caddy:2.10.2-alpine
+    restart: unless-stopped
+    ports:
+      - "80:80"
+      - "443:443"
+      - "443:443/udp"
+    environment:
+      # The only thing Caddy reads. A public name gets a Let's Encrypt certificate; `localhost`
+      # gets one from Caddy's local CA (browsers warn).
+      SITE_DOMAIN: ${SITE_DOMAIN:?set SITE_DOMAIN in the env file}
+    volumes:
+      - ./reverse-proxy/Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy-data:/data
+      - caddy-config:/config
+    networks:
+      edge:
+        # Fixed, so the backend's TRUSTED_PROXIES can name exactly this peer. Never add a second
+        # network shared with the backend: Caddy could then connect from an untrusted address.
+        ipv4_address: 172.30.0.10
+    depends_on:
+      backend:
+        condition: service_healthy
+      frontend:
+        condition: service_healthy
+
+  # One-shot: migrations only. Never the seed (it refuses ENV=production anyway).
+  migrate:
+    image: ${BACKEND_IMAGE:-releaseguard-backend:local}
+    build:
+      context: ../backend
+    command: ["alembic", "upgrade", "head"]
+    env_file:
+      - path: ${RELEASEGUARD_ENV_FILE:-../.env}
+        required: true
+    environment:
+      ENV: production
+    restart: "no"
+    networks:
+      - internal
+    depends_on:
+      db:
+        condition: service_healthy
+
+  backend:
+    image: ${BACKEND_IMAGE:-releaseguard-backend:local}
+    build:
+      context: ../backend
+    restart: unless-stopped
+    env_file:
+      - path: ${RELEASEGUARD_ENV_FILE:-../.env}
+        required: true
+    environment:
+      # These win over the env file: production, and only Caddy may set X-Forwarded-For.
+      ENV: production
+      TRUSTED_PROXIES: 172.30.0.10
+    networks:
+      # `edge` also carries the API's outbound call for GitHub's OIDC keys (POST /releases/ci).
+      # Only `edge` is shared with the proxy (see TRUSTED_PROXIES above).
+      - edge
+      - internal
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+      db:
+        condition: service_healthy
+    # The image's own HEALTHCHECK probes /healthz; restated so the stack doesn't depend on it.
+    healthcheck:
+      test:
+        - CMD
+        - python
+        - -c
+        - import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/healthz', timeout=3)
+      interval: 10s
+      timeout: 5s
+      retries: 12
+      start_period: 20s
+
+  worker:
+    image: ${WORKER_IMAGE:-releaseguard-worker:local}
+    build:
+      context: ../backend
+      dockerfile: ../worker/Dockerfile
+    restart: unless-stopped
+    env_file:
+      - path: ${RELEASEGUARD_ENV_FILE:-../.env}
+        required: true
+    environment:
+      ENV: production
+    networks:
+      - internal
+      - egress # GitHub, the AI provider and the health URLs
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+      db:
+        condition: service_healthy
+
+  frontend:
+    image: ${FRONTEND_IMAGE:-releaseguard-frontend:local}
+    build:
+      context: ../frontend
+    restart: unless-stopped
+    # No env_file: the browser-side API base is unset at build time (/api/v1, same origin).
+    networks:
+      - edge
+    healthcheck:
+      test:
+        - CMD
+        - node
+        - -e
+        - "fetch('http://127.0.0.1:3000/').then((r) => process.exit(r.status < 500 ? 0 : 1), () => process.exit(1))"
+      interval: 10s
+      timeout: 5s
+      retries: 12
+      start_period: 15s
+
+  # No `ports:`: reachable only from services on the internal network.
+  db:
+    image: postgres:17-alpine
+    restart: unless-stopped
+    # No env_file: Postgres gets only its own two values, never the application's secrets.
+    environment:
+      POSTGRES_DB: releaseguard
+      POSTGRES_USER: ${POSTGRES_USER:?set POSTGRES_USER in the env file}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?} # required; Compose names it when unset
+    volumes:
+      - db-data:/var/lib/postgresql/data
+    networks:
+      - internal
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U \"$${POSTGRES_USER:-postgres}\" -d releaseguard"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+networks:
+  edge:
+    ipam:
+      config:
+        - subnet: 172.30.0.0/24
+          # Dynamic addresses come from the upper half only, so no other container can take
+          # the proxy's fixed 172.30.0.10.
+          ip_range: 172.30.0.128/25
+  internal:
+    internal: true # no route out: the database can't reach, or be reached from, the internet
+  egress: {}
+
+volumes:
+  db-data:
+  caddy-data:
+  caddy-config:
