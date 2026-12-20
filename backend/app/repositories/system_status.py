@@ -1,4 +1,5 @@
-"""Data access for ``worker_heartbeats`` (SCRUM-131).
+"""Data access for ``worker_heartbeats`` (SCRUM-131) and the instance-level facts of
+``GET /system/status`` (SCRUM-144): the newest webhook delivery and the migration revision.
 
 Unscoped on purpose: a worker process belongs to the installation, not a workspace (see
 ``UNSCOPED_REPOSITORIES`` in ``tests/test_scoping.py``). Never commits.
@@ -6,11 +7,11 @@ Unscoped on purpose: a worker process belongs to the installation, not a workspa
 
 from datetime import datetime
 
-from sqlalchemy import delete, select, update
+from sqlalchemy import delete, func, select, text, update
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.orm import Session
 
-from app.models.integrations import WorkerHeartbeat
+from app.models.integrations import WebhookDelivery, WorkerHeartbeat
 
 
 def upsert_heartbeat(db: Session, worker_id: str, *, started_at: datetime, now: datetime) -> None:
@@ -45,6 +46,16 @@ def latest_heartbeat(db: Session) -> WorkerHeartbeat | None:
         .limit(1)
         .execution_options(populate_existing=True)
     ).first()
+
+
+def last_delivery_at(db: Session) -> datetime | None:
+    """When the newest webhook delivery was stored (each one passed the HMAC check)."""
+    return db.scalars(select(func.max(WebhookDelivery.received_at))).one()
+
+
+def current_revision(db: Session) -> str | None:
+    """The migration revision the database is at (``None`` when never migrated)."""
+    return db.execute(text("SELECT version_num FROM alembic_version")).scalar()
 
 
 def prune_heartbeats(db: Session, *, before: datetime) -> int:

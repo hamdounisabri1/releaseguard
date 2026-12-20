@@ -773,6 +773,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/system/status": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Worker, migrations, GitHub App, webhooks and AI status (Admin)
+         * @description Read from what the worker and the database recorded; the API never calls GitHub. The worker is `down` when it has not reported for 60 seconds, and the response carries the command to start it. Never returns a secret value or a URL.
+         */
+        get: operations["get_system_status_api_v1_system_status_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/workspace": {
         parameters: {
             query?: never;
@@ -969,6 +989,11 @@ export interface components {
          * @enum {string}
          */
         AISeverity: "low" | "medium" | "high" | "critical";
+        /** AIStatusOut */
+        AIStatusOut: {
+            /** Enabled */
+            enabled: boolean;
+        };
         /**
          * ActorType
          * @enum {string}
@@ -1626,6 +1651,27 @@ export interface components {
          * @enum {string}
          */
         GitHubAppRegistrationStatus: "awaiting_callback" | "converting" | "succeeded" | "failed";
+        /** GitHubAppStatusItemOut */
+        GitHubAppStatusItemOut: {
+            /**
+             * Checked At
+             * @description When the worker last checked GitHub.
+             */
+            checked_at: string | null;
+            /** Configured */
+            configured: boolean;
+            /**
+             * Reachability
+             * @description What the worker last recorded; `unknown` until it has checked.
+             * @enum {string}
+             */
+            reachability: "reachable" | "unreachable" | "not_configured" | "unknown";
+            /**
+             * Source
+             * @description Where the App's credentials come from; null when none is configured.
+             */
+            source: ("env" | "store") | null;
+        };
         /** GitHubAppStatusOut */
         GitHubAppStatusOut: {
             /**
@@ -1936,6 +1982,21 @@ export interface components {
             role: components["schemas"]["Role"];
             user: components["schemas"]["UserOut"];
             workspace: components["schemas"]["WorkspaceOut"];
+        };
+        /** MigrationsStatusOut */
+        MigrationsStatusOut: {
+            /** At Head */
+            at_head: boolean;
+            /**
+             * Current
+             * @description The revision the database is at.
+             */
+            current: string | null;
+            /**
+             * Head
+             * @description The newest revision this build ships.
+             */
+            head: string | null;
         };
         /**
          * OperationType
@@ -2384,6 +2445,14 @@ export interface components {
              */
             setup_required: true;
         };
+        /** SystemStatusOut */
+        SystemStatusOut: {
+            ai: components["schemas"]["AIStatusOut"];
+            github_app: components["schemas"]["GitHubAppStatusItemOut"];
+            migrations: components["schemas"]["MigrationsStatusOut"];
+            webhooks: components["schemas"]["WebhooksStatusOut"];
+            worker: components["schemas"]["WorkerStatusOut"];
+        };
         /** UserOut */
         UserOut: {
             /** Display Name */
@@ -2404,6 +2473,38 @@ export interface components {
         WebhookAck: {
             /** Outcome */
             outcome: string;
+        };
+        /** WebhooksStatusOut */
+        WebhooksStatusOut: {
+            /**
+             * Last Delivery At
+             * @description When the newest signed GitHub delivery arrived.
+             */
+            last_delivery_at: string | null;
+        };
+        /** WorkerStatusOut */
+        WorkerStatusOut: {
+            /**
+             * Dev Start Command
+             * @description How to start the worker from a source checkout.
+             */
+            dev_start_command: string;
+            /**
+             * Last Seen At
+             * @description The newest beat, null when none exists.
+             */
+            last_seen_at: string | null;
+            /**
+             * Start Command
+             * @description How to start the worker with Docker Compose.
+             */
+            start_command: string;
+            /**
+             * Status
+             * @description `down` when no worker ever reported or the last beat is over 60 s old.
+             * @enum {string}
+             */
+            status: "up" | "down";
         };
         /** WorkspaceDetailOut */
         WorkspaceDetailOut: {
@@ -5390,6 +5491,53 @@ export interface operations {
             };
             /** @description Setup is already done. */
             404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Validation error. */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    get_system_status_api_v1_system_status_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SystemStatusOut"];
+                };
+            };
+            /** @description Missing, invalid or expired session. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Only an Admin (`forbidden`). */
+            403: {
                 headers: {
                     [name: string]: unknown;
                 };
