@@ -64,6 +64,8 @@ CLAUDE.md       Instructions for Claude Code
 
 ## Getting started
 
+Install the production stack from a clone with one command: `./setup.sh --domain <host>` (or `./setup.sh` and answer `localhost`). It needs Docker with the Compose plugin; see [infra/README.md](infra/README.md#one-command-install).
+
 The backend skeleton and the frontend shell run locally (commands in [CLAUDE.md](CLAUDE.md#commands)). To work on the project with Claude Code, follow [Setup after cloning](docs/AI_TOOLING.md#setup-after-cloning): it covers the prerequisites, plugins, and the GitHub and Jira tokens (kept in your OS environment, never in the repo). Commands still marked `(planned)` there are verified as their Tasks land.
 
 ## Built with Claude Code

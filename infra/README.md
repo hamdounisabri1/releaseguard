@@ -23,6 +23,14 @@ Docker Compose, the reverse proxy and operations scripts for running ReleaseGuar
 - **After editing `.env`, recreate, don't restart:** `docker compose -f infra/docker-compose.yml up -d --force-recreate backend worker`. `env_file` is read when a container is created; `restart` keeps the old environment (SCRUM-138).
 - **GitHub App key (worker):** `GITHUB_APP_PRIVATE_KEY_PATH` in `.env` is a host path. The worker mounts its folder read-only at `/run/releaseguard` (`GITHUB_APP_KEY_DIR`, default `~/.releaseguard`; set it in the shell or `infra/.env`) and reads the same file name there. The backend needs no key (the API never calls GitHub). **On Linux, create the folder before the first `up`** (`mkdir -p ~/.releaseguard`): otherwise Docker creates it owned by root, and the key can't be moved in (`sudo chown "$USER" ~/.releaseguard` fixes it).
 
+## One-command install
+
+`./setup.sh [--domain <host>]` (repo root) checks Docker and the Compose plugin, asks only for the domain (default `localhost`), writes `.env` from `.env.example` with fresh random secrets (database password, `SECRETS_ENCRYPTION_KEY`, webhook secret; mode 600), starts the production stack below and prints `https://<domain>/setup` plus the command that shows the first-run setup token.
+
+- It refuses to overwrite an existing `.env`, and writes nothing when Docker or Compose is missing or the domain isn't a plain host name.
+- Back up `SECRETS_ENCRYPTION_KEY` with the `.env`: stored GitHub App credentials can't be read without it.
+- `--no-start` writes `.env` only. Tests: `uv run --no-project --with pytest pytest infra/tests`.
+
 ## Production stack
 
 [`docker-compose.prod.yml`](docker-compose.prod.yml) (project `releaseguard-prod`, so it never shares volumes with the dev stack): `proxy` (Caddy, automatic TLS, ports 80/443) → `frontend` and `backend`, plus `worker`, the one-shot `migrate` (`alembic upgrade head`; never the seed) and `db`.

@@ -31,6 +31,7 @@ docker compose -f infra/docker-compose.yml up -d db                # Postgres 17
 docker compose -f infra/docker-compose.yml up -d --wait            # db + backend (migrates + seeds, :8000) + worker + frontend (:3000); hot reload except the worker
 docker compose -f infra/docker-compose.yml up -d --force-recreate backend worker   # after editing .env (restart keeps the old values)
 docker compose -f infra/docker-compose.yml down                    # stop (add -v to drop the data volumes)
+./setup.sh [--domain d]   # one-command install from a clone (SCRUM-132): checks Docker, writes .env with random secrets (refuses an existing one), starts the stack, prints https://<d>/setup
 docker compose --env-file .env -f infra/docker-compose.prod.yml up -d --build --wait   # production stack (SCRUM-94): Caddy on https://$SITE_DOMAIN, migrate one-shot, db internal only; .env chmod 600, ENV=production; health: curl -fsS https://$SITE_DOMAIN/healthz
 docker build -t releaseguard-backend backend && docker build -f worker/Dockerfile -t releaseguard-worker backend && docker build -t releaseguard-frontend frontend   # production images (SCRUM-93); CI scans them with Trivy in the `images` job
 
@@ -54,7 +55,7 @@ pnpm test                                                     # Vitest unit test
 pnpm api:types                                                # regenerate types/api.ts from the running backend (OPENAPI_URL, or a file path argument)
 cd backend && uv run python -m app.scripts.export_openapi ../openapi.json   # OpenAPI document without a server (CI drift check)
 pnpm dlx shadcn@latest add <component>                        # new shadcn/ui primitive into components/ui/
-uv run --no-project --with pytest pytest .claude/hooks .claude/scripts .claude/skills/project-progress/scripts   # tests for the hooks, jira.py, task.py, check.py and the progress collector
+uv run --no-project --with pytest pytest .claude/hooks .claude/scripts .claude/skills/project-progress/scripts infra/tests   # tests for the hooks, jira.py, task.py, check.py, the progress collector and setup.sh
 py -3 .claude/skills/project-progress/scripts/collect.py      # facts for /project-progress as JSON (read-only; --no-network skips gh, --today YYYY-MM-DD)
 graphify update . && graphify path "<A>" "<B>"                # (Sprint 4+ only, maintenance.md §4) rebuild the code graph and trace how two things connect
 
