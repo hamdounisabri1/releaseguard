@@ -140,6 +140,58 @@ class InstanceSetting(Base):
     updated_at: Mapped[CreatedAt]
 
 
+class GitHubAppRegistrationStatus(StrEnum):
+    AWAITING_CALLBACK = "awaiting_callback"
+    CONVERTING = "converting"
+    SUCCEEDED = "succeeded"
+    FAILED = "failed"
+
+
+# At most one registration is being converted at a time (the worker owns it, SCRUM-143).
+APP_REGISTRATION_CONVERTING = "uq_github_app_registrations_converting"
+
+
+class GitHubAppRegistration(Base):
+    """One run of the GitHub App manifest flow (ADR-0009).
+
+    Not a tenant table: the App belongs to the installation. ``workspace_id`` only says whose
+    Admin started it (the owner of the job and the audit entries). ``state_hash`` is the
+    SHA-256 of the single-use ``state``, bound to ``session_id``; ``code`` is GitHub's one-hour
+    manifest code, kept only while ``converting`` and cleared on every outcome. Neither is ever
+    returned by the API.
+    """
+
+    __tablename__ = "github_app_registrations"
+    __table_args__ = (
+        check_in("status", GitHubAppRegistrationStatus),
+        CheckConstraint("code IS NULL OR status = 'converting'", name="code_only_converting"),
+        CheckConstraint(
+            "state_hash IS NULL OR octet_length(state_hash) = 32", name="state_hash_length"
+        ),
+        Index(
+            APP_REGISTRATION_CONVERTING,
+            "status",
+            unique=True,
+            postgresql_where=text("status = 'converting'"),
+        ),
+    )
+
+    id: Mapped[UuidPk]
+    workspace_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("workspaces.id"))
+    requested_by_user_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("users.id"))
+    session_id: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("sessions.id", ondelete="SET NULL")
+    )
+    status: Mapped[str] = mapped_column(String(20))
+    state_hash: Mapped[bytes | None] = mapped_column(LargeBinary)
+    state_expires_at: Mapped[Timestamp]
+    code: Mapped[str | None] = mapped_column(String(128))
+    failure_reason: Mapped[str | None] = mapped_column(String(50))
+    app_slug: Mapped[str | None] = mapped_column(String(100))
+    created_at: Mapped[CreatedAt]
+    updated_at: Mapped[CreatedAt]
+
+
 class WebhookDelivery(Base):
     """One received GitHub delivery. The primary key de-duplicates ``X-GitHub-Delivery``.
 

@@ -25,6 +25,9 @@ UNSCOPED_REPOSITORIES = {
     # `instance_settings` belongs to the installation (the GitHub App's credentials, the AI key),
     # not to a workspace: it has no workspace_id (ADR-0009).
     "app.repositories.instance_settings",
+    # `github_app_registrations` is the installation's own App-creation attempt (manifest flow),
+    # claimed by the session's state hash; it has no tenant data of its own.
+    "app.repositories.github_app_registrations",
 }
 
 

@@ -468,6 +468,66 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/integrations/github/app": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Whether the GitHub App can be created from here, and the last attempt (Admin)
+         * @description `available` is true when no App is configured (neither the environment nor the encrypted store) and `SECRETS_ENCRYPTION_KEY` is set. Never returns a credential, the manifest code or the state.
+         */
+        get: operations["github_app_status_api_v1_integrations_github_app_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/integrations/github/app/callback": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Hand GitHub's manifest code to the worker (Admin)
+         * @description Claims the state first, then queues the conversion; the worker exchanges the code and stores the App's credentials. Poll `GET /integrations/github/app`.
+         */
+        post: operations["github_app_callback_api_v1_integrations_github_app_callback_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/integrations/github/app/manifest": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Start creating the GitHub App from a manifest (Admin)
+         * @description Returns the manifest, a single-use `state` bound to this session (10 minutes) and the GitHub URL the page posts the manifest to. Writes no GitHub state itself.
+         */
+        post: operations["start_github_app_manifest_api_v1_integrations_github_app_manifest_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/integrations/github/callback": {
         parameters: {
             query?: never;
@@ -1562,6 +1622,26 @@ export interface components {
          */
         EventSource: "user" | "policy" | "webhook" | "worker";
         /**
+         * GitHubAppRegistrationStatus
+         * @enum {string}
+         */
+        GitHubAppRegistrationStatus: "awaiting_callback" | "converting" | "succeeded" | "failed";
+        /** GitHubAppStatusOut */
+        GitHubAppStatusOut: {
+            /**
+             * Available
+             * @description True when the manifest flow may start: no App is configured yet and `SECRETS_ENCRYPTION_KEY` is set.
+             */
+            available: boolean;
+            /** @description The latest manifest run, if any. */
+            registration: components["schemas"]["RegistrationOut"] | null;
+            /**
+             * Source
+             * @description Where the configured App's credentials come from, if any.
+             */
+            source: ("env" | "store") | null;
+        };
+        /**
          * GitHubInstallCallback
          * @description What GitHub's redirect after an install carries (``?code=…&installation_id=…&
          *     setup_action=…&state=…``, with "Request user authorization (OAuth) during installation" on);
@@ -1798,6 +1878,59 @@ export interface components {
             /** Password */
             password: string;
         };
+        /**
+         * ManifestCallback
+         * @description What GitHub's redirect after the manifest carries (``?code=…&state=…``).
+         */
+        ManifestCallback: {
+            /**
+             * Code
+             * @description GitHub's one-hour manifest code.
+             */
+            code: string;
+            /**
+             * State
+             * @description The state this session got from `POST /integrations/github/app/manifest`.
+             */
+            state: string;
+        };
+        /**
+         * ManifestStart
+         * @description Optional owner of the new App: a GitHub organization (default: the Admin's account).
+         */
+        ManifestStart: {
+            /**
+             * Organization
+             * @description A GitHub organization login that should own the App.
+             */
+            organization?: string | null;
+        };
+        /** ManifestStartOut */
+        ManifestStartOut: {
+            /**
+             * Expires At
+             * Format: date-time
+             * @description When the state stops being accepted.
+             */
+            expires_at: string;
+            /**
+             * Manifest
+             * @description The App manifest. The page posts it as the `manifest` form field to `post_url`.
+             */
+            manifest: {
+                [key: string]: unknown;
+            };
+            /**
+             * Post Url
+             * @description Where the page submits the manifest form on GitHub.
+             */
+            post_url: string;
+            /**
+             * State
+             * @description Single use, bound to this session, valid 10 minutes; the page appends it to `post_url` as `?state=` and GitHub returns it to the redirect URL.
+             */
+            state: string;
+        };
         /** MeResponse */
         MeResponse: {
             role: components["schemas"]["Role"];
@@ -1907,6 +2040,25 @@ export interface components {
             environment_id: string;
             /** Finished At */
             finished_at: string | null;
+        };
+        /** RegistrationOut */
+        RegistrationOut: {
+            /**
+             * App Slug
+             * @description The new App's slug once `succeeded`.
+             */
+            app_slug: string | null;
+            /**
+             * Failure Reason
+             * @description A reason code when `failed`.
+             */
+            failure_reason: string | null;
+            status: components["schemas"]["GitHubAppRegistrationStatus"];
+            /**
+             * Updated At
+             * Format: date-time
+             */
+            updated_at: string;
         };
         /**
          * ReleaseCiCreate
@@ -4220,6 +4372,173 @@ export interface operations {
             };
             /** @description Forbidden (role, or foreign `Origin`). */
             403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Validation error. */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    github_app_status_api_v1_integrations_github_app_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["GitHubAppStatusOut"];
+                };
+            };
+            /** @description Missing, invalid or expired session. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Forbidden (role, or foreign `Origin`). */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Validation error. */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    github_app_callback_api_v1_integrations_github_app_callback_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ManifestCallback"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            /** @description Missing, invalid or expired session. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description The state is missing, expired, used already or another session's (`invalid_manifest_state`); nothing is written. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description An App is configured meanwhile (`github_app_configured`) or a registration is being completed (`github_app_conversion_in_progress`). */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Validation error. */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    start_github_app_manifest_api_v1_integrations_github_app_manifest_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: {
+            content: {
+                "application/json": components["schemas"]["ManifestStart"] | null;
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ManifestStartOut"];
+                };
+            };
+            /** @description Missing, invalid or expired session. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Forbidden (role, or foreign `Origin`). */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description An App is already configured (`github_app_configured`), `SECRETS_ENCRYPTION_KEY` is unset (`secrets_key_missing`) or a registration is being completed (`github_app_conversion_in_progress`). */
+            409: {
                 headers: {
                     [name: string]: unknown;
                 };

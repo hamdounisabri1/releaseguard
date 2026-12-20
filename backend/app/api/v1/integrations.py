@@ -9,6 +9,13 @@ from app.api.deps import DbSession, require_capability
 from app.core.permissions import Capability
 from app.schemas.common import Page
 from app.schemas.errors import UNAUTHORIZED_RESPONSE, ErrorResponse
+from app.schemas.github_app_manifest import (
+    GitHubAppStatusOut,
+    ManifestCallback,
+    ManifestStart,
+    ManifestStartOut,
+    RegistrationOut,
+)
 from app.schemas.integrations import (
     GitHubInstallCallback,
     GitHubInstallStartOut,
@@ -17,7 +24,7 @@ from app.schemas.integrations import (
     IntegrationOut,
     RepositoryRefreshOut,
 )
-from app.services import integration_service
+from app.services import github_app_manifest_service, integration_service
 from app.services.auth_service import Principal
 
 router = APIRouter(prefix="/integrations", tags=["integrations"], responses=UNAUTHORIZED_RESPONSE)
@@ -47,6 +54,80 @@ def list_integrations(principal: Admin, db: DbSession) -> list[IntegrationOut]:
 def github_install_url(principal: Admin, request: Request) -> GitHubInstallUrlOut:
     slug = request.app.state.settings.github_app_slug
     return GitHubInstallUrlOut(url=integration_service.github_install_url(principal, slug))
+
+
+@router.get(
+    "/github/app",
+    summary="Whether the GitHub App can be created from here, and the last attempt (Admin)",
+    description="`available` is true when no App is configured (neither the environment nor "
+    "the encrypted store) and `SECRETS_ENCRYPTION_KEY` is set. Never returns a credential, "
+    "the manifest code or the state.",
+)
+def github_app_status(principal: Admin, db: DbSession, request: Request) -> GitHubAppStatusOut:
+    available, source, latest = github_app_manifest_service.status(
+        db, principal, request.app.state.settings
+    )
+    return GitHubAppStatusOut(
+        available=available,
+        source=source,
+        registration=RegistrationOut.model_validate(latest, from_attributes=True)
+        if latest
+        else None,
+    )
+
+
+@router.post(
+    "/github/app/manifest",
+    status_code=status.HTTP_201_CREATED,
+    responses={
+        409: {
+            "model": ErrorResponse,
+            "description": "An App is already configured (`github_app_configured`), "
+            "`SECRETS_ENCRYPTION_KEY` is unset (`secrets_key_missing`) or a registration is "
+            "being completed (`github_app_conversion_in_progress`).",
+        }
+    },
+    summary="Start creating the GitHub App from a manifest (Admin)",
+    description="Returns the manifest, a single-use `state` bound to this session (10 minutes) "
+    "and the GitHub URL the page posts the manifest to. Writes no GitHub state itself.",
+)
+def start_github_app_manifest(
+    principal: Admin, db: DbSession, request: Request, body: ManifestStart | None = None
+) -> ManifestStartOut:
+    manifest, state, post_url, expires_at = github_app_manifest_service.start(
+        db, principal, request.app.state.settings, body.organization if body else None
+    )
+    return ManifestStartOut(
+        manifest=manifest, state=state, post_url=post_url, expires_at=expires_at
+    )
+
+
+@router.post(
+    "/github/app/callback",
+    status_code=status.HTTP_202_ACCEPTED,
+    responses={
+        403: {
+            "model": ErrorResponse,
+            "description": "The state is missing, expired, used already or another session's "
+            "(`invalid_manifest_state`); nothing is written.",
+        },
+        409: {
+            "model": ErrorResponse,
+            "description": "An App is configured meanwhile (`github_app_configured`) or a "
+            "registration is being completed (`github_app_conversion_in_progress`).",
+        },
+    },
+    summary="Hand GitHub's manifest code to the worker (Admin)",
+    description="Claims the state first, then queues the conversion; the worker exchanges the "
+    "code and stores the App's credentials. Poll `GET /integrations/github/app`.",
+)
+def github_app_callback(
+    body: ManifestCallback, principal: Admin, db: DbSession, request: Request
+) -> Response:
+    github_app_manifest_service.complete_callback(
+        db, principal, request.app.state.settings, body.code, body.state
+    )
+    return Response(status_code=status.HTTP_202_ACCEPTED)
 
 
 @router.get(

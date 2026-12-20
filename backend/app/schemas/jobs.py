@@ -14,6 +14,8 @@ from pydantic import BaseModel, ConfigDict
 
 class JobKind(StrEnum):
     VERIFY_GITHUB_INSTALLATION = "github.verify_installation"
+    # Enqueued by the manifest callback (SCRUM-130); the worker converts the code (SCRUM-143).
+    CONVERT_GITHUB_APP_MANIFEST = "github.convert_app_manifest"
     # Enqueued when an installation turns active (and, from SCRUM-115, on a manual refresh).
     SYNC_GITHUB_REPOSITORIES = "github.sync_repositories"
     # Enqueued by ``deployment_service`` when a deployment enters Queued / Verifying.
@@ -40,6 +42,10 @@ class JobPayload(BaseModel):
 
 class VerifyInstallationPayload(JobPayload):
     integration_id: uuid.UUID
+
+
+class ConvertAppManifestPayload(JobPayload):
+    registration_id: uuid.UUID
 
 
 class SyncRepositoriesPayload(JobPayload):
