@@ -1,0 +1,26 @@
+# One origin (ADR-0007): / -> frontend, /api/* and /healthz -> backend. No path stripping and no
+# CORS. SITE_DOMAIN comes from the proxy service's environment (automatic TLS).
+{$SITE_DOMAIN} {
+	encode zstd gzip
+
+	# No framing (clickjacking on the approval UI), no MIME sniffing, no full URLs in Referer.
+	# HSTS is left out on purpose: the stack is also run on https://localhost, and a browser
+	# that stored HSTS for localhost would force https onto the dev stack (:3000, :8000).
+	header {
+		X-Frame-Options DENY
+		X-Content-Type-Options nosniff
+		Referrer-Policy strict-origin-when-cross-origin
+	}
+
+	handle /api/* {
+		reverse_proxy backend:8000
+	}
+
+	handle /healthz {
+		reverse_proxy backend:8000
+	}
+
+	handle {
+		reverse_proxy frontend:3000
+	}
+}

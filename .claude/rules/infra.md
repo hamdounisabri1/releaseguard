@@ -18,15 +18,15 @@ paths:
 
 ## Compose
 - `infra/docker-compose.yml` for local development (db, backend, frontend, worker).
-- Production Compose services: `proxy` (Caddy, automatic TLS) · `frontend` · `backend` · `worker` · `db`.
+- Production Compose (`infra/docker-compose.prod.yml`, SCRUM-94; run with `docker compose --env-file .env -f …`): `proxy` (Caddy, automatic TLS, no `env_file`, fixed address `172.30.0.10` = the backend's `TRUSTED_PROXIES`) · `frontend` · `backend` · `worker` · `migrate` (one-shot `alembic upgrade head`, never the seed) · `db` (named volume, no `ports`, only on the `internal: true` network).
 - Caddy serves **one origin**: `/` → frontend, `/api/*` → backend (including `/api/v1/github/webhooks` and `/api/v1/releases/ci`). No CORS in production (ADR-0007).
 - The worker needs outbound access to GitHub, the LLM provider and the TaskFlow health URLs. It needs no published port.
 - Postgres uses a **named volume** and is **never exposed publicly** (internal network only).
-- Pin production images by digest in `.env` (`BACKEND_IMAGE=ghcr.io/…@sha256:…`), so rolling back ReleaseGuard itself means changing the digest and running `docker compose up -d`.
+- Pin production images by digest in `.env` (`BACKEND_IMAGE=ghcr.io/…@sha256:…`), so rolling back ReleaseGuard itself means changing the digest and running `pull`, then `up -d --wait --no-build` (never `--build` with pinned images: it would build the checkout instead). In `docker-compose.prod.yml` the proxy and the backend share only the `edge` network (a second shared network lets Caddy connect from an address `TRUSTED_PROXIES` doesn't trust), and `db` gets only `POSTGRES_USER`/`POSTGRES_PASSWORD`, never the env file.
 - Give services healthchecks. The backend depends on db being healthy.
 
 ## VPS deploy
-- Deploy sequence: `docker compose pull` → `docker compose run --rm backend alembic upgrade head` → `docker compose up -d` → `curl -fsS https://<host>/healthz` (the backend serves `/healthz` and `/readyz` at its root, not under `/api/v1`; the proxy route is SCRUM-94's).
+- Deploy sequence: `docker compose pull` → `docker compose up -d --wait --no-build` (the `migrate` service runs `alembic upgrade head` first; the backend and worker wait for it) → `curl -fsS https://<host>/healthz` (the backend serves `/healthz` and `/readyz` at its root, not under `/api/v1`; Caddy routes `/healthz` to it). Always with `--env-file <env file> -f infra/docker-compose.prod.yml`.
 - The env file on the VPS is readable only by the deploy user (`chmod 600`).
 - TaskFlow environments run as separate Compose projects (`taskflow-dev`, `taskflow-staging`, `taskflow-prod`) if they share the VPS.
 - **TaskFlow deploy target** (taskflow repo `deploy/`, SCRUM-39): ports 8081/8082/8083 on the VPS, health URLs `http://<VPS_IP>:808x/health`. Each environment has **its own deploy key**, pinned in `authorized_keys` as `restrict,command="/opt/taskflow/bin/taskflow-deploy <environment>"`, so a key can only deploy a digest to its own environment. One shared key would let any workflow that can read the development secrets deploy production. The script, the compose file and `authorized_keys` are owned by root and installed by `deploy/install.sh`. The script never runs `compose up --wait` on health: an unhealthy release must deploy and be caught by ReleaseGuard's verification as `unhealthy`, not fail the run.

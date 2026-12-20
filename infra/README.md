@@ -8,6 +8,7 @@ Docker Compose, the reverse proxy and operations scripts for running ReleaseGuar
 | [`docker-compose.yml`](docker-compose.yml) | Local development stack: db (Postgres 17), backend, worker, frontend | SCRUM-32 (Sprint 1), worker SCRUM-41 |
 | Production images: [`backend/Dockerfile`](../backend/Dockerfile), [`worker/Dockerfile`](../worker/Dockerfile) (context `backend/`), [`frontend/Dockerfile`](../frontend/Dockerfile) | Multi-stage, pinned slim bases, non-root; scanned by Trivy in the `images` job of `ci.yml` (`.trivyignore.yaml` lists one false positive) | SCRUM-93 (Sprint 6) |
 | [`postgres/init/`](postgres/init/) | First-start SQL for the local db: creates `releaseguard_test` | SCRUM-32 (Sprint 1) |
+| [`docker-compose.prod.yml`](docker-compose.prod.yml) | Production stack: proxy (Caddy), frontend, backend, worker, migrate, db ([below](#production-stack)) | SCRUM-94 (Sprint 6) |
 | [`reverse-proxy/`](reverse-proxy/README.md) | Caddy: one origin, `/` → frontend, `/api` → backend, automatic TLS | SCRUM-94 (Sprint 6) |
 | [`scripts/`](scripts/README.md) | Backup, restore and deploy scripts | SCRUM-97 (Sprint 6) |
 
@@ -21,7 +22,26 @@ Docker Compose, the reverse proxy and operations scripts for running ReleaseGuar
 - The backend runs `alembic upgrade head` and the idempotent seed on every start. `DATABASE_URL` exists only in its start command's shell, so restart the service (`docker compose -f infra/docker-compose.yml restart backend`) rather than running those through `exec`.
 - **After editing `.env`, recreate, don't restart:** `docker compose -f infra/docker-compose.yml up -d --force-recreate backend worker`. `env_file` is read when a container is created; `restart` keeps the old environment (SCRUM-138).
 - **GitHub App key (worker):** `GITHUB_APP_PRIVATE_KEY_PATH` in `.env` is a host path. The worker mounts its folder read-only at `/run/releaseguard` (`GITHUB_APP_KEY_DIR`, default `~/.releaseguard`; set it in the shell or `infra/.env`) and reads the same file name there. The backend needs no key (the API never calls GitHub). **On Linux, create the folder before the first `up`** (`mkdir -p ~/.releaseguard`): otherwise Docker creates it owned by root, and the key can't be moved in (`sudo chown "$USER" ~/.releaseguard` fixes it).
-- The production stack (Caddy, built images pinned by digest, worker) is SCRUM-93/94.
+
+## Production stack
+
+[`docker-compose.prod.yml`](docker-compose.prod.yml) (project `releaseguard-prod`, so it never shares volumes with the dev stack): `proxy` (Caddy, automatic TLS, ports 80/443) → `frontend` and `backend`, plus `worker`, the one-shot `migrate` (`alembic upgrade head`; never the seed) and `db`.
+
+```bash
+# .env: chmod 600; ENV=production, SITE_DOMAIN, SITE_ORIGIN=https://<SITE_DOMAIN>, DATABASE_URL (host db), secrets
+docker compose --env-file .env -f infra/docker-compose.prod.yml up -d --build --wait
+curl -fsS https://<SITE_DOMAIN>/healthz
+# images pinned by digest (BACKEND_IMAGE etc. = ghcr.io/...@sha256:...): never build
+docker compose --env-file .env -f infra/docker-compose.prod.yml pull
+docker compose --env-file .env -f infra/docker-compose.prod.yml up -d --wait --no-build
+```
+
+- **Pass `--env-file` as well as having the file:** Compose's interpolation (`SITE_DOMAIN`, the image variables) doesn't read the repo-root `.env`; the containers read the same file through `env_file` (`RELEASEGUARD_ENV_FILE`, default `../.env`, required: a missing file stops `up`). Keep it `chmod 600`.
+- **One origin:** Caddy sends `/api/*` and `/healthz` to the backend and the rest to the frontend; no CORS. The proxy has no `env_file`, so no secret reaches it.
+- **`TRUSTED_PROXIES`:** the compose file sets it to `172.30.0.10`, Caddy's fixed address on the `edge` network (subnet `172.30.0.0/24`, dynamic addresses from `172.30.0.128/25` only), so only Caddy can set `X-Forwarded-For`. Proxy and backend share only `edge`: a second shared network would let Caddy connect from an untrusted address. Don't reuse that subnet elsewhere on the host.
+- **The database is never exposed:** `db` publishes no port and sits only on the `internal` network (`internal: true`, no route out). It gets only `POSTGRES_USER` and `POSTGRES_PASSWORD` (by interpolation), never the env file. `edge` is an ordinary bridge, so it carries the proxy's ACME and the backend's OIDC-key traffic; the worker reaches out through `egress`.
+- **Digest pinning:** set `BACKEND_IMAGE`, `WORKER_IMAGE` and `FRONTEND_IMAGE` to `...@sha256:...` in the env file (unset: images are built from the repo), then `pull` and `up -d --wait --no-build` (never `--build`, which would build the checkout instead). Rolling back ReleaseGuard itself means changing a digest and running those two again. This path is checked once SCRUM-96 publishes the images.
+- Volumes: `db-data`, `caddy-data` (certificates), `caddy-config`. `down -v` deletes the database: don't, in production.
 
 ## GitHub repository settings
 
