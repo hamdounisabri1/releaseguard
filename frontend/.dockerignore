@@ -1,0 +1,16 @@
+# Keep every .env file (NEXT_PUBLIC_API_BASE_URL must stay unset at build), dependencies and
+# build output out of the context (SCRUM-93).
+.env
+.env.*
+**/.env
+**/.env.*
+*.pem
+*.key
+**/*.pem
+**/*.key
+node_modules
+.next
+*.tsbuildinfo
+coverage
+Dockerfile
+.dockerignore

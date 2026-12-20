@@ -1,0 +1,14 @@
+# Trivy ignore list for the image scan in .github/workflows/ci.yml (SCRUM-93). Keep it minimal:
+# a vulnerability is fixed by upgrading the base image or the package, never listed here.
+#
+# False positive: the secret scanner matches the docstrings of the generated beta-agents modules
+# of the anthropic SDK ("Execution principal ... `{...}` when runs carry no customer-named
+# principal") as a GCP service account. They are documentation text, not credentials. Only this
+# one rule is ignored, and only inside the installed anthropic package (the generated module paths
+# move between SDK releases, so the whole package is named); every other secret finding still fails
+# the scan, and gitleaks scans our own source separately. Re-check this entry at each SDK upgrade.
+secrets:
+  - id: gcp-service-account
+    paths:
+      - "opt/venv/lib/python3.12/site-packages/anthropic/**"
+      - "/opt/venv/lib/python3.12/site-packages/anthropic/**"

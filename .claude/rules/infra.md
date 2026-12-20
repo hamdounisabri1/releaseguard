@@ -14,6 +14,7 @@ paths:
 - The backend runs `uvicorn … --no-proxy-headers`; production sets `TRUSTED_PROXIES` to Caddy's address or network (login throttling keys on the client IP, see `security.md`).
 - No secrets in images or build args. Configuration comes from environment variables at runtime.
 - Every image must pass Trivy with no HIGH/CRITICAL findings before it's pushed.
+- **Built (SCRUM-93):** `backend/Dockerfile` (uvicorn on 8000, `--no-proxy-headers`, healthcheck on `/healthz`), `worker/Dockerfile` (context `backend/`: `docker build -f worker/Dockerfile backend`; `python -m app.worker`, no port) and `frontend/Dockerfile` (Next `standalone`, port 3000). Python images build the `uv` environment (`uv sync --frozen --no-dev --no-editable`) in a builder stage and copy `/opt/venv` into `python:3.12.16-slim-trixie`; the frontend runtime has no npm, corepack or yarn. Runtime stages run `apt-get upgrade` (Debian security fixes), so only unfixable findings remain, which `--ignore-unfixed` skips. Users: uid 10001 (backend, worker), `node` (frontend). `.dockerignore` keeps `.env*`, keys and tests out, and `NEXT_PUBLIC_API_BASE_URL` stays unset at build (the browser uses `/api/v1`). The `images` job of `ci.yml` builds, checks `id -u` is not 0, and scans with Trivy (pinned binary, hard-coded `TRIVY_SHA256`; not a required check). `.trivyignore.yaml` holds one narrow false positive (the `gcp-service-account` secret rule matching `anthropic` SDK docstrings); fix a real finding by upgrading the base image or package, never by ignoring it.
 
 ## Compose
 - `infra/docker-compose.yml` for local development (db, backend, frontend, worker).
@@ -25,7 +26,7 @@ paths:
 - Give services healthchecks. The backend depends on db being healthy.
 
 ## VPS deploy
-- Deploy sequence: `docker compose pull` → `docker compose run --rm backend alembic upgrade head` → `docker compose up -d` → `curl -fsS https://<host>/api/v1/healthz`.
+- Deploy sequence: `docker compose pull` → `docker compose run --rm backend alembic upgrade head` → `docker compose up -d` → `curl -fsS https://<host>/healthz` (the backend serves `/healthz` and `/readyz` at its root, not under `/api/v1`; the proxy route is SCRUM-94's).
 - The env file on the VPS is readable only by the deploy user (`chmod 600`).
 - TaskFlow environments run as separate Compose projects (`taskflow-dev`, `taskflow-staging`, `taskflow-prod`) if they share the VPS.
 - **TaskFlow deploy target** (taskflow repo `deploy/`, SCRUM-39): ports 8081/8082/8083 on the VPS, health URLs `http://<VPS_IP>:808x/health`. Each environment has **its own deploy key**, pinned in `authorized_keys` as `restrict,command="/opt/taskflow/bin/taskflow-deploy <environment>"`, so a key can only deploy a digest to its own environment. One shared key would let any workflow that can read the development secrets deploy production. The script, the compose file and `authorized_keys` are owned by root and installed by `deploy/install.sh`. The script never runs `compose up --wait` on health: an unhealthy release must deploy and be caught by ReleaseGuard's verification as `unhealthy`, not fail the run.
