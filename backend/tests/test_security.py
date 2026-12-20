@@ -93,6 +93,11 @@ BODIES: dict[tuple[str, str], dict[str, Any] | None] = {
         "code": "sweep-code",
         "state": "S" * 43,
     },
+    ("POST", "/api/v1/integrations/github/app/manifest"): None,
+    ("POST", "/api/v1/integrations/github/app/callback"): {
+        "code": "sweep-manifest-code",
+        "state": "M" * 43,
+    },
     ("POST", "/api/v1/integrations/github/install-state"): None,
     ("POST", "/api/v1/integrations/github/repositories/refresh"): None,
     ("DELETE", "/api/v1/integrations/{integration_id}"): None,
