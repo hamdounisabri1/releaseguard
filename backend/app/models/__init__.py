@@ -13,7 +13,12 @@ from app.models.identity import (
     Workspace,
     WorkspaceMember,
 )
-from app.models.integrations import InstallationRepository, Integration, WebhookDelivery
+from app.models.integrations import (
+    InstallationRepository,
+    Integration,
+    WebhookDelivery,
+    WorkerHeartbeat,
+)
 from app.models.jobs import Job
 from app.models.releases import Release
 
@@ -37,6 +42,7 @@ __all__ = [
     "User",
     "UserSession",
     "WebhookDelivery",
+    "WorkerHeartbeat",
     "Workspace",
     "WorkspaceMember",
 ]

@@ -771,7 +771,8 @@ Two infrastructure tables sit outside the diagram:
 - **Transactions** wrap "decision + transition + dispatch job" and every other state change with the jobs it implies.
 - **All timestamps are stored in UTC** (`timestamptz`) and rendered in the user's local timezone.
 - **Idempotency:** webhook deliveries by `delivery_id`; deployment requests by `Idempotency-Key`; jobs by `dedupe_key`; CI release registration by `(application_id, version)` (same digest → 200, different digest → 409).
-- **Retention:** scheduled `health_checks` older than 14 days and `done` jobs older than 7 days are deleted by the worker; `login_attempts` older than 24 h are deleted on the login path (SCRUM-110). Nothing else is deleted.
+- `worker_heartbeats` (SCRUM-131, instance-level, no `workspace_id`) is one row per worker process: `worker_id` (`host:pid:start epoch`), `started_at`, `last_seen_at` (refreshed every 15 s by a task of its own, so a long job doesn't stop it), and `github_status` (`reachable` / `unreachable` / `not_configured`), `github_reason` (a code only: `http_401`, `http_503`, `timeout`, `network`, `error`) and `github_checked_at` from a `GET /app` check every 5 min (10 s timeout, no retry). A heartbeat error is logged by class name and never stops the worker. The status endpoint that reads it is SCRUM-144.
+- **Retention:** scheduled `health_checks` older than 14 days, `done` jobs older than 7 days and `worker_heartbeats` not seen for 1 day are deleted by the worker; `login_attempts` older than 24 h are deleted on the login path (SCRUM-110). Nothing else is deleted.
 
 > **Auditability principle:** never update a failed deployment to "successful" when a rollback happens. Keep the failure as history, create a **new** rollback deployment, and link the two. Records describe what actually happened.
 

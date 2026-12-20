@@ -192,6 +192,32 @@ class GitHubAppRegistration(Base):
     updated_at: Mapped[CreatedAt]
 
 
+class GitHubReachability(StrEnum):
+    REACHABLE = "reachable"
+    UNREACHABLE = "unreachable"
+    NOT_CONFIGURED = "not_configured"
+
+
+class WorkerHeartbeat(Base):
+    """One worker process's liveness and its last GitHub reachability check (SCRUM-131).
+
+    Not a tenant table: no ``workspace_id``, the worker belongs to the installation. The row
+    for ``worker_id`` (``<host>:<pid>``) is upserted every 15 s; ``github_reason`` is a code
+    (``http_401``, ``timeout``, ``network``), never exception text. Old rows are pruned by the
+    ``retention`` sweep.
+    """
+
+    __tablename__ = "worker_heartbeats"
+    __table_args__ = (check_in("github_status", GitHubReachability),)
+
+    worker_id: Mapped[str] = mapped_column(String(128), primary_key=True)
+    started_at: Mapped[Timestamp]
+    last_seen_at: Mapped[Timestamp]
+    github_status: Mapped[str | None] = mapped_column(String(20))
+    github_reason: Mapped[str | None] = mapped_column(String(50))
+    github_checked_at: Mapped[Timestamp | None]
+
+
 class WebhookDelivery(Base):
     """One received GitHub delivery. The primary key de-duplicates ``X-GitHub-Delivery``.
 

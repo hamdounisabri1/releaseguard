@@ -431,6 +431,24 @@ class GitHubAppClient:
     async def aclose(self) -> None:
         await self._http.aclose()
 
+    async def ping(self) -> str | None:
+        """One ``GET /app`` with the App JWT (SCRUM-131): ``None`` when GitHub answers and
+        accepts the App's key, else a reason code, never text: ``http_<status>``, ``timeout``
+        or ``network``. A single attempt with no retry, since the answer is the measurement; the
+        caller bounds the whole call. Needs no installation and no permission.
+        """
+        try:
+            response = await self._http.request(
+                "GET", "/app", headers={"Authorization": f"Bearer {self.app_jwt()}"}
+            )
+        except httpx.TimeoutException:
+            return "timeout"
+        except httpx.HTTPError:
+            return "network"
+        if response.status_code >= 400:
+            return f"http_{response.status_code}"
+        return None
+
     # --- authentication -----------------------------------------------------------------------
 
     def app_jwt(self) -> str:
