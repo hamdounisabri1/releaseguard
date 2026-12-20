@@ -39,13 +39,24 @@ describe("proxy matcher", () => {
   // Same pattern as `config.matcher`, compiled the way Next compiles a negative-lookahead matcher.
   const pattern = new RegExp(`^${config.matcher[0]}$`);
 
-  it.each(["/dashboard", "/login-help", "/loginx", "/icon.svgx", "/"])("checks %s", (path) => {
+  it.each([
+    "/dashboard",
+    "/login-help",
+    "/loginx",
+    "/icon.svgx",
+    "/",
+    "/setup/github-app",
+    "/setup-x",
+    "/setup/x",
+  ])("checks %s", (path) => {
     expect(pattern.test(path)).toBe(true);
   });
 
   it.each([
     "/login",
     "/login/",
+    "/setup",
+    "/setup/",
     "/_next/static/chunk.js",
     "/icon.svg",
     "/favicon.ico",

@@ -24,5 +24,8 @@ export const config = {
   // Every page except the login page, Next's assets and the icon. `/api` is the backend's
   // (Caddy routes it there in production), so it never reaches the proxy anyway.
   // Anchored, so `/login-help` or `/icon.svgx` still get the check.
-  matcher: ["/((?!login(?:/|$)|api/|_next/static/|_next/image|icon\\.svg$|favicon\\.ico$).*)"],
+  // `/setup` (exactly) is open: a fresh instance has no session. `/setup/github-app` needs one.
+  matcher: [
+    "/((?!login(?:/|$)|setup/?$|api/|_next/static/|_next/image|icon\\.svg$|favicon\\.ico$).*)",
+  ],
 };
