@@ -44,7 +44,11 @@ export const ROLE_CAPABILITIES: Readonly<Record<Role, ReadonlySet<Capability>>> 
   viewer: new Set<Capability>(EVERYONE),
 };
 
-/** Whether `role` may use `capability`; `false` while the role isn't known yet. */
+/** Whether `role` may use `capability`; `false` for a role not loaded yet or unknown here. */
 export function can(role: Role | undefined, capability: Capability): boolean {
-  return role !== undefined && ROLE_CAPABILITIES[role].has(capability);
+  return (
+    role !== undefined &&
+    Object.hasOwn(ROLE_CAPABILITIES, role) &&
+    ROLE_CAPABILITIES[role].has(capability)
+  );
 }

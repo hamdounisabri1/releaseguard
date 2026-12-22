@@ -1,7 +1,7 @@
 "use client";
 
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { CheckCircle2, Loader2, XCircle } from "lucide-react";
+import { CheckCircle2, Circle, Loader2, XCircle } from "lucide-react";
 import { useEffect, useState } from "react";
 
 import { Button } from "@/components/ui/button";
@@ -53,10 +53,17 @@ export function describeReason(error: string | null): string {
   return REASONS[error] ?? error.replaceAll("_", " ");
 }
 
+/** A check's outcome; one this build doesn't know is neither a pass nor a failure. */
+export function describeOutcome(outcome: string) {
+  if (outcome === "pass") return { label: "Passed", Icon: CheckCircle2, failed: false };
+  if (outcome === "blocked") return { label: "Blocked", Icon: XCircle, failed: true };
+  if (outcome === "fail") return { label: "Failed", Icon: XCircle, failed: true };
+  return { label: "Unknown", Icon: Circle, failed: false };
+}
+
 /** The last test result: icon and text, never color alone. */
 export function HealthTestResultLine({ result }: { result: HealthTestResult }) {
-  const pass = result.outcome === "pass";
-  const Icon = pass ? CheckCircle2 : XCircle;
+  const { label, Icon, failed } = describeOutcome(result.outcome);
   const details = [
     result.http_status !== null ? `status ${result.http_status}` : null,
     result.response_time_ms !== null ? `${result.response_time_ms} ms` : null,
@@ -64,14 +71,14 @@ export function HealthTestResultLine({ result }: { result: HealthTestResult }) {
   return (
     <p
       className="flex items-center gap-2 text-sm"
-      role={pass ? "status" : "alert"}
+      role={failed ? "alert" : "status"}
       data-testid="health-test-result"
     >
       <Icon className="size-4 shrink-0" aria-hidden />
       <span>
-        {pass ? "Passed" : result.outcome === "blocked" ? "Blocked" : "Failed"}
+        {label}
         {details.length > 0 ? ` (${details.join(", ")})` : ""}
-        {!pass && result.error ? `: ${describeReason(result.error)}` : ""}
+        {failed && result.error ? `: ${describeReason(result.error)}` : ""}
       </span>
     </p>
   );

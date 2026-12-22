@@ -72,7 +72,9 @@ const SETUP_MESSAGES: Record<string, string> = {
 };
 
 function setupMessage(code: string | null): string {
-  return (code && SETUP_MESSAGES[code]) || "The setup pull request couldn't be opened.";
+  return code && Object.hasOwn(SETUP_MESSAGES, code)
+    ? SETUP_MESSAGES[code]
+    : "The setup pull request couldn't be opened.";
 }
 
 function StepShell({
@@ -102,7 +104,7 @@ function StepShell({
         </span>
         {STEPS[index]}
         {done ? (
-          <span className="ml-auto inline-flex items-center gap-1 text-xs text-green-700">
+          <span className="ml-auto inline-flex items-center gap-1 text-xs text-emerald-600 dark:text-emerald-400">
             <CheckCircle2 aria-hidden="true" className="size-4" />
             Done
           </span>
@@ -383,6 +385,8 @@ export function ConnectWizard() {
         <StepShell index={0} current={current} done={githubDone} onOpen={open(0)}>
           {connection.isPending ? (
             <LoadingState label="Checking GitHub…" />
+          ) : connection.data === undefined ? (
+            <ApiErrorState error={connection.error} onRetry={() => void connection.refetch()} />
           ) : (
             <GithubStep done={githubDone} isAdmin={isAdmin} />
           )}
@@ -392,6 +396,9 @@ export function ConnectWizard() {
         </StepShell>
         <StepShell index={2} current={current} done={false} onOpen={open(2)}>
           {environments.isPending ? <LoadingState label="Loading environments…" /> : null}
+          {environments.isError && environments.data === undefined ? (
+            <ApiErrorState error={environments.error} onRetry={() => void environments.refetch()} />
+          ) : null}
           {environments.data ? (
             <ul className="flex flex-col gap-2 text-sm">
               {environments.data.map((env) => (

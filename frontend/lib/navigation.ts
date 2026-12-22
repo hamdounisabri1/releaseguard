@@ -1,9 +1,9 @@
 import {
   CheckCircle2,
   LayoutDashboard,
-  Layers,
   type LucideIcon,
   Package,
+  Rocket,
   ScrollText,
   Settings,
 } from "lucide-react";
@@ -18,8 +18,8 @@ export type NavItem = {
 export const mainNav: readonly NavItem[] = [
   { title: "Dashboard", href: "/dashboard", icon: LayoutDashboard },
   { title: "Applications", href: "/applications", icon: Package },
+  { title: "Deployments", href: "/deployments", icon: Rocket },
   { title: "Approvals", href: "/approvals", icon: CheckCircle2 },
-  { title: "Environments", href: "/environments", icon: Layers },
   { title: "Audit log", href: "/audit", icon: ScrollText },
   { title: "Settings", href: "/settings", icon: Settings },
 ];

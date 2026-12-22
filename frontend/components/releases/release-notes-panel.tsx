@@ -30,7 +30,9 @@ const UNAVAILABLE_REASONS: Record<string, string> = {
 };
 
 function unavailableReason(code: string | null): string {
-  return (code && UNAVAILABLE_REASONS[code]) || "No notes could be produced.";
+  return code && Object.hasOwn(UNAVAILABLE_REASONS, code)
+    ? UNAVAILABLE_REASONS[code]
+    : "No notes could be produced.";
 }
 
 function requestErrorMessage(error: unknown): string {

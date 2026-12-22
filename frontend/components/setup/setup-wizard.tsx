@@ -274,7 +274,10 @@ function RegistrationView({ app }: { app: NonNullable<ReturnType<typeof useAppSt
     return (
       <div className="flex flex-col gap-3">
         <p role="status" className="flex items-center gap-2 text-sm">
-          <CircleCheck aria-hidden="true" className="size-4 text-green-600" />
+          <CircleCheck
+            aria-hidden="true"
+            className="size-4 text-emerald-600 dark:text-emerald-400"
+          />
           {registration?.app_slug
             ? `GitHub App ${registration.app_slug} is ready.`
             : `A GitHub App is already configured (${app.source}).`}

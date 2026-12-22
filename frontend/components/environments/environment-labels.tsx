@@ -1,4 +1,5 @@
 import { Badge } from "@/components/ui/badge";
+import { labelFor } from "@/lib/labels";
 import type { Environment } from "@/services/applications";
 
 type EnvironmentType = Environment["environment_type"];
@@ -13,12 +14,17 @@ const TYPE_LABELS: Record<EnvironmentType, string> = {
 const TYPE_ORDER: Record<EnvironmentType, number> = { development: 0, staging: 1, production: 2 };
 
 export function environmentLabel(type: EnvironmentType): string {
-  return TYPE_LABELS[type];
+  return labelFor(TYPE_LABELS, type);
+}
+
+/** An unknown type sorts after the known ones (a finite rank, so two of them compare as equal). */
+function promotionRank(type: EnvironmentType): number {
+  return Object.hasOwn(TYPE_ORDER, type) ? TYPE_ORDER[type] : 99;
 }
 
 /** Development, staging, production: the order a release is promoted in. */
 export function byPromotionOrder(a: Environment, b: Environment): number {
-  return TYPE_ORDER[a.environment_type] - TYPE_ORDER[b.environment_type];
+  return promotionRank(a.environment_type) - promotionRank(b.environment_type);
 }
 
 const HEALTH: Record<HealthStatus, { label: string; className: string }> = {
@@ -40,7 +46,7 @@ const HEALTH: Record<HealthStatus, { label: string; className: string }> = {
  * a deployment can succeed while the environment is unhealthy (frontend.md).
  */
 export function HealthBadge({ status }: { status: HealthStatus }) {
-  const { label, className } = HEALTH[status];
+  const { label, className } = Object.hasOwn(HEALTH, status) ? HEALTH[status] : HEALTH.unknown;
   return (
     <Badge variant="outline" className={className}>
       <span className="sr-only">Health: </span>

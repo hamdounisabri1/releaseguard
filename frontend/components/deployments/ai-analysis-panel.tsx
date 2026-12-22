@@ -10,6 +10,7 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { formatDateTime } from "@/lib/format";
+import { labelFor } from "@/lib/labels";
 import { can } from "@/lib/permissions";
 import {
   type AIReport,
@@ -52,7 +53,9 @@ const UNAVAILABLE_REASONS: Record<string, string> = {
 };
 
 function unavailableReason(code: string | null): string {
-  return (code && UNAVAILABLE_REASONS[code]) || "No analysis could be produced.";
+  return code && Object.hasOwn(UNAVAILABLE_REASONS, code)
+    ? UNAVAILABLE_REASONS[code]
+    : "No analysis could be produced.";
 }
 
 function retryErrorMessage(error: unknown): string {
@@ -95,13 +98,13 @@ function Report({ report }: { report: AIReport }) {
       <dl className="flex flex-wrap gap-x-6 gap-y-2">
         <div className="flex flex-col gap-0.5">
           <dt className="text-xs text-muted-foreground">Category</dt>
-          <dd>{report.category ? CATEGORY_LABELS[report.category] : "Unknown"}</dd>
+          <dd>{report.category ? labelFor(CATEGORY_LABELS, report.category) : "Unknown"}</dd>
         </div>
         <div className="flex flex-col gap-0.5">
           <dt className="text-xs text-muted-foreground">Severity</dt>
           <dd>
             <Badge variant="secondary">
-              {report.severity ? SEVERITY_LABELS[report.severity] : "Unknown"}
+              {report.severity ? labelFor(SEVERITY_LABELS, report.severity) : "Unknown"}
             </Badge>
           </dd>
         </div>

@@ -9,6 +9,7 @@ import { connectStepHref, type ConnectStep } from "@/components/applications/con
 import { environmentLabel } from "@/components/environments/environment-labels";
 import { HealthTest } from "@/components/environments/health-test";
 import { Button } from "@/components/ui/button";
+import { labelFor } from "@/lib/labels";
 import { can, type Capability } from "@/lib/permissions";
 import { meQueryOptions } from "@/services/auth";
 import { applicationEnvironmentsQueryOptions } from "@/services/applications";
@@ -65,7 +66,8 @@ type DoIt =
   | { capability: Capability; kind: "tab"; label: string; tab: string; ask: string }
   | { capability: Capability; kind: "health"; ask: string };
 
-function doItFor(item: ConnectionItem, applicationId: string): DoIt {
+/** `null` for an item this build doesn't know: it still shows its detail, Check and guide. */
+function doItFor(item: ConnectionItem, applicationId: string): DoIt | null {
   const wizard = (slug: ConnectStep) => connectStepHref(applicationId, slug);
   switch (item.key) {
     case "github_app":
@@ -115,6 +117,8 @@ function doItFor(item: ConnectionItem, applicationId: string): DoIt {
         kind: "health",
         ask: "Ask an Admin to set the health URL.",
       };
+    default:
+      return null;
   }
 }
 
@@ -123,7 +127,9 @@ export type CheckResult = ConnectionItem["status"] | "error";
 
 export function StatusIcon({ status }: { status: ConnectionItem["status"] }) {
   if (status === "done") {
-    return <CheckCircle2 aria-hidden="true" className="size-5 text-green-600" />;
+    return (
+      <CheckCircle2 aria-hidden="true" className="size-5 text-emerald-600 dark:text-emerald-400" />
+    );
   }
   if (status === "failed") {
     return <XCircle aria-hidden="true" className="size-5 text-red-600" />;
@@ -136,7 +142,7 @@ export function itemLabel(item: ConnectionItem): string {
   const env = item.environment_type
     ? ` · ${environmentLabel(item.environment_type as Parameters<typeof environmentLabel>[0])}`
     : "";
-  return `${LABELS[item.key]}${env}`;
+  return `${labelFor(LABELS, item.key)}${env}`;
 }
 
 function HealthAction({ item, applicationId }: { item: ConnectionItem; applicationId: string }) {
@@ -189,8 +195,8 @@ export function ChecklistItem({
   const { data: me } = useQuery(meQueryOptions);
   const [checking, setChecking] = useState(false);
   const doIt = doItFor(item, applicationId);
-  const allowed = can(me?.role, doIt.capability);
-  const steps = HOW_TO[item.key];
+  const allowed = doIt !== null && can(me?.role, doIt.capability);
+  const steps = Object.hasOwn(HOW_TO, item.key) ? HOW_TO[item.key] : [];
 
   const body = (
     <>
@@ -207,7 +213,9 @@ export function ChecklistItem({
       <div className="flex min-w-0 flex-1 flex-col gap-2">
         <p className="text-sm font-medium">
           {itemLabel(item)}{" "}
-          <span className="font-normal text-muted-foreground">{STATUS_TEXT[item.status]}</span>
+          <span className="font-normal text-muted-foreground">
+            {labelFor(STATUS_TEXT, item.status)}
+          </span>
         </p>
         {item.status === "failed" ? (
           <div role="alert" className="flex flex-col gap-1 rounded-md border border-red-600/40 p-2">
@@ -216,16 +224,18 @@ export function ChecklistItem({
         ) : (
           body
         )}
-        <div className="text-sm">
-          <p className="font-medium">How to do it</p>
-          <ol className="list-decimal pl-5 text-muted-foreground">
-            {steps.map((step) => (
-              <li key={step}>{step}</li>
-            ))}
-          </ol>
-        </div>
+        {steps.length > 0 ? (
+          <div className="text-sm">
+            <p className="font-medium">How to do it</p>
+            <ol className="list-decimal pl-5 text-muted-foreground">
+              {steps.map((step) => (
+                <li key={step}>{step}</li>
+              ))}
+            </ol>
+          </div>
+        ) : null}
         <div className="flex flex-wrap items-center gap-2">
-          {allowed ? (
+          {doIt === null ? null : allowed ? (
             doIt.kind === "link" ? (
               <Button asChild size="sm">
                 <Link href={doIt.href}>{doIt.label}</Link>
