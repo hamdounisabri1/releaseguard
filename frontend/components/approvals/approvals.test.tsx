@@ -3,6 +3,7 @@ import { cleanup, fireEvent, screen, waitFor } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { ApprovalsInbox } from "@/components/approvals/approvals-inbox";
+import { formatDateTime, formatDateTimeZone } from "@/lib/format";
 import type { ApprovalItem } from "@/services/approvals";
 import { errorReply, meReply, renderWithClient, requestsTo, stubApi } from "@/test-utils/api-stub";
 
@@ -110,6 +111,18 @@ describe("ApprovalsInbox", () => {
     renderWithClient(<ApprovalsInbox />);
     fireEvent.click(await screen.findByRole("button", { name: "Approve" }));
     expect((await screen.findByRole("alert")).textContent).toContain("own request");
+  });
+
+  it("shows the expiry in local time with its zone", async () => {
+    const expiry = "2999-01-01T00:00:00Z";
+    stubApi({
+      "GET /api/v1/auth/me": meReply("viewer"),
+      "GET /api/v1/approvals": page([item({ approval_expires_at: expiry })]),
+    });
+    renderWithClient(<ApprovalsInbox />);
+    const time = await screen.findByText(formatDateTimeZone(expiry));
+    expect(time.getAttribute("datetime")).toBe(expiry);
+    expect(screen.queryByText(formatDateTime(expiry))).toBeNull();
   });
 
   it("marks a request past its expiry as Expired, without buttons", async () => {

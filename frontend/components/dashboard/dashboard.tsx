@@ -19,7 +19,7 @@ import {
   TableHeader,
   TableRow,
 } from "@/components/ui/table";
-import { formatDateTime } from "@/lib/format";
+import { formatDateTime, formatDateTimeZone } from "@/lib/format";
 import {
   DASHBOARD_RANGES,
   dashboardQueryOptions,
@@ -302,7 +302,8 @@ function Pending({ items, total }: { items: DashboardSummary["pending"]; total: 
             </Link>
             <span className="text-muted-foreground">
               Requested by {item.requested_by_name ?? "Policy"} · {item.approvals} of{" "}
-              {item.min_approvals} approvals · expires {formatDateTime(item.approval_expires_at)}
+              {item.min_approvals} approvals · expires{" "}
+              {formatDateTimeZone(item.approval_expires_at)}
             </span>
           </li>
         ))}
