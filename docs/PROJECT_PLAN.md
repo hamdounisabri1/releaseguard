@@ -297,7 +297,7 @@ Each Task carries its size in hours next to its key, *(1 h)*. Each sprint headin
 - [x] SCRUM-134 *(1 h)* Settings → System status page (Admin): the items from `GET /system/status`, each with what to do when it's red; on `localhost`, explains that GitHub can't reach the webhook and that the reconcile sweep keeps status moving
 - [ ] SCRUM-135 *(1 h)* Integration: setup token (valid, wrong, reused, after setup), manifest state (replay, other session), conversion failure, settings decrypt with a wrong key, heartbeat stale → down; GitHub mocked with `respx`
 - [ ] SCRUM-136 *(45 min)* `docs/SELF_HOSTING.md` (clone → `./setup.sh` → browser), README link, guide §14.6 (`SECRETS_ENCRYPTION_KEY`), `.env.example`
-- [ ] SCRUM-95 *(30 min)* Production GitHub App created on the VPS instance through the manifest flow (SCRUM-130, 133); the `chmod 600` env file keeps only what `setup.sh` writes
+- [x] SCRUM-95 *(30 min)* Production GitHub App created on the VPS instance through the manifest flow (SCRUM-130, 133); the `chmod 600` env file keeps only what `setup.sh` writes
 
 **Product polish**
 - [ ] SCRUM-99 *(1 h)* Dashboard: summary cards, env × app matrix, recent activity, pending approvals, failed deployments, dead jobs, success rate over a date range
@@ -338,7 +338,7 @@ Jira project **`SCRUM`** is the only work tracker (one board sprint plus one Epi
 <!-- Claude rewrites this block in the first session of each day (jira-workflow.md §1), keys only, no prose. -->
 - **Date:** Tue 22 Dec 2026 (Sprint 6 started Thu 17 Dec)
 - **Today's Tasks:** SCRUM-95 → 134 → 97 → 96 → 105
-- **Done today:** SCRUM-134
+- **Done today:** SCRUM-134 · SCRUM-95
 - **Carried over:** none
 - **Blocked:** none
 - **Next:** SCRUM-135 · SCRUM-136 · SCRUM-99
