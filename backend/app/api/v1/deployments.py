@@ -11,6 +11,7 @@ import uuid
 from typing import Annotated
 
 from fastapi import APIRouter, Depends, Header, Query, status
+from pydantic import AwareDatetime
 
 from app.api.deps import DbSession, require_capability
 from app.core.permissions import Capability
@@ -109,16 +110,6 @@ _NOT_FOUND: dict[int | str, dict[str, object]] = {
 }
 
 
-def _item(row: deployment_service.DeploymentRow) -> DeploymentItem:
-    return DeploymentItem(
-        **DeploymentOut.model_validate(row.deployment).model_dump(),
-        application_id=row.application_id,
-        application_name=row.application_name,
-        environment_type=EnvironmentType(row.environment_type),
-        release_version=row.release_version,
-    )
-
-
 @router.post(
     "/{deployment_id}/decisions",
     status_code=status.HTTP_201_CREATED,
@@ -154,7 +145,17 @@ def decide_deployment(
     )
 
 
-@router.get("", summary="Deployment history, newest first, with optional filters")
+@router.get(
+    "",
+    responses={
+        422: {
+            "model": ErrorResponse,
+            "description": "An invalid filter value, or `from` not before `to` "
+            "(`invalid_date_range`).",
+        }
+    },
+    summary="Deployment history, newest first, with optional filters",
+)
 def list_deployments(
     principal: Viewer,
     db: DbSession,
@@ -163,28 +164,40 @@ def list_deployments(
     release_id: uuid.UUID | None = None,
     status: DeploymentStatus | None = None,
     rollback_of_deployment_id: uuid.UUID | None = None,
+    environment_type: EnvironmentType | None = None,
+    actor: Annotated[uuid.UUID | None, Query(description="Who requested it.")] = None,
+    created_from: Annotated[
+        AwareDatetime | None, Query(alias="from", description="Created at or after.")
+    ] = None,
+    created_to: Annotated[
+        AwareDatetime | None, Query(alias="to", description="Created before.")
+    ] = None,
     page: Annotated[int, Query(ge=1)] = 1,
     page_size: Annotated[int, Query(ge=1, le=100)] = 20,
 ) -> Page[DeploymentItem]:
-    rows, total = deployment_service.list_deployments(
-        db,
-        principal,
+    filters = deployment_service.DeploymentFilter(
         application_id=application_id,
         environment_id=environment_id,
         release_id=release_id,
         status=status,
         rollback_of_deployment_id=rollback_of_deployment_id,
-        page=page,
-        page_size=page_size,
+        environment_type=environment_type.value if environment_type else None,
+        actor_id=actor,
+        created_from=created_from,
+        created_to=created_to,
     )
-    return Page[DeploymentItem](
-        items=[_item(row) for row in rows], total=total, page=page, page_size=page_size
+    rows, total = deployment_service.list_deployments(
+        db, principal, filters, page=page, page_size=page_size
     )
+    items = [deployment_service.deployment_item(row) for row in rows]
+    return Page[DeploymentItem](items=items, total=total, page=page, page_size=page_size)
 
 
 @router.get("/{deployment_id}", responses=_NOT_FOUND, summary="One deployment")
 def get_deployment(deployment_id: uuid.UUID, principal: Viewer, db: DbSession) -> DeploymentItem:
-    return _item(deployment_service.get_deployment(db, principal, deployment_id))
+    return deployment_service.deployment_item(
+        deployment_service.get_deployment(db, principal, deployment_id)
+    )
 
 
 @router.get(

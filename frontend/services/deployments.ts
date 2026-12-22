@@ -2,7 +2,7 @@ import { queryOptions } from "@tanstack/react-query";
 
 import { deploymentPollInterval, isActiveStatus } from "@/lib/deployment-status";
 import { api, unwrap } from "@/services/api";
-import type { components } from "@/types/api";
+import type { components, paths } from "@/types/api";
 
 export type Deployment = components["schemas"]["DeploymentItem"];
 export type DeploymentPage = components["schemas"]["Page_DeploymentItem_"];
@@ -14,7 +14,19 @@ export type DeploymentFilters = {
   releaseId?: string;
   /** The deployments that roll this one back. */
   rollbackOfDeploymentId?: string;
+  // The history page's filters. Raw URL values, sent as they are: the API validates them.
+  environmentType?: string;
+  status?: string;
+  /** Who requested it. */
+  actor?: string;
+  /** Created at or after (ISO instant). */
+  from?: string;
+  /** Created before (ISO instant). */
+  to?: string;
+  page?: string;
 };
+
+type ListQuery = NonNullable<paths["/api/v1/deployments"]["get"]["parameters"]["query"]>;
 
 const LIST_PAGE_SIZE = 20;
 
@@ -28,6 +40,13 @@ export function fetchDeployments(filters: DeploymentFilters): Promise<Deployment
           environment_id: filters.environmentId,
           release_id: filters.releaseId,
           rollback_of_deployment_id: filters.rollbackOfDeploymentId,
+          environment_type: filters.environmentType as ListQuery["environment_type"],
+          status: filters.status as ListQuery["status"],
+          actor: filters.actor,
+          from: filters.from,
+          to: filters.to,
+          // A bad value must reach the API, so its 422 is what the page shows.
+          page: filters.page as unknown as ListQuery["page"],
           page_size: LIST_PAGE_SIZE,
         },
       },

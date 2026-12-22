@@ -46,8 +46,9 @@ from app.repositories import environments as environment_repository
 from app.repositories import integrations as integration_repository
 from app.repositories import jobs as job_repository
 from app.repositories import releases as release_repository
+from app.repositories.deployments import DeploymentFilter as DeploymentFilter  # re-exported
 from app.repositories.deployments import DeploymentRow as DeploymentRow  # re-exported for routes
-from app.schemas.deployments import DeploymentCreate
+from app.schemas.deployments import DeploymentCreate, DeploymentItem, DeploymentOut
 from app.schemas.environments import EnvironmentPolicy
 from app.schemas.jobs import DeploymentJobPayload, JobKind
 from app.services.application_service import ApplicationArchivedError
@@ -985,26 +986,39 @@ _STATUS_RANK: Mapping[str, int] = MappingProxyType(
 )
 
 
+def check_range(created_from: datetime | None, created_to: datetime | None) -> None:
+    """A date range with both ends must start before it ends (422 `invalid_date_range`)."""
+    if created_from is not None and created_to is not None and created_from >= created_to:
+        raise UnprocessableError("`from` must be before `to`.", code="invalid_date_range")
+
+
+def deployment_item(row: DeploymentRow) -> DeploymentItem:
+    """A row of the history as the API returns it."""
+    return DeploymentItem.model_validate(
+        {
+            **DeploymentOut.model_validate(row.deployment).model_dump(),
+            "application_id": row.application_id,
+            "application_name": row.application_name,
+            "environment_type": row.environment_type,
+            "release_version": row.release_version,
+            "requested_by_name": row.requested_by_name,
+        }
+    )
+
+
 def list_deployments(
     db: Session,
     principal: Principal,
+    filters: DeploymentFilter,
     *,
-    application_id: uuid.UUID | None = None,
-    environment_id: uuid.UUID | None = None,
-    release_id: uuid.UUID | None = None,
-    status: DeploymentStatus | None = None,
-    rollback_of_deployment_id: uuid.UUID | None = None,
     page: int,
     page_size: int,
 ) -> tuple[list[DeploymentRow], int]:
-    """The workspace's deployments, newest first, optionally narrowed by application,
-    environment, release, status or the deployment they roll back. A filter on another
-    workspace's resource gives an empty page.
+    """The workspace's deployments, newest first, narrowed by `filters`. A filter on another
+    workspace's resource or user gives an empty page.
     """
     ensure_can(principal, Capability.VIEW)
-    filters = deployment_repository.DeploymentFilter(
-        application_id, environment_id, release_id, status, rollback_of_deployment_id
-    )
+    check_range(filters.created_from, filters.created_to)
     return deployment_repository.list_page(
         db, principal.workspace_id, filters, offset=(page - 1) * page_size, limit=page_size
     )
