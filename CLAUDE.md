@@ -78,7 +78,7 @@ Local GitHub webhooks (smee) are in [docs/GITHUB_APP_SETUP.md](docs/GITHUB_APP_S
 
 **Windows dev machine:** both PowerShell 7 and Git Bash work; use the syntax of the shell you're in. If `python` opens the Microsoft Store stub, use `py -3`. `jq` isn't installed; parse JSON with Python.
 
-CI gates that block a merge ([`.github/workflows/ci.yml`](.github/workflows/ci.yml), required on `main` by the `ci-required` ruleset): **backend** (Ruff, mypy, Alembic up/down/up + `alembic check`, pytest on a Postgres 17 service), **frontend** (ESLint, `tsc`, Prettier, Vitest, `next build`), **api-types** (`types/api.ts` matches the backend OpenAPI), **gitleaks** (full history). Planned: Trivy (`--severity HIGH,CRITICAL --exit-code 1`) in `release.yml`, Playwright in `nightly.yml`.
+CI gates that block a merge ([`.github/workflows/ci.yml`](.github/workflows/ci.yml), required on `main` by the `ci-required` ruleset): **backend** (Ruff, mypy, Alembic up/down/up + `alembic check`, pytest on a Postgres 17 service), **frontend** (ESLint, `tsc`, Prettier, Vitest, `next build`), **api-types** (`types/api.ts` matches the backend OpenAPI), **gitleaks** (full history). A `v*` tag runs [`release.yml`](.github/workflows/release.yml) (SCRUM-96): build, Trivy (`--severity HIGH,CRITICAL --exit-code 1`), push to GHCR, SSH deploy through the forced command `infra/scripts/deploy.sh`, `/healthz` smoke test (setup: `infra/README.md` § Release). Planned: Playwright in `nightly.yml`.
 
 ## Architecture (big picture)
 

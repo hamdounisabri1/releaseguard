@@ -47,6 +47,35 @@ On the `/setup` page (or Settings, GitHub) choose **Create GitHub App**. GitHub 
 - Settings, GitHub: the installation is `active` and lists `taskflow`.
 - No secret in the repository or logs: `pre-commit run gitleaks --all-files`.
 
+## 6. Releases
+
+A tag `vX.Y.Z` pushed to GitHub builds, scans, pushes to GHCR and deploys to this VPS ([infra/README.md § Release](../infra/README.md#release)). The VPS side, done once:
+
+- **The deploy script** is a copy kept outside the checkout, so checking out a tag never changes it and the first tag works before any `git pull`. `sudo` on this VPS needs a password, so it lives in the user's home instead of `/opt/releaseguard/bin` (root-owned is better where sudo is available):
+
+  ```bash
+  mkdir -p ~/.local/lib/releaseguard
+  install -m 755 ~/releaseguard/infra/scripts/deploy.sh ~/.local/lib/releaseguard/releaseguard-deploy
+  ```
+
+  Update it after a merge that changes `deploy.sh` from `main`, not from the checkout (a release leaves the checkout
+  detached at its tag, so `git pull` there fails and its copy is the last deployed one):
+
+  ```bash
+  git -C ~/releaseguard fetch origin main
+  new="$(mktemp ~/.local/lib/releaseguard/releaseguard-deploy.XXXXXX)"
+  git -C ~/releaseguard show origin/main:infra/scripts/deploy.sh > "$new"
+  chmod 755 "$new" && mv "$new" ~/.local/lib/releaseguard/releaseguard-deploy
+  ```
+- **The key:** a dedicated ed25519 key whose private half is only the `VPS_SSH_KEY` environment secret. Its line in `~/.ssh/authorized_keys` forces the script and allows nothing else (no shell, no forwarding, no pty):
+
+  ```text
+  restrict,command="/home/sabri/.local/lib/releaseguard/releaseguard-deploy /home/sabri/releaseguard" ssh-ed25519 AAAA... releaseguard-release-deploy
+  ```
+
+  To rotate it: generate a new key, replace that line, then `gh secret set VPS_SSH_KEY --env production < key` and delete the file.
+- **Check without a release:** `ssh -i <key> sabri@82.29.178.168 'v1.0.0 nope'` prints `refused` and exits 2.
+
 ## Operating
 
 ```bash

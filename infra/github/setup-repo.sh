@@ -10,6 +10,8 @@
 # 3. Ruleset `protect-main` (ruleset-main.json): PR required, rebase-merge only, no force-push,
 #    no deletion, linear history, no bypass actors.
 # 4. Ruleset `ci-required` (ruleset-ci-<repo-name>.json, if present): required CI status checks.
+# 5. Ruleset `protect-release-tags` (ruleset-tags-<repo-name>.json, if present): only repository
+#    admins may create, move or delete `v*` tags, since a `v*` tag deploys (release.yml, SCRUM-96).
 set -euo pipefail
 
 repo="${1:?usage: setup-repo.sh <owner/repo>}"
@@ -90,6 +92,23 @@ if [[ -f "$ci_ruleset_file" ]]; then
   else
     ci_ruleset_id="$(gh api -X POST "repos/$repo/rulesets" --input "$ci_ruleset_file" --jq '.id')"
     echo "   created ruleset $ci_ruleset_id"
+  fi
+fi
+
+# Optional per-repo ruleset `protect-release-tags` (ruleset-tags-<repo-name>.json): a pushed `v*`
+# tag starts release.yml, which deploys, so only the Admin role (actor_id 5) may create, move or
+# delete one. deploy.sh and release.yml still check the tag is on main as a second layer.
+tag_ruleset_file="$here/ruleset-tags-${repo#*/}.json"
+tag_ruleset_name="protect-release-tags"
+if [[ -f "$tag_ruleset_file" ]]; then
+  echo "== $repo: ruleset $tag_ruleset_name"
+  tag_ruleset_id="$(gh api "repos/$repo/rulesets" --jq ".[] | select(.name == \"$tag_ruleset_name\") | .id")"
+  if [[ -n "$tag_ruleset_id" ]]; then
+    gh api -X PUT "repos/$repo/rulesets/$tag_ruleset_id" --input "$tag_ruleset_file" --silent
+    echo "   updated ruleset $tag_ruleset_id"
+  else
+    tag_ruleset_id="$(gh api -X POST "repos/$repo/rulesets" --input "$tag_ruleset_file" --jq '.id')"
+    echo "   created ruleset $tag_ruleset_id"
   fi
 fi
 
