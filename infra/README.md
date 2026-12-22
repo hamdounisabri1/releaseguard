@@ -31,6 +31,8 @@ Docker Compose, the reverse proxy and operations scripts for running ReleaseGuar
 - Back up `SECRETS_ENCRYPTION_KEY` with the `.env`: stored GitHub App credentials can't be read without it.
 - `--no-start` writes `.env` only. Tests: `uv run --no-project --with pytest pytest infra/tests`.
 
+The VPS bootstrap, step by step: [docs/DEPLOY.md](../docs/DEPLOY.md).
+
 ## Production stack
 
 [`docker-compose.prod.yml`](docker-compose.prod.yml) (project `releaseguard-prod`, so it never shares volumes with the dev stack): `proxy` (Caddy, automatic TLS, ports 80/443) → `frontend` and `backend`, plus `worker`, the one-shot `migrate` (`alembic upgrade head`; never the seed) and `db`.

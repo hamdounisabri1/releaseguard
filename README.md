@@ -41,6 +41,7 @@ The full checklist is in the [project plan](docs/PROJECT_PLAN.md). Work is track
 | [Project specification (PDF)](docs/ReleaseGuard_Project_Specification.pdf) | The original spec |
 | [Connect your repository](docs/CONNECT_YOUR_REPOSITORY.md) | What a repository needs (CI registration, `deploy.yml`, environments), with the setup pull request's rendered examples |
 | [GitHub App setup](docs/GITHUB_APP_SETUP.md) | Registering the development and production GitHub Apps, verifying them, rotating keys |
+| [VPS deploy runbook](docs/DEPLOY.md) | Bootstrapping the production instance, first-run setup, Create GitHub App |
 | [AI tooling](docs/AI_TOOLING.md) | Claude Code plugins, skills and MCP servers used here, and how to set them up |
 | [CLAUDE.md](CLAUDE.md) + [.claude/rules/](.claude/rules/) | Project instructions and rules for Claude Code (security, backend, frontend, database, testing, CI, infra, AI) |
 | [Pull request template](.github/pull_request_template.md) | What every PR must cover |
