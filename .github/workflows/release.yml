@@ -1,0 +1,158 @@
+# Release (SCRUM-96): a `vX.Y.Z` tag builds the three images, scans them with Trivy (HIGH/CRITICAL
+# fail the job), pushes them to GHCR, deploys them to the VPS over SSH and smoke-tests /healthz.
+#
+# Hardening (github-actions.md): only a tag push triggers it, deny-all token with the least each job
+# needs, every action pinned to a full commit SHA, no checkout credentials left on disk, no ${{ }} in
+# run: scripts (values go through env:). The deploy job holds the SSH key of a forced command
+# (infra/scripts/deploy.sh): that key can only run that script with a tag on main and three
+# digest-pinned releaseguard image references. The script checks the digests' shape, not which
+# workflow built them: the tag ruleset and the production environment's protection guard that.
+# Setup of the environment, secrets and the VPS side: infra/README.md § Release, docs/DEPLOY.md § Releases.
+name: release
+
+on:
+  push:
+    tags: ["v*"]
+
+permissions: {}
+
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+env:
+  TRIVY_VERSION: "0.77.0"
+  # Same pin as ci.yml (sha256 of trivy_0.77.0_Linux-64bit.tar.gz). Update both together.
+  TRIVY_SHA256: "c9504e6ff8184b91e8e7266c84ad8538f76347f1e5488e07cb083855883cd9a6"
+  REGISTRY_PREFIX: "ghcr.io/hamdounisabri1/releaseguard-"
+
+jobs:
+  images:
+    name: images (${{ matrix.image }})
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    permissions:
+      contents: read
+      packages: write
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - image: backend
+            dockerfile: backend/Dockerfile
+            context: backend
+          - image: worker
+            dockerfile: worker/Dockerfile
+            context: backend
+          - image: frontend
+            dockerfile: frontend/Dockerfile
+            context: frontend
+    # One output per image: each matrix leg sets only its own, and the non-empty value wins.
+    outputs:
+      backend: ${{ steps.push.outputs.backend }}
+      worker: ${{ steps.push.outputs.worker }}
+      frontend: ${{ steps.push.outputs.frontend }}
+    env:
+      IMAGE: ${{ matrix.image }}
+      DOCKERFILE: ${{ matrix.dockerfile }}
+      CONTEXT: ${{ matrix.context }}
+      TAG: ${{ github.ref_name }}
+      SOURCE_URL: ${{ github.server_url }}/${{ github.repository }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - name: Check the tag and that its commit is on main
+        env:
+          TAG_SHA: ${{ github.sha }}
+        run: |
+          [[ "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.]+)?$ ]] || { echo "::error::tag is not vX.Y.Z"; exit 1; }
+          git merge-base --is-ancestor "$TAG_SHA" origin/main || { echo "::error::the tagged commit is not on main"; exit 1; }
+      - name: Build the image
+        run: >-
+          docker build --file "$DOCKERFILE"
+          --label "org.opencontainers.image.source=$SOURCE_URL"
+          --label "org.opencontainers.image.version=$TAG"
+          --tag "releaseguard-$IMAGE:release" "$CONTEXT"
+      - name: Check that it runs as non-root
+        run: |
+          uid="$(docker run --rm --entrypoint id "releaseguard-$IMAGE:release" -u)"
+          echo "uid=$uid"
+          test "$uid" != "0"
+      - name: Install Trivy (checksum-verified)
+        run: |
+          cd "$RUNNER_TEMP"
+          archive="trivy_${TRIVY_VERSION}_Linux-64bit.tar.gz"
+          curl -fsSLO "https://github.com/aquasecurity/trivy/releases/download/v${TRIVY_VERSION}/${archive}"
+          echo "${TRIVY_SHA256}  ${archive}" | sha256sum -c -
+          tar -xzf "$archive" trivy
+      - name: Scan the image (HIGH and CRITICAL fail the job; nothing is pushed before this passes)
+        run: >-
+          "$RUNNER_TEMP/trivy" image --scanners vuln
+          --severity HIGH,CRITICAL --ignore-unfixed --exit-code 1
+          --ignorefile .trivyignore.yaml
+          --format table --output "$RUNNER_TEMP/trivy-$IMAGE.txt"
+          "releaseguard-$IMAGE:release"
+      - name: Show the report
+        if: always()
+        run: cat "$RUNNER_TEMP/trivy-$IMAGE.txt" || true
+      - name: Keep the report
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: trivy-${{ matrix.image }}
+          path: ${{ runner.temp }}/trivy-${{ matrix.image }}.txt
+          if-no-files-found: ignore
+          retention-days: 90
+      - name: Push to GHCR and read the digest
+        id: push
+        env:
+          REGISTRY_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          REGISTRY_USER: ${{ github.actor }}
+        run: |
+          printf '%s' "$REGISTRY_TOKEN" | docker login ghcr.io -u "$REGISTRY_USER" --password-stdin
+          target="${REGISTRY_PREFIX}${IMAGE}"
+          docker tag "releaseguard-$IMAGE:release" "$target:$TAG"
+          # The digest comes from this push's own output, never from re-reading the (mutable) tag,
+          # so the deploy gets exactly the image Trivy scanned.
+          docker push "$target:$TAG" | tee "$RUNNER_TEMP/push-$IMAGE.log"
+          digest="$(grep -oE 'digest: sha256:[0-9a-f]{64}' "$RUNNER_TEMP/push-$IMAGE.log" | tail -n 1 | cut -d' ' -f2)"
+          [[ "$digest" =~ ^sha256:[0-9a-f]{64}$ ]] || { echo "::error::unexpected digest"; exit 1; }
+          echo "$IMAGE=$target@$digest" >> "$GITHUB_OUTPUT"
+          echo "Pushed $target@$digest"
+
+  deploy:
+    name: deploy
+    needs: images
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    # Environment-scoped secrets and variables; the environment only accepts v* tags (infra/README.md § Release).
+    environment: production
+    permissions: {}
+    env:
+      TAG: ${{ github.ref_name }}
+      BACKEND_REF: ${{ needs.images.outputs.backend }}
+      WORKER_REF: ${{ needs.images.outputs.worker }}
+      FRONTEND_REF: ${{ needs.images.outputs.frontend }}
+      VPS_HOST: ${{ vars.VPS_HOST }}
+      VPS_USER: ${{ vars.VPS_USER }}
+      SSH_KEY: ${{ secrets.VPS_SSH_KEY }}
+      SSH_KNOWN_HOSTS: ${{ secrets.VPS_KNOWN_HOSTS }}
+      RELEASEGUARD_DOMAIN: ${{ vars.RELEASEGUARD_DOMAIN }}
+    steps:
+      - name: Deploy over SSH (the forced command checks every argument itself)
+        run: |
+          umask 077
+          key="$RUNNER_TEMP/deploy_key"
+          known="$RUNNER_TEMP/known_hosts"
+          trap 'rm -f "$key" "$known"' EXIT
+          printf '%s\n' "$SSH_KEY" > "$key"
+          printf '%s\n' "$SSH_KNOWN_HOSTS" > "$known"
+          ssh -i "$key" -o IdentitiesOnly=yes -o BatchMode=yes \
+            -o StrictHostKeyChecking=yes -o UserKnownHostsFile="$known" \
+            "$VPS_USER@$VPS_HOST" "$TAG $BACKEND_REF $WORKER_REF $FRONTEND_REF"
+      # Smoke test in the same job: a second job on `production` would add a second deployment
+      # record and, with required reviewers, a second approval before the check.
+      - name: Smoke test /healthz through the public address
+        run: curl -fsS --retry 10 --retry-all-errors --retry-delay 5 "https://$RELEASEGUARD_DOMAIN/healthz"

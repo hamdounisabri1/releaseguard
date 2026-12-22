@@ -280,7 +280,7 @@ Each Task carries its size in hours next to its key, *(1 h)*. Each sprint headin
 **DevOps**
 - [x] SCRUM-93 *(45 min)* Multi-stage production Dockerfiles (backend, worker, frontend `output: standalone`), non-root users
 - [x] SCRUM-94 *(45 min)* Production `docker-compose.yml`: proxy (Caddy, automatic TLS, `/` → frontend and `/api` → backend on **one origin**), frontend, backend, worker, db (named volume, not exposed publicly)
-- [ ] SCRUM-96 *(1 h)* `release.yml`: build → **Trivy (fail on HIGH/CRITICAL)** → push to GHCR → SSH deploy (`compose pull`, `alembic upgrade head`, `up -d`) → smoke test `/healthz`
+- [x] SCRUM-96 *(1 h)* `release.yml`: build → **Trivy (fail on HIGH/CRITICAL)** → push to GHCR → SSH deploy (`compose pull`, `alembic upgrade head`, `up -d`) → smoke test `/healthz`
 - [x] SCRUM-97 *(45 min)* `infra/scripts/backup.sh` (nightly `pg_dump`, retention, off-host copy) and `restore.sh`. **Run one restore test.**
 - [ ] SCRUM-98 *(30 min)* Prometheus `/metrics` and a Grafana dashboard (`p2`)
 
@@ -338,7 +338,7 @@ Jira project **`SCRUM`** is the only work tracker (one board sprint plus one Epi
 <!-- Claude rewrites this block in the first session of each day (jira-workflow.md §1), keys only, no prose. -->
 - **Date:** Tue 22 Dec 2026 (Sprint 6 started Thu 17 Dec)
 - **Today's Tasks:** SCRUM-95 → 134 → 97 → 96 → 105
-- **Done today:** SCRUM-134 · SCRUM-95 · SCRUM-97
+- **Done today:** SCRUM-134 · SCRUM-95 · SCRUM-97 · SCRUM-96
 - **Carried over:** none
 - **Blocked:** none
 - **Next:** SCRUM-135 · SCRUM-136 · SCRUM-99
