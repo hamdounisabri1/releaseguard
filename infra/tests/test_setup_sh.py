@@ -28,6 +28,11 @@ case " $* " in *" up "*) if [ -n "${FAIL_UP:-}" ]; then exit 1; fi ;; esac
 exit 0
 """
 
+SS_SHIM = """#!/usr/bin/env bash
+[ -n "${SS_OUTPUT:-}" ] && printf '%s\\n' "$SS_OUTPUT"
+exit 0
+"""
+
 
 def _posix(path: Path) -> str:
     # On Windows (Git Bash), PATH entries must be POSIX-style; bash converts "C:\\x" itself.
@@ -49,6 +54,10 @@ def sandbox(tmp_path: Path) -> Path:
     shim = bin_dir / "docker"
     shim.write_text(SHIM, encoding="utf-8", newline="\n")
     shim.chmod(shim.stat().st_mode | stat.S_IEXEC)
+    # A fake `ss` so the port check is the same on every OS: ports free unless $SS_OUTPUT is set.
+    ss = bin_dir / "ss"
+    ss.write_text(SS_SHIM, encoding="utf-8", newline="\n")
+    ss.chmod(ss.stat().st_mode | stat.S_IEXEC)
     return work
 
 
@@ -229,3 +238,39 @@ def test_no_start_skips_compose_up(sandbox: Path) -> None:
     log = (sandbox.parent / "docker.log").read_text(encoding="utf-8")
     assert "up -d" not in log
     assert "localhost uses Caddy's local CA" in result.stdout
+
+
+def test_busy_port_is_refused_before_anything_is_written(sandbox: Path) -> None:
+    busy = 'LISTEN 0 511 0.0.0.0:80 0.0.0.0:* users:(("nginx",pid=1,fd=7))'
+    r = run(sandbox, "--domain", "rg.example.com", env_extra={"SS_OUTPUT": busy})
+    assert r.returncode == 1
+    assert "port 80 or 443 is already in use by 'nginx'" in r.stderr
+    assert "systemctl disable --now nginx" in r.stderr
+    assert not (sandbox / ".env").exists()
+    log = sandbox.parent / "docker.log"
+    assert " up " not in (log.read_text() if log.exists() else "")
+
+
+def test_busy_port_without_process_name_still_explains(sandbox: Path) -> None:
+    r = run(
+        sandbox,
+        "--domain",
+        "rg.example.com",
+        env_extra={"SS_OUTPUT": "LISTEN 0 511 *:443 *:*"},
+    )
+    assert r.returncode == 1
+    assert "port 80 or 443 is already in use." in r.stderr
+    assert not (sandbox / ".env").exists()
+
+
+def test_no_start_skips_the_port_check(sandbox: Path) -> None:
+    busy = 'LISTEN 0 511 0.0.0.0:80 0.0.0.0:* users:(("nginx",pid=1,fd=7))'
+    r = run(
+        sandbox,
+        "--domain",
+        "rg.example.com",
+        "--no-start",
+        env_extra={"SS_OUTPUT": busy},
+    )
+    assert r.returncode == 0, r.stderr
+    assert (sandbox / ".env").exists()

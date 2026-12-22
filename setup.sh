@@ -3,7 +3,8 @@
 #
 #   ./setup.sh [--domain <host>] [--no-start]
 #
-# Checks Docker and the Compose plugin, asks only for the domain (default localhost), writes .env
+# Checks Docker, the Compose plugin and that ports 80/443 are free, asks only for the domain
+# (default localhost), writes .env
 # from .env.example with fresh random secrets (chmod 600), starts the production stack and prints
 # the setup URL and where the first-run setup token is. Never overwrites an existing .env and
 # never prints a secret. --no-start writes .env and stops (tests).
@@ -73,6 +74,24 @@ case "$domain" in *[!A-Za-z0-9.-]*) bad_char=1 ;; esac
 if [ "$bad_char" -eq 1 ] || [ "${#domain}" -gt 253 ] || ! [[ "$domain" =~ $host_re ]]; then
   echo "error: '$domain' isn't a valid host name (letters, digits, dots and hyphens only)." >&2
   exit 1
+fi
+
+# 3b. Ports 80 and 443: Caddy serves https://$domain and gets its certificate there. Checked before
+# anything is written, so a clash costs nothing; skipped where `ss` doesn't exist (macOS, Git Bash),
+# and with --no-start.
+if [ "$start" -eq 1 ] && command -v ss > /dev/null 2>&1; then
+  busy="$(ss -ltnpH '( sport = :80 or sport = :443 )' 2> /dev/null || true)"
+  if [ -n "$busy" ]; then
+    # The process name shows only when ss may see it (the same user, or root).
+    proc="$(grep -o 'users:(("[^"]*"' <<< "$busy" | head -n 1 | cut -d'"' -f2 || true)"
+    {
+      echo "error: port 80 or 443 is already in use${proc:+ by '$proc'}. ReleaseGuard's web server (Caddy) needs both to serve https://$domain and get its certificate."
+      echo "  See what holds them: sudo ss -ltnp '( sport = :80 or sport = :443 )'"
+      echo "  If it's a web server you no longer need (nginx, apache2): sudo systemctl disable --now nginx"
+      echo "  Nothing was written; run ./setup.sh again once both ports are free."
+    } >&2
+    exit 1
+  fi
 fi
 
 # 4. Write .env.tmp, then move it into place.

@@ -4,7 +4,7 @@ Runbook for the production instance at `https://82-29-178-168.sslip.io` (VPS `82
 
 ## 1. Free ports 80 and 443
 
-Caddy needs both ports. On this VPS a host nginx (it served the `techtaksolutions` site) held them, so it was stopped and disabled by the owner (2026-12-22):
+Caddy needs both ports; `setup.sh` checks them first and names what holds them. On this VPS a host nginx (it served the `techtaksolutions` site) held them, so it was stopped and disabled by the owner (2026-12-22):
 
 ```bash
 sudo ss -ltnp '( sport = :80 or sport = :443 )'   # who holds them
