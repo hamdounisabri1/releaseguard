@@ -201,10 +201,20 @@ class DeploymentRow:
     application_name: str
     environment_type: str
     release_version: str
+    requested_by_name: str | None
+    """None when the policy made the deployment (auto-deploy), with no requester."""
 
 
 @dataclass(frozen=True, slots=True)
 class DeploymentFilter:
+    """Optional narrowing of the history. The date range on `created_at` is half-open:
+    `created_from` is included, `created_to` is not.
+    """
+
+    environment_type: str | None = None
+    actor_id: uuid.UUID | None = None
+    created_from: datetime | None = None
+    created_to: datetime | None = None
     application_id: uuid.UUID | None = None
     environment_id: uuid.UUID | None = None
     release_id: uuid.UUID | None = None
@@ -212,12 +222,13 @@ class DeploymentFilter:
     rollback_of_deployment_id: uuid.UUID | None = None
 
 
-_Context = Select[Deployment, uuid.UUID, str, str, str]
+_Context = Select[Deployment, uuid.UUID, str, str, str, str]
 
 
 def _with_context(workspace_id: uuid.UUID) -> _Context:
     """Deployments joined to their release, environment and application, every table held to
-    the one workspace.
+    the one workspace, plus the requester's name (users have no workspace: it is reached only
+    through this workspace's deployment).
     """
     return (
         select(
@@ -226,6 +237,7 @@ def _with_context(workspace_id: uuid.UUID) -> _Context:
             Application.name,
             Environment.environment_type,
             Release.version,
+            User.display_name,
         )
         .join(
             Release,
@@ -240,11 +252,12 @@ def _with_context(workspace_id: uuid.UUID) -> _Context:
             Application,
             (Application.id == Release.application_id) & (Application.workspace_id == workspace_id),
         )
+        .outerjoin(User, User.id == Deployment.requested_by)
         .where(Deployment.workspace_id == workspace_id)
     )
 
 
-def _row(row: Row[Deployment, uuid.UUID, str, str, str]) -> DeploymentRow:
+def _row(row: Row[Deployment, uuid.UUID, str, str, str, str]) -> DeploymentRow:
     return DeploymentRow(*row)
 
 
@@ -262,6 +275,14 @@ def list_page(
     resource matches nothing.
     """
     query = _with_context(workspace_id)
+    if filters.environment_type is not None:
+        query = query.where(Environment.environment_type == filters.environment_type)
+    if filters.actor_id is not None:
+        query = query.where(Deployment.requested_by == filters.actor_id)
+    if filters.created_from is not None:
+        query = query.where(Deployment.created_at >= filters.created_from)
+    if filters.created_to is not None:
+        query = query.where(Deployment.created_at < filters.created_to)
     if filters.application_id is not None:
         query = query.where(Release.application_id == filters.application_id)
     if filters.environment_id is not None:

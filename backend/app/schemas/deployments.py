@@ -98,6 +98,7 @@ class DeploymentItem(DeploymentOut):
     application_name: str
     environment_type: EnvironmentType
     release_version: str
+    requested_by_name: str | None
 
 
 class DeploymentEventOut(BaseModel):

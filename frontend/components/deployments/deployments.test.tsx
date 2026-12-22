@@ -40,6 +40,7 @@ const DEPLOYMENT: Deployment = {
   rollback_of_deployment_id: null,
   status: "queued",
   requested_by: "u1",
+  requested_by_name: "Dana Developer",
   reason: null,
   workflow_run_id: null,
   workflow_url: null,

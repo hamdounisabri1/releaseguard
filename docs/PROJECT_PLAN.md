@@ -301,7 +301,7 @@ Each Task carries its size in hours next to its key, *(1 h)*. Each sprint headin
 
 **Product polish**
 - [ ] SCRUM-99 *(1 h)* Dashboard: summary cards, env × app matrix, recent activity, pending approvals, failed deployments, dead jobs, success rate over a date range
-- [ ] SCRUM-100 *(30 min)* Deployment history filters (app, env, status, actor, date)
+- [x] SCRUM-100 *(30 min)* Deployment history filters (app, env, status, actor, date)
 - [ ] SCRUM-101 *(30 min)* Consistent status vocabulary and colors; empty, loading, error and permission-denied states everywhere
 - [ ] SCRUM-102 *(15 min)* UTC storage and local-time rendering checked
 
@@ -338,7 +338,7 @@ Jira project **`SCRUM`** is the only work tracker (one board sprint plus one Epi
 <!-- Claude rewrites this block in the first session of each day (jira-workflow.md §1), keys only, no prose. -->
 - **Date:** Tue 22 Dec 2026 (Sprint 6 started Thu 17 Dec)
 - **Today's Tasks:** SCRUM-95 → 134 → 97 → 96 → 105
-- **Done today:** SCRUM-134 · SCRUM-95 · SCRUM-97 · SCRUM-96 · SCRUM-105
+- **Done today:** SCRUM-134 · SCRUM-95 · SCRUM-97 · SCRUM-96 · SCRUM-105 · SCRUM-100
 - **Carried over:** none
 - **Blocked:** none
 - **Next:** SCRUM-135 · SCRUM-136 · SCRUM-99

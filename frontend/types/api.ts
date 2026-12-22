@@ -1418,6 +1418,8 @@ export interface components {
              * @description Null when the policy started it.
              */
             requested_by: string | null;
+            /** Requested By Name */
+            requested_by_name: string | null;
             /**
              * Rollback Of Deployment Id
              * @description For a rollback, the deployment it replaces (the environment's current one when it was requested); null for a deploy.
@@ -3449,6 +3451,13 @@ export interface operations {
                 release_id?: string | null;
                 status?: components["schemas"]["DeploymentStatus"] | null;
                 rollback_of_deployment_id?: string | null;
+                environment_type?: components["schemas"]["EnvironmentType"] | null;
+                /** @description Who requested it. */
+                actor?: string | null;
+                /** @description Created at or after. */
+                from?: string | null;
+                /** @description Created before. */
+                to?: string | null;
                 page?: number;
                 page_size?: number;
             };
@@ -3485,7 +3494,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorResponse"];
                 };
             };
-            /** @description Validation error. */
+            /** @description An invalid filter value, or `from` not before `to` (`invalid_date_range`). */
             422: {
                 headers: {
                     [name: string]: unknown;
