@@ -35,11 +35,22 @@ export function fetchInstallUrl(): Promise<string | null> {
   return unwrap(api.GET("/api/v1/integrations/github/install-url")).then((body) => body.url);
 }
 
+/** How often to ask again while there's no App yet (the API loads a new one within 15 s). */
+export const INSTALL_URL_RETRY_MS = 5000;
+/** Answers to wait for (about 30 s) before an instance with no App stops asking. */
+export const INSTALL_URL_MAX_CHECKS = 7;
+
 export function installUrlQueryOptions() {
   return queryOptions({
     queryKey: [...integrationsQueryKey, "install-url"],
     queryFn: fetchInstallUrl,
-    staleTime: Infinity,
+    // A link doesn't change once there, but "no App yet" can be outdated seconds later: an App
+    // created from /setup is stored by the worker and loaded by the API within 15 s.
+    staleTime: (query) => (query.state.data ? Infinity : 0),
+    refetchInterval: (query) =>
+      query.state.data === null && query.state.dataUpdateCount < INSTALL_URL_MAX_CHECKS
+        ? INSTALL_URL_RETRY_MS
+        : false,
   });
 }
 
