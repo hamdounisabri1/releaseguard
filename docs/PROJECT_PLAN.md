@@ -309,7 +309,7 @@ Each Task carries its size in hours next to its key, *(1 h)*. Each sprint headin
 - [ ] SCRUM-103 *(45 min)* Playwright E2E: login → request → approve → status updates → rollback UI
 - [ ] SCRUM-137 *(30 min)* Playwright E2E: connect repository wizard → setup pull request opened (GitHub mocked)
 - [ ] SCRUM-104 *(45 min)* Failure-path test sweep (GitHub timeout, lost webhook, duplicate webhook, rejected approval, unhealthy endpoint, rollback failure)
-- [ ] SCRUM-105 *(15 min)* Coverage report; Trivy report (secrets removed)
+- [x] SCRUM-105 *(15 min)* Coverage report; Trivy report (secrets removed)
 
 **Documentation and portfolio**
 - [ ] SCRUM-106 *(30 min)* README: architecture diagram, features, local setup, demo credentials (non-production)
@@ -338,7 +338,7 @@ Jira project **`SCRUM`** is the only work tracker (one board sprint plus one Epi
 <!-- Claude rewrites this block in the first session of each day (jira-workflow.md §1), keys only, no prose. -->
 - **Date:** Tue 22 Dec 2026 (Sprint 6 started Thu 17 Dec)
 - **Today's Tasks:** SCRUM-95 → 134 → 97 → 96 → 105
-- **Done today:** SCRUM-134 · SCRUM-95 · SCRUM-97 · SCRUM-96
+- **Done today:** SCRUM-134 · SCRUM-95 · SCRUM-97 · SCRUM-96 · SCRUM-105
 - **Carried over:** none
 - **Blocked:** none
 - **Next:** SCRUM-135 · SCRUM-136 · SCRUM-99

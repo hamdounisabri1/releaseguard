@@ -14,5 +14,12 @@ export default defineConfig({
     restoreMocks: true,
     unstubGlobals: true,
     unstubEnvs: true,
+    coverage: {
+      provider: "v8",
+      reporter: ["text-summary", "json-summary", "html"],
+      reportsDirectory: "./coverage",
+      include: ["app/**", "components/**", "hooks/**", "lib/**", "services/**"],
+      exclude: ["**/*.test.{ts,tsx}", "components/ui/**", "types/**"],
+    },
   },
 });
