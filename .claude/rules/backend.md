@@ -78,4 +78,4 @@ paths:
 - `structlog` JSON (`app/core/logging.py`) with `request_id`, `workspace_id`, `user_id`, `deployment_id` and `workflow_run_id` where known: bind them with `structlog.contextvars.bind_contextvars`, and get loggers with `app.core.logging.get_logger`. Stdlib loggers (uvicorn, SQLAlchemy) go through the same JSON formatter.
 - `RequestIdMiddleware` (outermost) reuses a plain incoming `X-Request-ID` (`[A-Za-z0-9._-]{1,64}`) or makes one, echoes it on every response and writes one access line per request: method, path (**never the query string**), status, duration.
 - Values under sensitive keys (`password`, `secret`, `token`, `cookie`, `authorization`, `api_key`, `private_key`, `credential`) are redacted by a processor, nested ones too. Still never log request bodies, headers or exception text that can carry a connection URL.
-- Store timestamps as UTC (`timestamptz`).
+- Store timestamps as UTC (`timestamptz`). A value read back carries the **database session's** zone: convert it with `astimezone(UTC)` before formatting it or labelling it `Z` (`isoformat()` keeps the offset, so it is safe). `tests/test_utc.py` runs under a non-UTC session.

@@ -3,6 +3,7 @@ import { cleanup, fireEvent, screen, waitFor } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { Dashboard } from "@/components/dashboard/dashboard";
+import { formatDateTimeZone } from "@/lib/format";
 import type { DashboardSummary } from "@/services/dashboard";
 import type { Deployment } from "@/services/deployments";
 import { errorReply, renderWithClient, requestsTo, stubApi } from "@/test-utils/api-stub";
@@ -166,6 +167,24 @@ describe("Dashboard", () => {
     expect(screen.getByRole("button", { name: "7 days" }).getAttribute("aria-pressed")).toBe(
       "true",
     );
+  });
+
+  it("names the zone of a pending approval's expiry", async () => {
+    const expiry = "2026-12-23T00:00:00Z";
+    const request = {
+      deployment_id: "d3",
+      application_name: "TaskFlow",
+      release_version: "1.6.0",
+      environment_type: "production",
+      requested_by_name: "Dana Developer",
+      approvals: 0,
+      min_approvals: 1,
+      approval_expires_at: expiry,
+    } as DashboardSummary["pending"][number];
+    setup(ok({ ...FULL, pending: [request] }));
+
+    const line = await screen.findByText(/Requested by Dana Developer/);
+    expect(line.textContent).toContain(`expires ${formatDateTimeZone(expiry)}`);
   });
 
   it("points an empty workspace to the applications", async () => {

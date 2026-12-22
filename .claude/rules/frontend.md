@@ -28,7 +28,7 @@ paths:
 - A 409 `environment_busy` means another deployment is active in that environment: show which one and link to it.
 - Production deploys and rollbacks need a confirmation dialog that shows **current vs. target version**. Rollback needs a reason.
 - Show approver identity and timestamp wherever an approval appears. Label AI probable causes **"AI-generated hypothesis"**.
-- Store timestamps in UTC and render them in the user's local time.
+- Store timestamps in UTC and render them in the user's local time, through `lib/format.ts` (`formatDateTime`, `formatDateTimeSeconds`). An expiry uses `formatDateTimeZone`, which names the zone, so a time in the repeated DST hour is unambiguous. Tests pass an explicit `{ locale, timeZone }`, never `process.env.TZ`.
 
 ## Stack notes (Next.js 16.4, SCRUM-26)
 - **Cache Components and Partial Prefetching are on** (`next.config.ts`). Read the matching guide in `frontend/node_modules/next/dist/docs/` before using a Next.js API (see `frontend/AGENTS.md`); this is also the fallback when context7 isn't available.

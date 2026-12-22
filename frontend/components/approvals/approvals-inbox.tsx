@@ -10,7 +10,7 @@ import { EmptyState } from "@/components/states/empty-state";
 import { LoadingState } from "@/components/states/loading-state";
 import { Badge } from "@/components/ui/badge";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
-import { formatDateTime } from "@/lib/format";
+import { formatDateTime, formatDateTimeZone } from "@/lib/format";
 import { can } from "@/lib/permissions";
 import { type ApprovalItem, approvalsQueryOptions } from "@/services/approvals";
 import { meQueryOptions } from "@/services/auth";
@@ -79,7 +79,7 @@ function ApprovalCard({
           <dt className="text-muted-foreground">Expires</dt>
           <dd>
             <time dateTime={item.approval_expires_at}>
-              {formatDateTime(item.approval_expires_at)}
+              {formatDateTimeZone(item.approval_expires_at)}
             </time>
           </dd>
         </dl>

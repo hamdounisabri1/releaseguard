@@ -9,7 +9,7 @@ reaches the model is built here from stored rows or fetched by the worker, and g
 
 import uuid
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import UTC, datetime
 
 from sqlalchemy.orm import Session
 
@@ -137,7 +137,7 @@ def _check_evidence(db: Session, workspace_id: uuid.UUID, deployment_id: uuid.UU
     lines = [
         " ".join(
             (
-                check.checked_at.strftime("%H:%M:%SZ"),
+                check.checked_at.astimezone(UTC).strftime("%H:%M:%SZ"),
                 f"outcome={check.outcome}",
                 f"http_status={check.http_status}",
                 f"reason={check.error_message or '-'}",
@@ -157,7 +157,7 @@ def _event_evidence(db: Session, workspace_id: uuid.UUID, deployment_id: uuid.UU
             f"{key}={str(details[key])[:_MAX_DETAIL]}" for key in _DETAIL_KEYS if key in details
         )
         lines.append(
-            f"{event.created_at.strftime('%H:%M:%SZ')} {event.from_status or '-'} -> "
+            f"{event.created_at.astimezone(UTC):%H:%M:%SZ} {event.from_status or '-'} -> "
             f"{event.to_status} source={event.source} {shown}".rstrip()
         )
     return sanitize_log("\n".join(lines) or "no events were recorded")
