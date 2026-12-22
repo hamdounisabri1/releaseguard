@@ -34,6 +34,7 @@ paths:
 ## Backups
 - `infra/scripts/backup.sh`: nightly `pg_dump` (compressed), keeping 7 daily and 4 weekly copies, plus an **off-host** copy.
 - `infra/scripts/restore.sh`: restore into a scratch container, then `alembic current` and a row-count check.
+- **Built (SCRUM-97):** `backup.sh [--env-file] [--compose-file] [--dest] [--local-only]` runs `pg_dump -Fc` inside the `db` container (so no password leaves it), writes mode-600 dumps, prunes to 7 daily and 4 weekly, copies off-host with `rsync`/`scp` to `BACKUP_OFFHOST_DEST` (unset and no `--local-only` is a failure), and logs every failure to stderr and `<dest>/backup.log`. `restore.sh <dump>` uses a scratch `postgres:17-alpine` with a random password (mode-600 temp env files, never on a command line) on an `--internal` network, removed with its volume (`rm -f -v`), then the backend image's `alembic current` and row counts. Tests: `infra/tests/test_backup_restore_sh.py` (fake `docker`/`rsync`). Procedure and test date: `infra/README.md` § Backups.
 - A backup only counts once a restore has been tested. Do one restore test before v1.0.0.
 
 ## Lessons learned
