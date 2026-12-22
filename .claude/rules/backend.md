@@ -44,6 +44,7 @@ paths:
 - A 422 returns each error's `msg` as is, so **custom Pydantic validators never put the submitted value in their message** (`raise ValueError("must be a bare origin")`, not `f"{value} is invalid"`): it may be a password or token.
 - `/healthz` (liveness) and `/readyz` (DB reachable) are public.
 - Date-range list filters are `AwareDatetime`, half-open (`from` included, `to` excluded) and go through `check_range` (422 `invalid_date_range`); `GET /deployments` (SCRUM-100) is the pattern.
+- **A dashboard number comes from the same query as the list it links to** (SCRUM-99, `dashboard_service.summary`: the repositories' `list_*` totals, never a second count query); the range bounds only the finished-deployment numbers, and dead jobs are returned without their payload.
 - Every state-changing service calls `record_audit(db, actor, action, target, details)` (`app/services/audit.py`) **before** it commits, so the row shares the change's transaction. `actor` is `Actor.user(workspace_id, user_id)` or `Actor.system(workspace_id)`; `action` is `<area>.<verb>` (`application.created`); `target` is `AuditTarget(type, id)`. Details are redacted like log fields; record what changed (field names, old/new values), never secrets.
 
 ## Integrations

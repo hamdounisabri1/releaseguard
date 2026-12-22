@@ -10,7 +10,7 @@ from app.models import Environment
 from app.models.enums import EnvironmentType
 
 # Development, then staging, then production (the promotion order).
-_PROMOTION_ORDER = case(
+PROMOTION_ORDER = case(
     {t.value: i for i, t in enumerate(EnvironmentType)}, value=Environment.environment_type
 )
 
@@ -52,7 +52,7 @@ def list_for_application(
             Environment.workspace_id == workspace_id,
             Environment.application_id == application_id,
         )
-        .order_by(_PROMOTION_ORDER)
+        .order_by(PROMOTION_ORDER)
         # Fresh values even for rows already in the session (callers read them under a lock).
         .execution_options(populate_existing=True)
     ).all()

@@ -9,6 +9,7 @@ from app.api.v1 import (
     approvals,
     audit_logs,
     auth,
+    dashboard,
     deployments,
     environments,
     github,
@@ -25,6 +26,7 @@ api_router.include_router(audit_logs.router)
 api_router.include_router(auth.router)
 api_router.include_router(auth.setup_router)
 api_router.include_router(applications.router)
+api_router.include_router(dashboard.router)
 api_router.include_router(deployments.router)
 api_router.include_router(environments.router)
 api_router.include_router(github.router)
