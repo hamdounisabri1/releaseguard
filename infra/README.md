@@ -25,7 +25,7 @@ Docker Compose, the reverse proxy and operations scripts for running ReleaseGuar
 
 ## One-command install
 
-`./setup.sh [--domain <host>]` (repo root) checks Docker and the Compose plugin, asks only for the domain (default `localhost`), writes `.env` from `.env.example` with fresh random secrets (database password, `SECRETS_ENCRYPTION_KEY`, webhook secret; mode 600), starts the production stack below and prints `https://<domain>/setup` plus the command that shows the first-run setup token.
+`./setup.sh [--domain <host>]` (repo root) checks Docker, the Compose plugin and that ports 80 and 443 are free (naming what holds them, before anything is written), asks only for the domain (default `localhost`), writes `.env` from `.env.example` with fresh random secrets (database password, `SECRETS_ENCRYPTION_KEY`, webhook secret; mode 600), starts the production stack below and prints `https://<domain>/setup` plus the command that shows the first-run setup token.
 
 - It refuses to overwrite an existing `.env`, and writes nothing when Docker or Compose is missing or the domain isn't a plain host name.
 - Back up `SECRETS_ENCRYPTION_KEY` with the `.env`: stored GitHub App credentials can't be read without it.
