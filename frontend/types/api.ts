@@ -217,6 +217,27 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/dashboard/summary": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Summary
+         * @description Counts, success rate, the application by environment matrix, recent activity, pending
+         *     approvals, failures and dead background jobs of the caller's workspace.
+         */
+        get: operations["get_summary_api_v1_dashboard_summary_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/deployments": {
         parameters: {
             query?: never;
@@ -1288,6 +1309,113 @@ export interface components {
              */
             items: components["schemas"]["ConnectionItemOut"][];
         };
+        /**
+         * DashboardCounts
+         * @description Each number is the `total` of the list it links to.
+         */
+        DashboardCounts: {
+            /**
+             * Applications
+             * @description Active applications, now.
+             */
+            applications: number;
+            /**
+             * Dead Jobs
+             * @description Background jobs that gave up, now.
+             */
+            dead_jobs: number;
+            /**
+             * Failed
+             * @description Deployments created in the range that failed.
+             */
+            failed: number;
+            /**
+             * Pending Approvals
+             * @description Requests that can still be decided, now.
+             */
+            pending_approvals: number;
+            /**
+             * Succeeded
+             * @description Deployments created in the range that succeeded.
+             */
+            succeeded: number;
+            /**
+             * Unhealthy
+             * @description Deployments created in the range that are unhealthy.
+             */
+            unhealthy: number;
+            /**
+             * Unhealthy Environments
+             * @description Environments of active applications, now.
+             */
+            unhealthy_environments: number;
+        };
+        /** DashboardSummaryOut */
+        DashboardSummaryOut: {
+            counts: components["schemas"]["DashboardCounts"];
+            /**
+             * Dead Jobs
+             * @description The 10 latest to give up.
+             */
+            dead_jobs: components["schemas"]["DeadJobOut"][];
+            /**
+             * Failures
+             * @description The newest 5 failed or unhealthy deployments in the range.
+             */
+            failures: components["schemas"]["DeploymentItem"][];
+            /** Matrix */
+            matrix: components["schemas"]["MatrixApplication"][];
+            /**
+             * Pending
+             * @description The 5 oldest requests waiting.
+             */
+            pending: components["schemas"]["ApprovalItem"][];
+            /**
+             * Range From
+             * Format: date-time
+             */
+            range_from: string;
+            /**
+             * Range To
+             * Format: date-time
+             */
+            range_to: string;
+            /**
+             * Recent
+             * @description The newest 10 deployments, any date.
+             */
+            recent: components["schemas"]["DeploymentItem"][];
+            /**
+             * Success Rate
+             * @description succeeded / (succeeded + failed + unhealthy) in the range; null when none.
+             */
+            success_rate: number | null;
+        };
+        /**
+         * DeadJobOut
+         * @description A background job that gave up. Its payload is never returned.
+         */
+        DeadJobOut: {
+            /** Attempts */
+            attempts: number;
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /** Kind */
+            kind: string;
+            /**
+             * Last Error
+             * @description The error's class name, never its message.
+             */
+            last_error: string | null;
+            /**
+             * Updated At
+             * Format: date-time
+             */
+            updated_at: string;
+        };
         /** DecisionCreate */
         DecisionCreate: {
             /**
@@ -1978,6 +2106,36 @@ export interface components {
              * @description Single use, bound to this session, valid 10 minutes; the page appends it to `post_url` as `?state=` and GitHub returns it to the redirect URL.
              */
             state: string;
+        };
+        /** MatrixApplication */
+        MatrixApplication: {
+            /**
+             * Application Id
+             * Format: uuid
+             */
+            application_id: string;
+            /** Application Name */
+            application_name: string;
+            /**
+             * Environments
+             * @description In promotion order.
+             */
+            environments: components["schemas"]["MatrixEnvironment"][];
+        };
+        /** MatrixEnvironment */
+        MatrixEnvironment: {
+            /** Current Deployment Id */
+            current_deployment_id: string | null;
+            current_status: components["schemas"]["DeploymentStatus"] | null;
+            /** Current Version */
+            current_version: string | null;
+            environment_type: components["schemas"]["EnvironmentType"];
+            health_status: components["schemas"]["HealthStatus"];
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
         };
         /** MeResponse */
         MeResponse: {
@@ -3433,6 +3591,58 @@ export interface operations {
                 };
             };
             /** @description Validation error. */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    get_summary_api_v1_dashboard_summary_get: {
+        parameters: {
+            query?: {
+                /** @description Created at or after. Default: 30 days before `to`. */
+                from?: string | null;
+                /** @description Created before. Default: now. */
+                to?: string | null;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DashboardSummaryOut"];
+                };
+            };
+            /** @description Missing, invalid or expired session. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Forbidden (role, or foreign `Origin`). */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Bad or reversed date range. */
             422: {
                 headers: {
                     [name: string]: unknown;
