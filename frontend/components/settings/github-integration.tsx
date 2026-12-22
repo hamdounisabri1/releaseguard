@@ -32,6 +32,7 @@ import {
   connectGitHub,
   currentIntegration,
   disconnectIntegration,
+  INSTALL_URL_MAX_CHECKS,
   type Integration,
   integrationsQueryKey,
   integrationsQueryOptions,
@@ -40,6 +41,7 @@ import {
   repositoriesQueryOptions,
   startGitHubInstall,
 } from "@/services/integrations";
+import { systemStatusQueryOptions } from "@/services/system";
 
 export const SETTINGS_GITHUB_PATH = "/settings/github";
 
@@ -92,6 +94,14 @@ function Field({ label, children }: { label: string; children: React.ReactNode }
  */
 function ConnectButton({ label }: { label: string }) {
   const installUrl = useQuery(installUrlQueryOptions());
+  // Without a link: is there no App at all, or an env App whose GITHUB_APP_SLUG is missing?
+  // (The install-url answer is null in both cases; a stored App always has its slug.)
+  const systemStatus = useQuery({
+    ...systemStatusQueryOptions(),
+    enabled: installUrl.data === null,
+    refetchInterval: false,
+  });
+  const queryClient = useQueryClient();
   const start = useMutation({
     mutationFn: startGitHubInstall,
     onSuccess: (url) => window.location.assign(url),
@@ -118,13 +128,46 @@ function ConnectButton({ label }: { label: string }) {
     );
   }
   const url = installUrl.data;
-  if (!url) {
+  if (!url && systemStatus.data?.github_app.source === "env") {
     return (
-      <p className="text-sm text-muted-foreground">
-        Install the ReleaseGuard GitHub App on the account that owns your repositories; GitHub then
-        sends you back here. (Set <code className="font-mono">GITHUB_APP_SLUG</code> to show a
-        Connect button.)
-      </p>
+      <div className="flex flex-col items-start gap-2 text-sm text-muted-foreground">
+        <p>
+          A GitHub App is set in the env file, but without{" "}
+          <code className="font-mono">GITHUB_APP_SLUG</code>, so its install link can&apos;t be
+          built. Add the App&apos;s slug (the last part of its github.com/apps/… address) to the env
+          file, then recreate the backend and worker.
+        </p>
+      </div>
+    );
+  }
+  if (!url) {
+    // Still asking: an App created on /setup a moment ago reaches the API within 15 s.
+    // Reading `dataUpdatedAt` subscribes this component to every answer (TanStack Query re-renders
+    // only for result fields that are read; `data` stays null), so "Checking…" ends with the polling.
+    const answers = installUrl.dataUpdatedAt
+      ? (queryClient.getQueryState(installUrlQueryOptions().queryKey)?.dataUpdateCount ?? 0)
+      : 0;
+    const checking = answers < INSTALL_URL_MAX_CHECKS;
+    return (
+      <div className="flex flex-col items-start gap-2 text-sm text-muted-foreground">
+        <p>
+          No GitHub App yet. Create one from ReleaseGuard: GitHub fills in its name, permissions and
+          webhook, and no keys are copied by hand.
+        </p>
+        <Button asChild variant="outline" size="sm">
+          <Link href="/setup">Create GitHub App</Link>
+        </Button>
+        {checking ? (
+          <p role="status" className="flex items-center gap-2">
+            <Loader2 aria-hidden="true" className="size-4 animate-spin" />
+            Checking for an App created a moment ago…
+          </p>
+        ) : null}
+        <p className="text-xs">
+          Already have an App? Set <code className="font-mono">GITHUB_APP_SLUG</code> and its other
+          settings in the env file instead.
+        </p>
+      </div>
     );
   }
   return (

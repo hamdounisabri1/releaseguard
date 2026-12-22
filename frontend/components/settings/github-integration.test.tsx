@@ -1,10 +1,15 @@
 // @vitest-environment jsdom
-import { cleanup, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { GitHubIntegrationSettings } from "@/components/settings/github-integration";
-import { type Integration, parseCallbackParams } from "@/services/integrations";
+import {
+  INSTALL_URL_MAX_CHECKS,
+  INSTALL_URL_RETRY_MS,
+  type Integration,
+  parseCallbackParams,
+} from "@/services/integrations";
 import { errorReply, meReply, renderWithClient, requestsTo, stubApi } from "@/test-utils/api-stub";
 
 vi.mock("@/lib/env", () => ({ apiBaseUrl: "http://api.test/api/v1" }));
@@ -64,11 +69,35 @@ function repositories(items: unknown[]) {
 
 const INSTALL_URL = "https://github.com/apps/releaseguard-dev/installations/new";
 
+function systemStatus(source: "env" | "store" | null) {
+  return {
+    status: 200,
+    body: {
+      worker: {
+        status: "running",
+        last_seen_at: "2026-12-22T10:00:00Z",
+        start_command: "docker compose up -d worker",
+        dev_start_command: "uv run python -m app.worker",
+      },
+      migrations: { at_head: true, current: "abc", head: "abc" },
+      github_app: {
+        configured: source !== null,
+        source,
+        reachability: source === null ? "not_configured" : "reachable",
+        checked_at: null,
+      },
+      webhooks: { last_delivery_at: null },
+      ai: { enabled: false },
+    },
+  };
+}
+
 function adminRoutes(integrations: Integration[], extra = {}) {
   return {
     "GET /api/v1/auth/me": meReply("admin"),
     "GET /api/v1/integrations": { status: 200, body: integrations },
     "GET /api/v1/integrations/github/install-url": { status: 200, body: { url: INSTALL_URL } },
+    "GET /api/v1/system/status": systemStatus(null),
     "GET /api/v1/integrations/github/repositories": repositories([
       repo(),
       repo({
@@ -237,6 +266,74 @@ describe("GitHubIntegrationSettings", () => {
       "install link couldn't be loaded",
     );
     expect(screen.queryByText(/GITHUB_APP_SLUG/)).toBeNull();
+  });
+
+  it("keeps asking for the install link until an App created from /setup is loaded", async () => {
+    // The API loads an App stored by the worker within 15 s; a first "no App" must not stick.
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      let calls = 0;
+      const fetchMock = stubApi(
+        adminRoutes([], {
+          "GET /api/v1/integrations/github/install-url": () => {
+            calls += 1;
+            return { status: 200, body: { url: calls === 1 ? null : INSTALL_URL } };
+          },
+        }),
+      );
+      renderWithClient(<GitHubIntegrationSettings />);
+      expect(await screen.findByText(/GITHUB_APP_SLUG/)).toBeTruthy();
+
+      await act(() => vi.advanceTimersByTimeAsync(INSTALL_URL_RETRY_MS));
+
+      expect(await screen.findByRole("button", { name: /connect github/i })).toBeTruthy();
+      const key = "GET /api/v1/integrations/github/install-url";
+      expect(requestsTo(fetchMock, key)).toHaveLength(2);
+
+      await act(() => vi.advanceTimersByTimeAsync(3 * INSTALL_URL_RETRY_MS));
+      expect(requestsTo(fetchMock, key)).toHaveLength(2); // a link stops the polling
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("with an env App but no GITHUB_APP_SLUG, asks for the slug instead of Create GitHub App", async () => {
+    stubApi(
+      adminRoutes([], {
+        "GET /api/v1/integrations/github/install-url": { status: 200, body: { url: null } },
+        "GET /api/v1/system/status": systemStatus("env"),
+      }),
+    );
+    renderWithClient(<GitHubIntegrationSettings />);
+    expect(await screen.findByText(/A GitHub App is set in the env file/)).toBeTruthy();
+    expect(screen.queryByRole("link", { name: "Create GitHub App" })).toBeNull();
+  });
+
+  it("with no App, points to Create GitHub App and stops asking after about 30 s", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      const fetchMock = stubApi(
+        adminRoutes([], {
+          "GET /api/v1/integrations/github/install-url": { status: 200, body: { url: null } },
+        }),
+      );
+      renderWithClient(<GitHubIntegrationSettings />);
+
+      const create = await screen.findByRole("link", { name: "Create GitHub App" });
+      expect(create.getAttribute("href")).toBe("/setup");
+      expect(screen.getByRole("status").textContent).toContain("Checking for an App");
+
+      await act(() => vi.advanceTimersByTimeAsync(INSTALL_URL_MAX_CHECKS * INSTALL_URL_RETRY_MS));
+      const key = "GET /api/v1/integrations/github/install-url";
+      expect(requestsTo(fetchMock, key)).toHaveLength(INSTALL_URL_MAX_CHECKS);
+      await waitFor(() => expect(screen.queryByText(/Checking for an App/)).toBeNull());
+
+      await act(() => vi.advanceTimersByTimeAsync(4 * INSTALL_URL_RETRY_MS));
+      expect(requestsTo(fetchMock, key)).toHaveLength(INSTALL_URL_MAX_CHECKS);
+      expect(screen.getByText(/GITHUB_APP_SLUG/)).toBeTruthy();
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it("links an install with its code and state, once, then drops them from the URL", async () => {
