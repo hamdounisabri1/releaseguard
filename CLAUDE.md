@@ -44,6 +44,7 @@ uv run alembic upgrade head && uv run python -m app.scripts.seed   # migrate + i
 uv run uvicorn app.main:app --reload --no-proxy-headers           # http://localhost:8000/docs (proxy trust is TRUSTED_PROXIES' job); on an empty database it prints the first-run setup token once on stderr (SCRUM-129)
 uv run python -m app.worker                                        # worker: job loop + sweeps (Ctrl+C stops it)
 uv run pytest                                                      # all tests; needs Postgres at TEST_DATABASE_URL (default postgres:postgres@127.0.0.1:5432/releaseguard_test), rebuilt by the migrations each run
+uv run pytest --cov=app --cov-report=term                          # same, with coverage (CI uploads coverage.xml; reports in docs/reports/)
 uv run pytest tests/path/test_file.py::test_name                   # single test
 RG_UPDATE_GOLDEN=1 uv run pytest tests/test_setup_templates.py   # regenerate the setup PR golden files (only on purpose)
 uv run ruff check . && uv run ruff format --check . && uv run mypy app tests   # lint + types
@@ -54,6 +55,7 @@ cd frontend && pnpm install && pnpm dev                       # http://localhost
 pnpm lint && pnpm typecheck && pnpm build                     # typecheck = next typegen + tsc --noEmit
 pnpm format:check                                             # Prettier (pnpm format to fix)
 pnpm test                                                     # Vitest unit tests
+pnpm test --coverage                                          # with v8 coverage (text-summary, json-summary, html in frontend/coverage, git-ignored)
 pnpm api:types                                                # regenerate types/api.ts from the running backend (OPENAPI_URL, or a file path argument)
 cd backend && uv run python -m app.scripts.export_openapi ../openapi.json   # OpenAPI document without a server (CI drift check)
 pnpm dlx shadcn@latest add <component>                        # new shadcn/ui primitive into components/ui/

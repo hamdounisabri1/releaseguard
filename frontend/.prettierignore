@@ -1,5 +1,6 @@
 .next/
 node_modules/
+coverage/
 pnpm-lock.yaml
 next-env.d.ts
 types/api.ts
