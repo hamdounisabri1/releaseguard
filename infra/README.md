@@ -53,6 +53,19 @@ docker compose --env-file .env -f infra/docker-compose.prod.yml up -d --wait --n
 - **Digest pinning:** set `BACKEND_IMAGE`, `WORKER_IMAGE` and `FRONTEND_IMAGE` to `...@sha256:...` in the env file (unset: images are built from the repo), then `pull` and `up -d --wait --no-build` (never `--build`, which would build the checkout instead). Rolling back ReleaseGuard itself means changing a digest and running those two again. This path is checked once SCRUM-96 publishes the images.
 - Volumes: `db-data`, `caddy-data` (certificates), `caddy-config`. `down -v` deletes the database: don't, in production.
 
+## Backups
+
+`scripts/backup.sh` dumps the `db` service (`pg_dump -Fc`, files mode 600) to `<dest>/daily/rg-<UTC stamp>.dump`, copies Sunday dumps to `weekly/`, keeps 7 daily and 4 weekly, and copies the new dump off-host (`rsync`, else `scp`) to `BACKUP_OFFHOST_DEST` (for example `user@backup-host:/srv/rg/`). Default `--dest`: `/var/backups/releaseguard` as root, else `~/backups/releaseguard`. Without `BACKUP_OFFHOST_DEST` it fails unless `--local-only` is passed. A failed run exits non-zero and writes one line to stderr and to `<dest>/backup.log`.
+
+```bash
+# Nightly at 03:15, after the SCRUM-97 PR is merged and the checkout is updated (set BACKUP_OFFHOST_DEST in crontab):
+15 3 * * * BACKUP_OFFHOST_DEST=user@host:/srv/rg/ /home/sabri/releaseguard/infra/scripts/backup.sh >/dev/null 2>&1
+```
+
+**Restore procedure** (also the restore test): `infra/scripts/restore.sh <dump>` loads the dump into a throwaway `postgres:17-alpine` container with a random password, on an internal network with no route out (`pg_restore --no-owner`), runs the running backend's image with `alembic current` against it, prints the row counts of `workspaces`, `users`, `deployments` and `audit_logs`, and removes the container, its data volume and the network on exit. Options `--env-file`, `--compose-file`, `--backend-image`. It never touches the live database. To restore for real: stop `backend` and `worker`, `pg_restore --clean --if-exists --no-owner -U "$POSTGRES_USER" -d releaseguard` into the `db` container, then `up -d --wait`.
+
+**Restore test, 22 Dec 2026, VPS** (scripts copied to `~/rg-scripts-test/`, live stack): backup 86,774 bytes, mode 600; restore ok, `alembic current` = `0016 (head)`, counts all 0 (no workspace created yet). Re-run it after `/setup` to see non-zero counts. The check against the seeded local dev stack is still to do (no Docker daemon was running on the dev machine).
+
 ## GitHub repository settings
 
 `github/setup-repo.sh <owner/repo>` applies the same settings to `releaseguard` and `taskflow`. It is idempotent; re-run it after changing [`ruleset-main.json`](github/ruleset-main.json) or the label list. It needs `gh` logged in as a repo admin.
