@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import { can, ROLE_CAPABILITIES } from "@/lib/permissions";
+import type { Role } from "@/services/auth";
 
 // Guide §3.1, as in backend/app/core/permissions.py. UX only: the backend enforces it.
 describe("can", () => {
@@ -33,4 +34,11 @@ describe("can", () => {
   it("denies everything while the role is unknown", () => {
     expect(can(undefined, "view")).toBe(false);
   });
+
+  it.each(["auditor", "constructor"])(
+    "denies the role %s, which this build doesn't know",
+    (role) => {
+      expect(can(role as Role, "view")).toBe(false);
+    },
+  );
 });

@@ -387,7 +387,7 @@ releaseguard/
 │   │   ├── applications/[appId]/
 │   │   ├── deployments/[deploymentId]/
 │   │   ├── approvals/
-│   │   ├── environments/
+│   │   ├── audit/
 │   │   └── settings/
 │   ├── components/           # dashboard/, deployments/, approvals/, applications/, ui/
 │   ├── hooks/

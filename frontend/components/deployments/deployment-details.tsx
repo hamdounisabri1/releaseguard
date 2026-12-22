@@ -54,7 +54,11 @@ function FailureAlert({ deployment }: { deployment: Deployment }) {
       role="alert"
       className="flex flex-col gap-1 rounded-lg border border-red-600/30 bg-red-600/5 p-4 text-sm"
     >
-      <p className="font-medium">{ERROR_LABELS[deployment.error_code]}</p>
+      <p className="font-medium">
+        {Object.hasOwn(ERROR_LABELS, deployment.error_code)
+          ? ERROR_LABELS[deployment.error_code]
+          : "The deployment failed"}
+      </p>
       {deployment.error_summary ? <p>{deployment.error_summary}</p> : null}
       <p className="text-xs text-muted-foreground">
         Error code <code className="font-mono">{deployment.error_code}</code>

@@ -1,7 +1,7 @@
 import { LoaderCircle } from "lucide-react";
 
 import { Badge } from "@/components/ui/badge";
-import { DEPLOYMENT_STATUS, type DeploymentStatus, type StatusTone } from "@/lib/deployment-status";
+import { type DeploymentStatus, deploymentStatus, type StatusTone } from "@/lib/deployment-status";
 import { cn } from "@/lib/utils";
 
 // Solid fills, so a deployment status never looks like the outlined health badge.
@@ -16,7 +16,7 @@ const TONE_CLASSES: Record<StatusTone, string> = {
 
 /** A deployment's status in the shared vocabulary; active states spin. */
 export function DeploymentStatusBadge({ status }: { status: DeploymentStatus }) {
-  const { label, tone } = DEPLOYMENT_STATUS[status];
+  const { label, tone } = deploymentStatus(status);
   return (
     <Badge className={cn(TONE_CLASSES[tone])}>
       {tone === "progress" ? (

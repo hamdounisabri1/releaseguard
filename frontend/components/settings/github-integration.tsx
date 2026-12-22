@@ -285,7 +285,10 @@ function ConnectedRepositories() {
 }
 
 function IntegrationCard({ integration }: { integration: Integration | undefined }) {
-  const status = integration ? STATUS[integration.status] : undefined;
+  const status =
+    integration && Object.hasOwn(STATUS, integration.status)
+      ? STATUS[integration.status]
+      : undefined;
   const linked = integration !== undefined && integration.status !== "disconnected";
   return (
     <Card>
@@ -293,13 +296,17 @@ function IntegrationCard({ integration }: { integration: Integration | undefined
         <CardTitle>
           <h2 className="flex flex-wrap items-center gap-2">
             GitHub App
-            {linked && status ? (
+            {!linked ? (
+              <Badge variant="outline">Not connected</Badge>
+            ) : status ? (
               <Badge className={status.className}>
                 <span className="sr-only">Installation status: </span>
                 {status.label}
               </Badge>
             ) : (
-              <Badge variant="outline">Not connected</Badge>
+              <Badge variant="outline" className="text-muted-foreground">
+                Unknown status
+              </Badge>
             )}
           </h2>
         </CardTitle>
@@ -352,7 +359,7 @@ function IntegrationCard({ integration }: { integration: Integration | undefined
                   <ConnectedRepositories />
                 ) : (
                   <span className="text-muted-foreground">
-                    Known once GitHub confirms the install
+                    {status ? "Known once GitHub confirms the install" : "Unknown"}
                   </span>
                 )}
               </Field>

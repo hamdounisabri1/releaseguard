@@ -104,14 +104,17 @@ export function ConnectionChecklist({
             className="h-2 flex-1 overflow-hidden rounded-full bg-muted"
           >
             <div
-              className="h-full bg-green-600"
+              className="h-full bg-emerald-600"
               style={{ width: `${(doneCount / items.length) * 100}%` }}
             />
           </div>
         </div>
         {complete ? (
           <p className="flex items-center gap-2 text-sm">
-            <CheckCircle2 aria-hidden="true" className="size-5 text-green-600" />
+            <CheckCircle2
+              aria-hidden="true"
+              className="size-5 text-emerald-600 dark:text-emerald-400"
+            />
             Connected: every step is done.
           </p>
         ) : null}

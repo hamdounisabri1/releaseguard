@@ -1,3 +1,4 @@
+import { readableValue } from "@/lib/labels";
 import type { components } from "@/types/api";
 
 export type DeploymentStatus = components["schemas"]["DeploymentStatus"];
@@ -23,9 +24,16 @@ export const DEPLOYMENT_STATUS: Readonly<
   cancelled: { label: "Cancelled", tone: "neutral" },
 };
 
+/** Label and tone of a status; one this build doesn't know is neutral, under its own name. */
+export function deploymentStatus(status: string): { label: string; tone: StatusTone } {
+  return Object.hasOwn(DEPLOYMENT_STATUS, status)
+    ? DEPLOYMENT_STATUS[status as DeploymentStatus]
+    : { label: readableValue(status), tone: "neutral" };
+}
+
 /** Queued, Deploying or Verifying: the states the worker or GitHub still moves on. */
 export function isActiveStatus(status: DeploymentStatus): boolean {
-  return DEPLOYMENT_STATUS[status].tone === "progress";
+  return deploymentStatus(status).tone === "progress";
 }
 
 /** How often to refetch a deployment shown on screen. */

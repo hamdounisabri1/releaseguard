@@ -1,5 +1,6 @@
 import { DeploymentStatusBadge } from "@/components/deployments/deployment-status-badge";
 import { formatDateTimeSeconds } from "@/lib/format";
+import { labelFor } from "@/lib/labels";
 import type { DeploymentEvent } from "@/services/deployments";
 
 const SOURCES: Record<DeploymentEvent["source"], string> = {
@@ -10,7 +11,7 @@ const SOURCES: Record<DeploymentEvent["source"], string> = {
 };
 
 function who(event: DeploymentEvent): string {
-  return event.actor_name ? `by ${event.actor_name}` : SOURCES[event.source];
+  return event.actor_name ? `by ${event.actor_name}` : labelFor(SOURCES, event.source);
 }
 
 /** The deployment's state changes, oldest first, from `deployment_events`. */
