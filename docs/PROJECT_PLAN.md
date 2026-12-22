@@ -294,7 +294,7 @@ Each Task carries its size in hours next to its key, *(1 h)*. Each sprint headin
 - [x] SCRUM-144 *(1 h)* `GET /system/status` (Admin): worker last seen, migrations at head, GitHub App configured (from env or the store) and reachable, last valid webhook delivery, AI on or off. Failure paths: no heartbeat for 60 s → worker shown as down, with the command to start it; non-Admin → 403 (split from SCRUM-131, 20 Dec)
 - [x] SCRUM-132 *(1 h)* `setup.sh`: checks Docker and the Compose plugin, asks only for the domain (or `localhost`), writes `.env` from `.env.example` with random secrets (database password, `SECRETS_ENCRYPTION_KEY`), `chmod 600`, starts the stack and prints the setup URL and where the token is. Refuses to overwrite an existing `.env`. Blocked by SCRUM-94
 - [x] SCRUM-133 *(1 h)* `/setup` page: setup token, workspace name, first Admin; then a "Create GitHub App" step (form post to GitHub with the manifest, for a personal account or an organization) with its status; empty, loading and error states
-- [ ] SCRUM-134 *(1 h)* Settings → System status page (Admin): the items from `GET /system/status`, each with what to do when it's red; on `localhost`, explains that GitHub can't reach the webhook and that the reconcile sweep keeps status moving
+- [x] SCRUM-134 *(1 h)* Settings → System status page (Admin): the items from `GET /system/status`, each with what to do when it's red; on `localhost`, explains that GitHub can't reach the webhook and that the reconcile sweep keeps status moving
 - [ ] SCRUM-135 *(1 h)* Integration: setup token (valid, wrong, reused, after setup), manifest state (replay, other session), conversion failure, settings decrypt with a wrong key, heartbeat stale → down; GitHub mocked with `respx`
 - [ ] SCRUM-136 *(45 min)* `docs/SELF_HOSTING.md` (clone → `./setup.sh` → browser), README link, guide §14.6 (`SECRETS_ENCRYPTION_KEY`), `.env.example`
 - [ ] SCRUM-95 *(30 min)* Production GitHub App created on the VPS instance through the manifest flow (SCRUM-130, 133); the `chmod 600` env file keeps only what `setup.sh` writes
@@ -338,7 +338,7 @@ Jira project **`SCRUM`** is the only work tracker (one board sprint plus one Epi
 <!-- Claude rewrites this block in the first session of each day (jira-workflow.md §1), keys only, no prose. -->
 - **Date:** Tue 22 Dec 2026 (Sprint 6 started Thu 17 Dec)
 - **Today's Tasks:** SCRUM-95 → 134 → 97 → 96 → 105
-- **Done today:** none
+- **Done today:** SCRUM-134
 - **Carried over:** none
 - **Blocked:** none
 - **Next:** SCRUM-135 · SCRUM-136 · SCRUM-99
