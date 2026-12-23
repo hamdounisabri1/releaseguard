@@ -9,6 +9,7 @@ Docker Compose, the reverse proxy and operations scripts for running ReleaseGuar
 | Production images: [`backend/Dockerfile`](../backend/Dockerfile), [`worker/Dockerfile`](../worker/Dockerfile) (context `backend/`), [`frontend/Dockerfile`](../frontend/Dockerfile) | Multi-stage, pinned slim bases, non-root; scanned by Trivy in the `images` job of `ci.yml` (`.trivyignore.yaml` lists one false positive) | SCRUM-93 (Sprint 6) |
 | [`postgres/init/`](postgres/init/) | First-start SQL for the local db: creates `releaseguard_test` | SCRUM-32 (Sprint 1) |
 | [`docker-compose.prod.yml`](docker-compose.prod.yml) | Production stack: proxy (Caddy), frontend, backend, worker, migrate, db ([below](#production-stack)) | SCRUM-94 (Sprint 6) |
+| [`docker-compose.e2e.yml`](docker-compose.e2e.yml), [`e2e/`](e2e/) | Overlay on the dev stack for the Playwright tests (project `releaseguard-e2e`), a fake GitHub and `run.sh` (`bash infra/e2e/run.sh`) | SCRUM-103 (Sprint 6) |
 | [`reverse-proxy/`](reverse-proxy/README.md) | Caddy: one origin, `/` → frontend, `/api` → backend, automatic TLS | SCRUM-94 (Sprint 6) |
 | [`scripts/`](scripts/README.md) | Backup, restore and deploy scripts | SCRUM-97 (Sprint 6) |
 

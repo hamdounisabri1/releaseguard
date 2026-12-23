@@ -1,0 +1,65 @@
+# E2E overlay on docker-compose.yml (SCRUM-103). Run it through infra/e2e/run.sh, which uses its own
+# compose project (releaseguard-e2e), so the dev stack and its data are never touched. No service
+# reads .env: a real GitHub App or AI key can't leak into a test run.
+
+x-app-env: &app-env
+  POSTGRES_PASSWORD: ${E2E_POSTGRES_PASSWORD:?run through infra/e2e/run.sh}
+  # Setup templates accept only an https origin; with ENV=local the Origin check also takes
+  # CORS_ORIGINS, which is where the browser really is.
+  SITE_ORIGIN: https://releaseguard-e2e.test
+  CORS_ORIGINS: http://localhost:3100
+  # GitHub is the fake in e2e/fake_github.py.
+  GITHUB_API_URL: http://fake-github:9000
+  GITHUB_WEB_URL: http://fake-github:9000
+  GITHUB_APP_ID: "12345"
+  GITHUB_APP_SLUG: releaseguard-e2e
+  GITHUB_APP_CLIENT_ID: Iv1.releaseguard-e2e
+  GITHUB_APP_CLIENT_SECRET: ${E2E_CLIENT_SECRET:?run through infra/e2e/run.sh}
+  GITHUB_APP_PRIVATE_KEY_PATH: /run/releaseguard/app.pem
+  GITHUB_WEBHOOK_SECRET: ${E2E_WEBHOOK_SECRET:?run through infra/e2e/run.sh}
+  GITHUB_OIDC_AUDIENCE: releaseguard-e2e
+  AI_API_KEY: ""
+
+services:
+  db:
+    env_file: !reset []
+    ports: !reset []
+    environment:
+      POSTGRES_PASSWORD: ${E2E_POSTGRES_PASSWORD:?run through infra/e2e/run.sh}
+
+  fake-github:
+    image: ghcr.io/astral-sh/uv:0.13.9-python3.12-trixie-slim
+    command: ["python", "-u", "/srv/fake_github.py"]
+    volumes:
+      - ./e2e/fake_github.py:/srv/fake_github.py:ro
+    healthcheck:
+      test:
+        - CMD
+        - python
+        - -c
+        - "import urllib.request; urllib.request.urlopen('http://127.0.0.1:9000/healthz', timeout=3)"
+      interval: 2s
+      timeout: 5s
+      retries: 30
+
+  backend:
+    env_file: !reset []
+    environment: *app-env
+    ports: !override
+      - "127.0.0.1:8100:8000"
+
+  worker:
+    env_file: !reset []
+    environment: *app-env
+    volumes:
+      # The key run.sh generated; never the base file's ~/.releaseguard default.
+      - ${E2E_KEY_DIR:?run through infra/e2e/run.sh}:/run/releaseguard:ro
+    depends_on:
+      fake-github:
+        condition: service_healthy
+
+  frontend:
+    environment:
+      NEXT_PUBLIC_API_BASE_URL: http://localhost:8100/api/v1
+    ports: !override
+      - "127.0.0.1:3100:3000"

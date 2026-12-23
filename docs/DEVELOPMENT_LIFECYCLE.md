@@ -1257,6 +1257,8 @@ flowchart TB
 | Failure-path | GitHub dispatch timeout and retries exhausted, run never appears, lost webhook (reconcile), duplicate and out-of-order webhooks, invalid OIDC token or claim mismatch, rejected/expired/stale approval, concurrent deployment 409, unhealthy endpoint, SSRF-blocked URL, rollback failure, AI unavailable | pytest (+ Playwright) | Each has at least one test |
 | Frontend unit | Status badges, formatters, hooks | Vitest + Testing Library *(recommendation)* | Key components |
 
+**E2E setup (SCRUM-103):** `bash infra/e2e/run.sh` runs the Playwright tests (`frontend/e2e/`) against the compose stack with the overlay `infra/docker-compose.e2e.yml`, in its own project, and removes it afterwards. GitHub is a local fake (`infra/e2e/fake_github.py`) and the test sends the signed `workflow_run` webhook itself, so no real GitHub, key or secret is involved. The journeys cover request, approve, deploy, roll back, a Viewer who can't act and a rejected request. Details: `.claude/rules/testing.md`.
+
 **Test data:** factories (`factory_boy` or plain builders); each test runs in a transaction that is rolled back. **Never** call the real GitHub or AI APIs in CI. Use mocks and recorded fixtures.
 
 ### 14.10 Quality gates
