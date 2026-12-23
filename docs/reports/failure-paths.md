@@ -51,3 +51,16 @@ Result: every scenario has at least one automated test. Three gaps between two m
 | A webhook arrives before the dispatch stored the run id: nothing moves, and the reconcile sweep recovers the result | `test_failure_sweep.py::test_a_webhook_that_beats_the_stored_run_id_is_ignored_and_reconcile_recovers_the_run` |
 | The real webhook arrives after reconcile already recovered the run: one event, one verification job | `test_failure_sweep.py::test_a_webhook_after_reconcile_recovered_the_run_changes_nothing` |
 | A rollback's dispatch times out until its retries run out: the original deployment is untouched and a new rollback is accepted | `test_failure_sweep.py::test_a_rollback_whose_dispatch_keeps_timing_out_fails_and_leaves_the_original` |
+
+## Self-hosting scenarios (SCRUM-135)
+
+`test_self_hosting_flow.py` chains the real routes and worker with GitHub faked by `respx`; the other files cover the single steps.
+
+| Scenario | Tests |
+|---|---|
+| Setup token to stored App, then a heartbeat older than 60 s reads `down` | `test_self_hosting_flow.py::test_installation_goes_from_setup_token_to_a_stored_app_and_a_watched_worker` |
+| Wrong setup token | `test_self_hosting_flow.py::test_wrong_setup_token_creates_nothing_and_the_real_one_still_works` |
+| Replayed manifest state | `test_self_hosting_flow.py::test_replayed_manifest_state_queues_no_second_conversion` |
+| Manifest state from another session | `test_self_hosting_flow.py::test_manifest_state_of_the_setup_session_is_refused_in_another_session` |
+| GitHub refuses the manifest conversion | `test_self_hosting_flow.py::test_refused_conversion_leaves_no_app_configured` |
+| Stored settings read with another encryption key | `test_self_hosting_flow.py::test_changed_encryption_key_stops_api_and_worker_without_printing_anything` |
