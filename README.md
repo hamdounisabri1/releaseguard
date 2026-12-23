@@ -39,6 +39,7 @@ The full checklist is in the [project plan](docs/PROJECT_PLAN.md). Work is track
 | [Project plan](docs/PROJECT_PLAN.md) | Sprints and their real dates, Task checklists, risks, MVP acceptance checklist |
 | [Architecture review](docs/ARCHITECTURE_REVIEW.md) + [ADRs](docs/adr/) | Design review of 23 Nov 2026 and the decisions it produced |
 | [Project specification (PDF)](docs/ReleaseGuard_Project_Specification.pdf) | The original spec |
+| [Self-hosting guide](docs/SELF_HOSTING.md) | From a clone to a running installation: `./setup.sh`, first-run setup, the GitHub App, operating it |
 | [Connect your repository](docs/CONNECT_YOUR_REPOSITORY.md) | What a repository needs (CI registration, `deploy.yml`, environments), with the setup pull request's rendered examples |
 | [GitHub App setup](docs/GITHUB_APP_SETUP.md) | Registering the development and production GitHub Apps, verifying them, rotating keys |
 | [VPS deploy runbook](docs/DEPLOY.md) | Bootstrapping the production instance, first-run setup, Create GitHub App |
@@ -66,7 +67,7 @@ CLAUDE.md       Instructions for Claude Code
 
 ## Getting started
 
-Install the production stack from a clone with one command: `./setup.sh --domain <host>` (or `./setup.sh` and answer `localhost`). It needs Docker with the Compose plugin; see [infra/README.md](infra/README.md#one-command-install).
+Install the production stack from a clone with one command: `./setup.sh --domain <host>` (or `./setup.sh` and answer `localhost`). It needs Docker with the Compose plugin; see [infra/README.md](infra/README.md#one-command-install). The full walk-through, from the clone to a working GitHub App, is in [docs/SELF_HOSTING.md](docs/SELF_HOSTING.md).
 
 The backend skeleton and the frontend shell run locally (commands in [CLAUDE.md](CLAUDE.md#commands)). To work on the project with Claude Code, follow [Setup after cloning](docs/AI_TOOLING.md#setup-after-cloning): it covers the prerequisites, plugins, and the GitHub and Jira tokens (kept in your OS environment, never in the repo). Commands still marked `(planned)` there are verified as their Tasks land.
 
