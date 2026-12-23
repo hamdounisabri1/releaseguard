@@ -55,7 +55,7 @@ frontend/       Next.js web UI (App Router, shadcn/ui)
 worker/         Worker entrypoint and container (Sprint 2)
 infra/          Docker Compose, Caddy reverse proxy, backup/restore scripts
 .claude/        Claude Code config: rules, skills, hooks, agents, commands
-.github/        PR template, CI workflow (ci.yml, SCRUM-33); release and nightly workflows come later
+.github/        PR template and workflows: ci.yml (checks), release.yml (tagged releases), nightly.yml (E2E)
 docs/           Lifecycle guide, project plan, architecture review, ADRs, AI tooling, spec
 CLAUDE.md       Instructions for Claude Code
 .env.example    Environment variables (filled in as they are introduced)

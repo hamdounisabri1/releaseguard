@@ -1232,10 +1232,10 @@ flowchart LR
     B --> S[Trivy scan<br/>fail on HIGH/CRITICAL]
     S -->|main only| P[Push to GHCR<br/>tag + digest]
     P --> D[Deploy to VPS<br/>compose pull + up · alembic upgrade]
-    D --> E[Smoke test /healthz<br/>+ Playwright E2E]
+    D --> E[Smoke test /healthz]
 ```
 
-Workflows in `releaseguard/.github/workflows/`: `ci.yml` (all PRs), `release.yml` (main or tags: build, scan, push, deploy), and `nightly.yml` (full E2E plus a backup restore test, *recommendation*).
+Workflows in `releaseguard/.github/workflows/`: `ci.yml` (all PRs), `release.yml` (main or tags: build, scan, push, deploy), and `nightly.yml` (the Playwright E2E through `infra/e2e/run.sh`: daily, by hand, on `main` and on PRs that touch what it covers; not a required check).
 
 ### 14.9 Testing strategy
 
