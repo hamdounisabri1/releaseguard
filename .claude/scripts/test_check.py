@@ -80,6 +80,9 @@ def test_tier_table_matches_git_workflow() -> None:
         (["backend/app/api/v1/apps.py"], ["backend", "api-types"]),
         (["frontend/app/page.tsx"], ["frontend"]),
         ([".claude/scripts/check.py", ".claude/commands/bulk.md"], ["tooling"]),
+        (["infra/reverse-proxy/Caddyfile"], ["tooling"]),
+        (["infra/docker-compose.monitoring.yml"], ["tooling"]),
+        (["infra/monitoring/releaseguard-dashboard.json"], ["tooling"]),
     ],
 )
 def test_areas_for_changed_files(files: list[str], areas: list[str]) -> None:

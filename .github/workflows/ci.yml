@@ -79,6 +79,8 @@ jobs:
           uv run alembic check
       - name: pytest
         run: uv run pytest --cov=app --cov-report=xml --cov-report=term
+      - name: Metrics stay private (proxy and monitoring overlay)
+        run: uv run pytest ../infra/tests/test_monitoring.py
       - name: Upload coverage report
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2

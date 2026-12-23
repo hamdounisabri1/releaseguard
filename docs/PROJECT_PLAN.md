@@ -282,7 +282,7 @@ Each Task carries its size in hours next to its key, *(1 h)*. Each sprint headin
 - [x] SCRUM-94 *(45 min)* Production `docker-compose.yml`: proxy (Caddy, automatic TLS, `/` → frontend and `/api` → backend on **one origin**), frontend, backend, worker, db (named volume, not exposed publicly)
 - [x] SCRUM-96 *(1 h)* `release.yml`: build → **Trivy (fail on HIGH/CRITICAL)** → push to GHCR → SSH deploy (`compose pull`, `alembic upgrade head`, `up -d`) → smoke test `/healthz`
 - [x] SCRUM-97 *(45 min)* `infra/scripts/backup.sh` (nightly `pg_dump`, retention, off-host copy) and `restore.sh`. **Run one restore test.**
-- [ ] SCRUM-98 *(30 min)* Prometheus `/metrics` and a Grafana dashboard (`p2`)
+- [x] SCRUM-98 *(30 min)* Prometheus `/metrics` and a Grafana dashboard (`p2`)
 
 **Self-hosting** (added 2 Dec 2026; nobody edits `.env` or registers the GitHub App by hand, and the worker starts with the stack)
 - [x] SCRUM-127 *(30 min)* ADR-0009: instance settings (GitHub App credentials, AI key) stored **encrypted in Postgres** with one `SECRETS_ENCRYPTION_KEY` from the env; env values win when set; key rotation; the one-time setup token. Updates `security.md` (App credentials no longer only in the env file)
@@ -338,7 +338,7 @@ Jira project **`SCRUM`** is the only work tracker (one board sprint plus one Epi
 <!-- Claude rewrites this block in the first session of each day (jira-workflow.md §1), keys only, no prose. -->
 - **Date:** Wed 23 Dec 2026 (Sprint 6 started Thu 17 Dec)
 - **Today's Tasks:** SCRUM-103 → 137 → 98 → 104 → 135
-- **Done today:** SCRUM-103 · SCRUM-137
+- **Done today:** SCRUM-103 · SCRUM-137 · SCRUM-98
 - **Carried over:** none
 - **Blocked:** none
 - **Next:** SCRUM-136 · SCRUM-106 · SCRUM-107

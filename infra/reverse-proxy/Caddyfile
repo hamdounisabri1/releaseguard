@@ -12,6 +12,11 @@
 		Referrer-Policy strict-origin-when-cross-origin
 	}
 
+	# Prometheus metrics are private (SCRUM-98): scraped on the compose network only.
+	handle /metrics {
+		respond 404
+	}
+
 	handle /api/* {
 		reverse_proxy backend:8000
 	}

@@ -69,6 +69,27 @@ Pushing a tag `vX.Y.Z` (or `vX.Y.Z-rc.1`) runs [`release.yml`](../.github/workfl
 - **Packages must be pullable by the VPS:** the images carry the `org.opencontainers.image.source` label, so GHCR links them to this repository. If the first `pull` is denied, make each `releaseguard-*` package public (or add a read token on the VPS) once.
 - Tests of the script: `uv run --no-project --with pytest pytest infra/tests/test_deploy_sh.py` (fake `git`, `docker`, `curl`, `flock`). The workflow is linted with `uvx --from actionlint-py actionlint`. The first real tag run is the end-to-end check.
 
+## Monitoring
+
+Optional (SCRUM-98). `docker-compose.monitoring.yml` is an overlay on either compose file (Docker Compose 2.23.1 or later). Prometheus scrapes the backend's `GET /metrics` on the compose network, and Grafana shows the provisioned dashboard **ReleaseGuard**: deployments by status, the job queue (pending, running, dead, oldest due job), the worker's heartbeat age and environment health.
+
+`/metrics` has no authentication, so it stays private: Caddy answers 404 for it, it isn't in the OpenAPI document, and it holds installation-wide counts only (no names or ids). Prometheus publishes no port and Grafana listens on `127.0.0.1` only (port `GRAFANA_PORT`, default 3001). Log in as `admin` with `GRAFANA_ADMIN_PASSWORD`; the overlay refuses to start without it.
+
+```bash
+# Dev: set the variable in your shell
+GRAFANA_ADMIN_PASSWORD=<password> docker compose -f infra/docker-compose.yml -f infra/docker-compose.monitoring.yml up -d --wait
+# Production, on the VPS, with GRAFANA_ADMIN_PASSWORD in its own file, .env.monitoring (chmod 600, git-ignored).
+# Not in .env: the backend and worker containers load that whole file.
+# deploy.sh checks files out readable by the deploy user only, and Grafana runs as another user, so:
+chmod a+r infra/monitoring/releaseguard-dashboard.json
+# Recreates the backend to put it on the scrape network.
+docker compose --env-file .env --env-file .env.monitoring -f infra/docker-compose.prod.yml -f infra/docker-compose.monitoring.yml up -d --wait --no-build --no-deps backend prometheus grafana
+```
+
+On the VPS, open a tunnel from your machine (`ssh -L 3001:127.0.0.1:3001 <user>@<vps>`), then browse to `http://127.0.0.1:3001`.
+
+**Run both production commands (`chmod`, then `docker compose`) again after every release deploy or rollback:** `deploy.sh` recreates the backend from the production file alone, which takes it off the scrape network (the dashboard's "Metrics scrape" panel shows `down`). Grafana keeps no data volume: the dashboard and the password come from this repo and the environment each time the container is created, so save dashboard changes to `monitoring/releaseguard-dashboard.json`. To remove it: the same env and compose files with `rm -s -f prometheus grafana`.
+
 ## Backups
 
 `scripts/backup.sh` dumps the `db` service (`pg_dump -Fc`, files mode 600) to `<dest>/daily/rg-<UTC stamp>.dump`, copies Sunday dumps to `weekly/`, keeps 7 daily and 4 weekly, and copies the new dump off-host (`rsync`, else `scp`, both with `BatchMode=yes` and `StrictHostKeyChecking=yes`, so add the backup host's key to `known_hosts` first) to `BACKUP_OFFHOST_DEST` (for example `user@backup-host:/srv/rg/`). Default `--dest`: `/var/backups/releaseguard` as root, else `~/backups/releaseguard`. Without `BACKUP_OFFHOST_DEST` it fails unless `--local-only` is passed. A failed run exits non-zero and writes one line to stderr and to `<dest>/backup.log`. The 7/4 retention applies to the local folders only: give the backup host its own clean-up (for example a `find /srv/rg -name 'rg-*.dump' -mtime +35 -delete` cron there).

@@ -1208,6 +1208,7 @@ docker compose -f infra/docker-compose.yml up -d --wait   # db + backend (migrat
 | `BACKEND_IMAGE`, `WORKER_IMAGE`, `FRONTEND_IMAGE` | production compose | Image references, pinned by digest (`…@sha256:…`); unset, the images are built from the repo |
 | `RELEASEGUARD_ENV_FILE` | production compose | The env file the containers read (default `../.env`, required, `chmod 600`) |
 | `CORS_ORIGINS`, `LOG_LEVEL`, `ENV` | backend | `CORS_ORIGINS` is used only when `ENV=local` (frontend and API on different ports) |
+| `GRAFANA_ADMIN_PASSWORD`, `GRAFANA_PORT` | monitoring overlay `grafana` | Optional overlay only (`infra/docker-compose.monitoring.yml`, SCRUM-98). The password of Grafana's `admin` (secret; the overlay refuses to start without it) and its port on `127.0.0.1` (default 3001). Read by Compose interpolation: the shell in dev, a separate `.env.monitoring` passed as a second `--env-file` in production, never `.env`, which the app containers load whole |
 
 ### 14.7 Environments for ReleaseGuard itself
 
@@ -1280,7 +1281,7 @@ Use `pre-commit` hooks for Ruff, ESLint, Prettier and gitleaks to catch problems
 - A middleware generates or propagates an `X-Request-ID` header.
 - `GET /healthz` (liveness) and `GET /readyz` (database reachable) for ReleaseGuard itself.
 - The worker logs each job's start, finish, retry and failure.
-- Optional extension: a Prometheus `/metrics` endpoint and a Grafana dashboard.
+- **Metrics (optional, SCRUM-98):** `GET /metrics` at the backend's root, in Prometheus format, computed from the database on each scrape: `releaseguard_deployments{status}`, `releaseguard_environments{health_status}`, `releaseguard_jobs{kind,status}` (pending, running, dead), `releaseguard_oldest_due_job_age_seconds` and `releaseguard_worker_last_seen_age_seconds` (absent until a worker has run). Installation-wide counts only, labelled with enum values. It is private: no authentication, outside OpenAPI and refused by Caddy. A database failure answers 503. The overlay `infra/docker-compose.monitoring.yml` adds Prometheus and a provisioned Grafana dashboard on `127.0.0.1` (`infra/README.md` § Monitoring).
 
 ### 14.12 Operations runbooks
 **Backup and restore:**
