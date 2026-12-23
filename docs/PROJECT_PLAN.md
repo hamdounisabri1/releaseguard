@@ -312,7 +312,7 @@ Each Task carries its size in hours next to its key, *(1 h)*. Each sprint headin
 - [x] SCRUM-105 *(15 min)* Coverage report; Trivy report (secrets removed)
 
 **Documentation and portfolio**
-- [ ] SCRUM-106 *(30 min)* README: architecture diagram, features, local setup, demo credentials (non-production)
+- [x] SCRUM-106 *(30 min)* README: architecture diagram, features, local setup, demo credentials (non-production)
 - [ ] SCRUM-107 *(15 min)* ER diagram, API docs link, TaskFlow workflow docs
 - [ ] SCRUM-108 *(45 min)* Screenshots and a 3–5 minute walkthrough video (approvals, failure, AI, rollback)
 - [ ] SCRUM-109 *(30 min)* Rehearse the [demo script](DEVELOPMENT_LIFECYCLE.md#172-demo-script--10-minutes) twice on the live instance
@@ -338,7 +338,7 @@ Jira project **`SCRUM`** is the only work tracker (one board sprint plus one Epi
 <!-- Claude rewrites this block in the first session of each day (jira-workflow.md §1), keys only, no prose. -->
 - **Date:** Wed 23 Dec 2026 (Sprint 6 started Thu 17 Dec)
 - **Today's Tasks:** SCRUM-103 → 137 → 98 → 104 → 135
-- **Done today:** SCRUM-103 · SCRUM-137 · SCRUM-98 · SCRUM-104 · SCRUM-135 · SCRUM-136
+- **Done today:** SCRUM-103 · SCRUM-137 · SCRUM-98 · SCRUM-104 · SCRUM-135 · SCRUM-136 · SCRUM-106
 - **Carried over:** none
 - **Blocked:** none
 - **Next:** SCRUM-136 · SCRUM-106 · SCRUM-107
