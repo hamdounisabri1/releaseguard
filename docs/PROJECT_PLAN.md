@@ -7,7 +7,7 @@
 | Sizing | Every Task is sized in hours next to its checkbox, *(1 h)*, and split when it's over 2 h. Sizes show how big a Task is; they are not a timetable |
 | Started | Mon 23 Nov 2026, Sprint 0 |
 | Finish | MVP `v1.0.0` + live demo when Sprint 6 closes |
-| Spec | [ReleaseGuard_Project_Specification.pdf](../ReleaseGuard_Project_Specification.pdf) |
+| Spec | [ReleaseGuard_Project_Specification.pdf](ReleaseGuard_Project_Specification.pdf) |
 | Team reference | [DEVELOPMENT_LIFECYCLE.md](DEVELOPMENT_LIFECYCLE.md) (architecture, stack, data model, process) |
 
 ---
@@ -296,7 +296,7 @@ Each Task carries its size in hours next to its key, *(1 h)*. Each sprint headin
 - [x] SCRUM-133 *(1 h)* `/setup` page: setup token, workspace name, first Admin; then a "Create GitHub App" step (form post to GitHub with the manifest, for a personal account or an organization) with its status; empty, loading and error states
 - [x] SCRUM-134 *(1 h)* Settings → System status page (Admin): the items from `GET /system/status`, each with what to do when it's red; on `localhost`, explains that GitHub can't reach the webhook and that the reconcile sweep keeps status moving
 - [x] SCRUM-135 *(1 h)* Integration: setup token (valid, wrong, reused, after setup), manifest state (replay, other session), conversion failure, settings decrypt with a wrong key, heartbeat stale → down; GitHub mocked with `respx`
-- [ ] SCRUM-136 *(45 min)* `docs/SELF_HOSTING.md` (clone → `./setup.sh` → browser), README link, guide §14.6 (`SECRETS_ENCRYPTION_KEY`), `.env.example`
+- [x] SCRUM-136 *(45 min)* `docs/SELF_HOSTING.md` (clone → `./setup.sh` → browser), README link, guide §14.6 (`SECRETS_ENCRYPTION_KEY`), `.env.example`
 - [x] SCRUM-95 *(30 min)* Production GitHub App created on the VPS instance through the manifest flow (SCRUM-130, 133); the `chmod 600` env file keeps only what `setup.sh` writes
 
 **Product polish**
@@ -312,8 +312,13 @@ Each Task carries its size in hours next to its key, *(1 h)*. Each sprint headin
 - [x] SCRUM-105 *(15 min)* Coverage report; Trivy report (secrets removed)
 
 **Documentation and portfolio**
-- [ ] SCRUM-106 *(30 min)* README: architecture diagram, features, local setup, demo credentials (non-production)
-- [ ] SCRUM-107 *(15 min)* ER diagram, API docs link, TaskFlow workflow docs
+- [x] SCRUM-106 *(30 min)* README: architecture diagram, features, local setup, demo credentials (non-production)
+- [x] SCRUM-107 *(15 min)* ER diagram, API docs link, TaskFlow workflow docs
+- [ ] SCRUM-145 *(45 min)* Bug: Settings → System shows the development worker command in production; return the command by `ENV`, with a regression test (found in SCRUM-136)
+- [ ] SCRUM-146 *(2 h)* Members API: list, add, change role, remove (guide §9); the last Admin can't be removed or demoted; audited. Decide first how a new member gets a password (no email in v1)
+- [ ] SCRUM-147 *(2 h)* Settings → Members page on SCRUM-146; replaces "One user for now" in `SELF_HOSTING.md`
+- [ ] SCRUM-148 *(45 min)* Run the README local setup from a fresh clone (not run in SCRUM-106); fix the outdated `GITHUB_API_URL` comment in `.env.example`
+- [ ] SCRUM-149 *(2 h)* Run `SELF_HOSTING.md` end to end to a green status page: setup-token command, GitHub App, real domain, Operate commands (partly verified in SCRUM-136)
 - [ ] SCRUM-108 *(45 min)* Screenshots and a 3–5 minute walkthrough video (approvals, failure, AI, rollback)
 - [ ] SCRUM-109 *(30 min)* Rehearse the [demo script](DEVELOPMENT_LIFECYCLE.md#172-demo-script--10-minutes) twice on the live instance
 
@@ -337,11 +342,11 @@ Jira project **`SCRUM`** is the only work tracker (one board sprint plus one Epi
 ### Today
 <!-- Claude rewrites this block in the first session of each day (jira-workflow.md §1), keys only, no prose. -->
 - **Date:** Wed 23 Dec 2026 (Sprint 6 started Thu 17 Dec)
-- **Today's Tasks:** SCRUM-103 → 137 → 98 → 104 → 135
-- **Done today:** SCRUM-103 · SCRUM-137 · SCRUM-98 · SCRUM-104 · SCRUM-135
+- **Today's Tasks:** SCRUM-103 → 137 → 98 → 104 → 135 → 136 → 106 → 107
+- **Done today:** SCRUM-103 · SCRUM-137 · SCRUM-98 · SCRUM-104 · SCRUM-135 · SCRUM-136 · SCRUM-106 · SCRUM-107
 - **Carried over:** none
 - **Blocked:** none
-- **Next:** SCRUM-136 · SCRUM-106 · SCRUM-107
+- **Next:** SCRUM-145 · SCRUM-146 · SCRUM-147 · SCRUM-148 · SCRUM-149 · SCRUM-108 · SCRUM-109
 
 ### Labels
 | Group | Labels |

@@ -5,7 +5,7 @@
 
 | Item | Value |
 |---|---|
-| Source specification | [ReleaseGuard_Project_Specification.pdf](../ReleaseGuard_Project_Specification.pdf) (v1.0, 22 Nov 2026) |
+| Source specification | [ReleaseGuard_Project_Specification.pdf](ReleaseGuard_Project_Specification.pdf) (v1.0, 22 Nov 2026) |
 | Execution plan | [PROJECT_PLAN.md](PROJECT_PLAN.md) |
 | Audience | Anyone building, reviewing or demoing ReleaseGuard |
 | Status | Living document. Update it whenever architecture, process or scope changes |
@@ -485,7 +485,7 @@ PostgreSQL is the **source of truth**. Releases, deployment attempts, approval d
 erDiagram
     users ||--o{ workspace_members : "belongs to"
     workspaces ||--o{ workspace_members : has
-    users ||--o{ sessions : has
+    workspace_members ||--o{ sessions : has
     workspaces ||--o{ applications : owns
     workspaces ||--o{ integrations : connects
     integrations ||--o{ installation_repositories : lists
@@ -740,12 +740,18 @@ erDiagram
     }
 ```
 
-Two infrastructure tables sit outside the diagram:
+To stay readable, the diagram doesn't draw two kinds of foreign key: `workspace_id` → `workspaces` on tenant tables (where no edge is shown) and the user references (`requested_by`, `created_by`, `reviewer_id`, `actor_id` → `users`). `sessions` references the membership, `(workspace_id, user_id)` → `workspace_members`.
+
+Six infrastructure tables sit outside the diagram:
 
 | Table | Columns | Notes |
 |---|---|---|
 | `webhook_deliveries` | `delivery_id` PK, `event`, `received_at`, `processed_at`, `outcome` | Idempotent webhook intake |
 | `jobs` | `id`, `workspace_id` (nullable for global sweeps), `kind`, `payload` jsonb, `status` (`pending/running/done/dead`), `run_after`, `attempts`, `max_attempts`, `locked_until`, `last_error`, `dedupe_key` UK, `created_at`, `updated_at` | Outbox, retry queue and scheduler in one ([ADR-0004](adr/0004-postgres-jobs-table.md)) |
+| `instance_settings` | `name` PK, `key_id`, `nonce`, `ciphertext`, `updated_at` | Encrypted installation credentials (§7.2) |
+| `github_app_registrations` | `id`, `workspace_id` FK, `requested_by_user_id` FK, `session_id` FK (nullable), `status`, `state_hash`, `state_expires_at`, `code`, `failure_reason`, `app_slug`, `created_at`, `updated_at` | GitHub App manifest flow (§7.2) |
+| `setup_tokens` | `id` PK (always 1), `token_hash`, `created_at`, `used_at` | SHA-256 of the first-run setup token, never the token itself |
+| `worker_heartbeats` | `worker_id` PK, `started_at`, `last_seen_at`, `github_status`, `github_reason`, `github_checked_at` | Worker liveness and GitHub reachability (§7.3) |
 
 ### 7.2 Key relationships
 - One workspace owns many applications and has many members. **Every tenant table carries `workspace_id`**, and child tables reference their parent with a composite FK (for example `(application_id, workspace_id)` → `applications (id, workspace_id)`), so no row can point across workspaces.
@@ -842,13 +848,13 @@ Implement transitions as one table, `ALLOWED_TRANSITIONS: dict[Status, frozenset
 
 ## 9. REST API surface
 
-*(Recommendation, derived from the spec's `api/v1` router modules.)* All routes are prefixed with `/api/v1`, need an authenticated session unless noted, and are scoped to the caller's workspace. FastAPI generates the OpenAPI docs at `/docs`.
+*(Recommendation, derived from the spec's `api/v1` router modules.)* All routes are prefixed with `/api/v1`, need an authenticated session unless noted, and are scoped to the caller's workspace. FastAPI generates the OpenAPI docs: on the local stack they are at `http://localhost:8000/docs`. In production Caddy sends `/docs` to the frontend, so they aren't served on the public origin. To get the document without a server, run `uv run python -m app.scripts.export_openapi ../openapi.json` from `backend/`.
 
 | Area | Method & path | Purpose | Min. role |
 |---|---|---|---|
 | Auth | `POST /auth/login` · `POST /auth/logout` · `GET /auth/me` | Session management; login is throttled (429 `too_many_attempts` + `Retry-After`) | public / any |
 | Setup | `GET /setup/status` · `POST /setup` | First-run only: `{setup_required: true}`; `POST` (setup token + workspace + first Admin) → 201 and a session. Both are 404 once a workspace exists; wrong token 403 `invalid_setup_token` | public |
-| Workspace | `GET /workspace` · `PATCH /workspace/settings` · `GET/POST/PATCH/DELETE /workspace/members[/{id}]` | Workspace, `block_self_approval` (audited `workspace.settings_updated`; 422 for a null or unknown field), members | Viewer / Admin |
+| Workspace | `GET /workspace` · `PATCH /workspace/settings` · `GET/POST/PATCH/DELETE /workspace/members[/{id}]` (**not built**: there are no member endpoints yet) | Workspace, `block_self_approval` (audited `workspace.settings_updated`; 422 for a null or unknown field), members | Viewer / Admin |
 | Dashboard | `GET /dashboard/summary?from=&to=` | Summary cards, environment matrix, recent activity, pending approvals, failures and dead jobs (SCRUM-99). `from` included, `to` excluded, both need a time zone, 422 `invalid_date_range` when `from` isn't before `to`; default the 30 days up to now; the response returns the range it used (`range_from`, `range_to`) | Viewer |
 | Applications | `GET/POST /applications` (create fills `repository_id` from the synced list; 422 `repository_mismatch` for an id listed under another name, or a listed name with another id) · `GET/PATCH /applications/{id}` (PATCH refuses the same contradictions, 422 `repository_mismatch`) · `POST /applications/{id}/archive` | Application CRUD | Viewer / Developer |
 | | `POST /applications/{id}/setup-pr` (body `{deploy_method: ssh_compose\|custom}`) · `GET /applications/{id}/setup-pr` | Open (or update) the setup pull request from `releaseguard/setup` (SCRUM-119): 202 with the row (`requested`) and a `github.open_setup_pr` job, audited `application.setup_pr_requested`; a request still `requested` with the same `deploy_method` returns it with no second job (another method supersedes it: next `request_count`, its own job). 409 `application_archived`, `github_not_connected`, `repository_id_required`, `repository_not_in_installation`, `setup_not_renderable` (`details.field`, `details.code`, never the value). GET: 404 until requested | Developer / Viewer |
@@ -916,7 +922,22 @@ sequenceDiagram
 | `ci.yml` | push / PR | Lint, tests, Trivy, build and publish the image, capture the digest; on the default branch or a tag, register the release with an OIDC token (`permissions: id-token: write`) |
 | `deploy.yml` | `workflow_dispatch` **only** | Deploy one digest to one environment. Used for every environment **and** for rollback ([ADR-0005](adr/0005-single-deploy-workflow.md)) |
 
-`deploy.yml` sets `run-name: deploy-${{ inputs.deployment_id }}` and `environment: ${{ inputs.environment }}` on its job, so GitHub environment protection rules and environment-scoped secrets apply to production. Its steps: validate the digest format → pull `ghcr.io/<owner>/taskflow@<digest>` → check that the pulled digest matches → deploy to the environment's Compose project.
+TaskFlow's [README § Workflows](https://github.com/hamdounisabri1/taskflow#workflows) describes both from its side.
+
+`deploy.yml` sets `run-name: deploy-${{ inputs.deployment_id }}` and `environment: ${{ inputs.environment }}` on its job, so GitHub environment protection rules and environment-scoped secrets apply to production. Its steps: validate the four inputs, the triggering actor (ReleaseGuard only) and the host variables → refuse a run created more than 30 minutes ago → check that the digest exists in GHCR → SSH to the host, where the key's forced command pulls `ghcr.io/<owner>/taskflow@<digest>`, checks the digest again and starts the environment's Compose project.
+
+**Dispatch contract** (checked against TaskFlow `deploy.yml` at commit `b53eb11`):
+
+| Input | ReleaseGuard sends | TaskFlow `deploy.yml` | Differs? |
+|---|---|---|---|
+| `release_id` | the release's UUID | required string, lowercase UUID | no |
+| `image_digest` | the release's `sha256:<64 hex>` | required string, `sha256:` plus 64 lowercase hex | no |
+| `environment` | the environment type: `development`, `staging` or `production` | required choice of those three | no |
+| `deployment_id` | the deployment's UUID | required string, lowercase UUID; also the `run-name` | no |
+
+A workflow with a missing, extra or renamed input is defective: fix the workflow, not ReleaseGuard. Any "yes" in this table is a defect.
+
+On a push, `ci.yml` registers the release with `POST /releases/ci`, sending `version`, `commit_sha`, `image_repository`, `image_tag` (equal to `version`), `image_digest` and `workflow_run_id`.
 
 ### 10.3 Dispatch inputs, correlation and callbacks
 - **Inputs:** exactly `release_id`, `image_digest`, `environment` (`development|staging|production`), `deployment_id`. **Never** accept arbitrary shell commands, refs or targets from the API or the AI.
@@ -1177,7 +1198,7 @@ cd ../frontend && pnpm install && pnpm dev   # http://localhost:3000
 docker compose -f infra/docker-compose.yml up -d --wait   # db + backend (migrates + seeds) + frontend, hot reload
 ```
 
-**Seed data:** one workspace, four users (one per role), the TaskFlow application with three environments, and some example releases and deployments, so every screen has content.
+**Seed data:** one workspace, four users (one per role) and the TaskFlow application with its three environments. The seed creates no releases or deployments, and refuses `ENV=production`.
 
 **Testing GitHub webhooks locally:** a **smee.io** channel forwards the **separate development GitHub App**'s deliveries to `http://127.0.0.1:8000/api/v1/github/webhooks` (`npx -y smee-client@5.0.0 --url <channel> --target …`); cloudflared is the byte-exact fallback. Start, stop, verify and Redeliver steps: [GITHUB_APP_SETUP.md § Run the webhook tunnel](GITHUB_APP_SETUP.md#run-the-webhook-tunnel). The endpoint answers `{"outcome": …}` for every signed delivery (`applied`, `duplicate`, `mismatch`, `ignored_state`, …) and 401 for a missing or invalid signature; `infra/scripts/webhook_echo.py` still checks the tunnel alone.
 
@@ -1192,8 +1213,8 @@ docker compose -f infra/docker-compose.yml up -d --wait   # db + backend (migrat
 | `GITHUB_APP_CLIENT_ID`, `GITHUB_APP_CLIENT_SECRET` | worker | The App's OAuth client. The secret is **backend/worker only**, never `NEXT_PUBLIC_*`. They exchange the install callback's code to check that the Admin can access the installation (SCRUM-113); either unset, `github.verify_installation` waits in `pending` |
 | `GITHUB_WEB_URL` | worker | GitHub's web host for the OAuth token exchange (default `https://github.com`) |
 | `GITHUB_APP_SLUG` | backend | The App's URL name (`github.com/apps/<slug>`); `GET /integrations/github/install-url` builds Settings → GitHub's **Connect** link from it. Not secret; empty means the page shows manual install steps |
-| `GITHUB_API_URL` | worker | GitHub REST base URL (default `https://api.github.com`). The worker runs the GitHub jobs only when `GITHUB_APP_ID` and `GITHUB_APP_PRIVATE_KEY_PATH` are both set; otherwise they wait in `pending` |
-| `SECRETS_ENCRYPTION_KEY`, `SECRETS_ENCRYPTION_KEY_PREVIOUS` | backend, worker | **Backend only; secret.** Optional. 32 random bytes in base64 (`openssl rand -base64 32`) that encrypt the `instance_settings` rows (AES-256-GCM, ADR-0009). Unset: nothing can be stored; with rows stored, an unset or wrong key stops startup with an error that prints no value. `_PREVIOUS` is the old key during a rotation (decrypt only, must differ from the current key). Back it up with `.env`: a lost key loses the stored secrets |
+| `GITHUB_API_URL` | worker | GitHub REST base URL (default `https://api.github.com`). The worker runs the GitHub jobs only when an App is configured: `GITHUB_APP_ID` with a private key in the env, or the credentials stored by the manifest flow (ADR-0009); otherwise they wait in `pending` |
+| `SECRETS_ENCRYPTION_KEY`, `SECRETS_ENCRYPTION_KEY_PREVIOUS` | backend, worker | **Backend only; secret.** Optional. 32 random bytes in base64 (`openssl rand -base64 32`) that encrypt the `instance_settings` rows (AES-256-GCM, ADR-0009). Unset: nothing can be stored; with rows stored, an unset or wrong key stops startup with an error that prints no value. `_PREVIOUS` is the old key during a rotation (decrypt only, must differ from the current key). Back it up with `.env`: a lost key loses the stored secrets. `setup.sh` writes it, and **Create GitHub App** needs it ([SELF_HOSTING.md](SELF_HOSTING.md)) |
 | `GITHUB_OIDC_AUDIENCE` | backend | Expected `aud` of CI OIDC tokens (for example `releaseguard`); not secret. Unset: `POST /releases/ci` refuses every token (fails closed) |
 | `SITE_ORIGIN` | backend | The public origin (`https://<host>`) for the CSRF Origin check |
 | `WORKER_POLL_INTERVAL_SECONDS`, `WORKER_JOB_LEASE_SECONDS`, `WORKER_BACKOFF_BASE_SECONDS`, `WORKER_BACKOFF_MAX_SECONDS` | worker | Idle poll (1 s), job lease before another worker may re-run a crashed job (300 s), retry backoff base · 2^(attempt−1) capped (5 s, 600 s) |
@@ -1288,10 +1309,9 @@ Use `pre-commit` hooks for Ruff, ESLint, Prettier and gitleaks to catch problems
 - Run `pg_dump` nightly (cron on the VPS) to a compressed file, keep 7 daily and 4 weekly copies, and copy them off-host.
 - **Test the restore** monthly (and in `nightly.yml` if possible): restore into a scratch container, run `alembic current` and a row-count sanity check.
 
-**Deploying ReleaseGuard:**
+**Deploying ReleaseGuard:** a release tag deploys through `release.yml` ([infra/README.md § Release](../infra/README.md#release)); an installation built from a clone is updated as in [SELF_HOSTING.md § Operate](SELF_HOSTING.md#operate). Migrations run in the one-shot `migrate` service. Health check:
 ```bash
-docker compose pull && docker compose run --rm backend alembic upgrade head && docker compose up -d
-curl -fsS https://<host>/api/v1/healthz
+curl -fsS https://<host>/healthz
 ```
 
 **Rolling back ReleaseGuard itself:** pin the previous image digests in `.env` (`BACKEND_IMAGE=ghcr.io/…@sha256:…`) and run `docker compose up -d`. Migrations must stay **backward-compatible for one release** (expand, then contract) so that code rollback is safe.
