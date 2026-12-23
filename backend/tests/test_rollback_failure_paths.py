@@ -12,11 +12,11 @@ from typing import Any
 import pytest
 import respx
 from httpx import AsyncClient, Response
-from sqlalchemy import select
+from sqlalchemy import func, inspect, select
 from sqlalchemy.orm import Session
 
 from app.core.permissions import Role
-from app.models import Deployment, Environment, Job, Release, Workspace
+from app.models import Deployment, DeploymentEvent, Environment, Job, Release, Workspace
 from app.models.enums import DeploymentStatus, EnvironmentType, EventSource, OperationType
 from app.services import deployment_service
 from tests.conftest import SITE_ORIGIN, sign_in
@@ -94,17 +94,18 @@ async def _post(client: AsyncClient, environment: Environment, release: Release)
 
 
 def _original_state(db: Session, world: World) -> tuple[Any, ...]:
+    """Every column of the original, its number of events, and the current deployment (last)."""
     db.expire_all()
     original = db.get(Deployment, world.bad_deployment.id)
     environment = db.get(Environment, world.production.id)
     assert original is not None and environment is not None
-    return (
-        original.status,
-        original.finished_at,
-        original.error_code,
-        original.operation_type,
-        environment.current_deployment_id,
+    events = db.scalar(
+        select(func.count())
+        .select_from(DeploymentEvent)
+        .where(DeploymentEvent.deployment_id == original.id)
     )
+    columns = {c.key: getattr(original, c.key) for c in inspect(Deployment).column_attrs}
+    return columns, events, environment.current_deployment_id
 
 
 async def _queue_rollback(client: AsyncClient, db: Session, world: World) -> Deployment:
@@ -321,7 +322,7 @@ async def test_a_rollback_that_ends_unhealthy_leaves_the_original_untouched(
         await _run_checks(db, _fresh(db, rollback), 10, resolver=_public)
 
     assert _fresh(db, rollback).status == "unhealthy"
-    assert _original_state(db, world)[:4] == original_before[:4]
+    assert _original_state(db, world)[:2] == original_before[:2]
 
 
 # --- an approval-gated rollback that is rejected ----------------------------------------------
