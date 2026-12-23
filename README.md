@@ -125,6 +125,7 @@ Install the production stack from a clone with one command: `./setup.sh --domain
 | Doc | Contents |
 |---|---|
 | [Development lifecycle guide](docs/DEVELOPMENT_LIFECYCLE.md) | Architecture, stack, data model, state machine, API, security, process |
+| [ER diagram](docs/DEVELOPMENT_LIFECYCLE.md#71-entity-relationship-diagram) · [API docs](docs/DEVELOPMENT_LIFECYCLE.md#9-rest-api-surface) · [TaskFlow workflows](docs/DEVELOPMENT_LIFECYCLE.md#102-workflow-files-in-the-taskflow-repository) | The database schema, the REST API and its OpenAPI docs, and the dispatch contract with `deploy.yml` |
 | [Project plan](docs/PROJECT_PLAN.md) | Sprints and their real dates, Task checklists, risks, MVP acceptance checklist |
 | [Architecture review](docs/ARCHITECTURE_REVIEW.md) + [ADRs](docs/adr/) | Design review of 23 Nov 2026 and the decisions it produced |
 | [Project specification (PDF)](docs/ReleaseGuard_Project_Specification.pdf) | The original spec |

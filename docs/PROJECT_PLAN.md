@@ -7,7 +7,7 @@
 | Sizing | Every Task is sized in hours next to its checkbox, *(1 h)*, and split when it's over 2 h. Sizes show how big a Task is; they are not a timetable |
 | Started | Mon 23 Nov 2026, Sprint 0 |
 | Finish | MVP `v1.0.0` + live demo when Sprint 6 closes |
-| Spec | [ReleaseGuard_Project_Specification.pdf](../ReleaseGuard_Project_Specification.pdf) |
+| Spec | [ReleaseGuard_Project_Specification.pdf](ReleaseGuard_Project_Specification.pdf) |
 | Team reference | [DEVELOPMENT_LIFECYCLE.md](DEVELOPMENT_LIFECYCLE.md) (architecture, stack, data model, process) |
 
 ---
@@ -313,7 +313,7 @@ Each Task carries its size in hours next to its key, *(1 h)*. Each sprint headin
 
 **Documentation and portfolio**
 - [x] SCRUM-106 *(30 min)* README: architecture diagram, features, local setup, demo credentials (non-production)
-- [ ] SCRUM-107 *(15 min)* ER diagram, API docs link, TaskFlow workflow docs
+- [x] SCRUM-107 *(15 min)* ER diagram, API docs link, TaskFlow workflow docs
 - [ ] SCRUM-108 *(45 min)* Screenshots and a 3–5 minute walkthrough video (approvals, failure, AI, rollback)
 - [ ] SCRUM-109 *(30 min)* Rehearse the [demo script](DEVELOPMENT_LIFECYCLE.md#172-demo-script--10-minutes) twice on the live instance
 
@@ -337,11 +337,11 @@ Jira project **`SCRUM`** is the only work tracker (one board sprint plus one Epi
 ### Today
 <!-- Claude rewrites this block in the first session of each day (jira-workflow.md §1), keys only, no prose. -->
 - **Date:** Wed 23 Dec 2026 (Sprint 6 started Thu 17 Dec)
-- **Today's Tasks:** SCRUM-103 → 137 → 98 → 104 → 135
-- **Done today:** SCRUM-103 · SCRUM-137 · SCRUM-98 · SCRUM-104 · SCRUM-135 · SCRUM-136 · SCRUM-106
+- **Today's Tasks:** SCRUM-103 → 137 → 98 → 104 → 135 → 136 → 106 → 107
+- **Done today:** SCRUM-103 · SCRUM-137 · SCRUM-98 · SCRUM-104 · SCRUM-135 · SCRUM-136 · SCRUM-106 · SCRUM-107
 - **Carried over:** none
 - **Blocked:** none
-- **Next:** SCRUM-136 · SCRUM-106 · SCRUM-107
+- **Next:** SCRUM-108 · SCRUM-109
 
 ### Labels
 | Group | Labels |
