@@ -1192,8 +1192,8 @@ docker compose -f infra/docker-compose.yml up -d --wait   # db + backend (migrat
 | `GITHUB_APP_CLIENT_ID`, `GITHUB_APP_CLIENT_SECRET` | worker | The App's OAuth client. The secret is **backend/worker only**, never `NEXT_PUBLIC_*`. They exchange the install callback's code to check that the Admin can access the installation (SCRUM-113); either unset, `github.verify_installation` waits in `pending` |
 | `GITHUB_WEB_URL` | worker | GitHub's web host for the OAuth token exchange (default `https://github.com`) |
 | `GITHUB_APP_SLUG` | backend | The App's URL name (`github.com/apps/<slug>`); `GET /integrations/github/install-url` builds Settings → GitHub's **Connect** link from it. Not secret; empty means the page shows manual install steps |
-| `GITHUB_API_URL` | worker | GitHub REST base URL (default `https://api.github.com`). The worker runs the GitHub jobs only when `GITHUB_APP_ID` and `GITHUB_APP_PRIVATE_KEY_PATH` are both set; otherwise they wait in `pending` |
-| `SECRETS_ENCRYPTION_KEY`, `SECRETS_ENCRYPTION_KEY_PREVIOUS` | backend, worker | **Backend only; secret.** Optional. 32 random bytes in base64 (`openssl rand -base64 32`) that encrypt the `instance_settings` rows (AES-256-GCM, ADR-0009). Unset: nothing can be stored; with rows stored, an unset or wrong key stops startup with an error that prints no value. `_PREVIOUS` is the old key during a rotation (decrypt only, must differ from the current key). Back it up with `.env`: a lost key loses the stored secrets |
+| `GITHUB_API_URL` | worker | GitHub REST base URL (default `https://api.github.com`). The worker runs the GitHub jobs only when an App is configured: `GITHUB_APP_ID` with a private key in the env, or the credentials stored by the manifest flow (ADR-0009); otherwise they wait in `pending` |
+| `SECRETS_ENCRYPTION_KEY`, `SECRETS_ENCRYPTION_KEY_PREVIOUS` | backend, worker | **Backend only; secret.** Optional. 32 random bytes in base64 (`openssl rand -base64 32`) that encrypt the `instance_settings` rows (AES-256-GCM, ADR-0009). Unset: nothing can be stored; with rows stored, an unset or wrong key stops startup with an error that prints no value. `_PREVIOUS` is the old key during a rotation (decrypt only, must differ from the current key). Back it up with `.env`: a lost key loses the stored secrets. `setup.sh` writes it, and **Create GitHub App** needs it ([SELF_HOSTING.md](SELF_HOSTING.md)) |
 | `GITHUB_OIDC_AUDIENCE` | backend | Expected `aud` of CI OIDC tokens (for example `releaseguard`); not secret. Unset: `POST /releases/ci` refuses every token (fails closed) |
 | `SITE_ORIGIN` | backend | The public origin (`https://<host>`) for the CSRF Origin check |
 | `WORKER_POLL_INTERVAL_SECONDS`, `WORKER_JOB_LEASE_SECONDS`, `WORKER_BACKOFF_BASE_SECONDS`, `WORKER_BACKOFF_MAX_SECONDS` | worker | Idle poll (1 s), job lease before another worker may re-run a crashed job (300 s), retry backoff base · 2^(attempt−1) capped (5 s, 600 s) |
@@ -1288,10 +1288,9 @@ Use `pre-commit` hooks for Ruff, ESLint, Prettier and gitleaks to catch problems
 - Run `pg_dump` nightly (cron on the VPS) to a compressed file, keep 7 daily and 4 weekly copies, and copy them off-host.
 - **Test the restore** monthly (and in `nightly.yml` if possible): restore into a scratch container, run `alembic current` and a row-count sanity check.
 
-**Deploying ReleaseGuard:**
+**Deploying ReleaseGuard:** a release tag deploys through `release.yml` ([infra/README.md § Release](../infra/README.md#release)); an installation built from a clone is updated as in [SELF_HOSTING.md § Operate](SELF_HOSTING.md#operate). Migrations run in the one-shot `migrate` service. Health check:
 ```bash
-docker compose pull && docker compose run --rm backend alembic upgrade head && docker compose up -d
-curl -fsS https://<host>/api/v1/healthz
+curl -fsS https://<host>/healthz
 ```
 
 **Rolling back ReleaseGuard itself:** pin the previous image digests in `.env` (`BACKEND_IMAGE=ghcr.io/…@sha256:…`) and run `docker compose up -d`. Migrations must stay **backward-compatible for one release** (expand, then contract) so that code rollback is safe.

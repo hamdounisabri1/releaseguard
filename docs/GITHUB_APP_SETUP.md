@@ -141,7 +141,7 @@ If you run the compose stack, recreate the services after every `.env` change: `
 
 ## Create the App from ReleaseGuard (manifest flow)
 
-An Admin can let ReleaseGuard register the App instead of the steps above (SCRUM-130, SCRUM-143, [ADR-0009](adr/0009-instance-settings-and-first-run-setup.md)). It needs `SECRETS_ENCRYPTION_KEY` and no App configured in `.env` or in the store.
+An Admin can let ReleaseGuard register the App instead of the steps above (SCRUM-130, SCRUM-143, [ADR-0009](adr/0009-encrypted-instance-settings-and-setup-token.md)). It needs `SECRETS_ENCRYPTION_KEY` and no App configured in `.env` or in the store.
 
 1. `POST /api/v1/integrations/github/app/manifest` returns the manifest (the permissions in the contract above, `workflow_run` only) and a one-time `state`. The browser posts the manifest to GitHub, you confirm, and GitHub redirects back with a `code`.
 2. `POST /api/v1/integrations/github/app/callback` claims the `state` and queues the `github.convert_app_manifest` job.
@@ -226,7 +226,8 @@ Never weaken the endpoint's HMAC check to make a tunnel work.
 
 ## Production App (SCRUM-95)
 
-Same contract and steps, with these differences:
-- Name `releaseguard-<your-login>`, webhook URL `https://<host>/api/v1/github/webhooks` (no tunnel), Callback URL set to the Settings → GitHub page with OAuth during installation checked.
-- New webhook secret, private key and client secret. **Never reuse the development values.**
-- The key file lives on the VPS beside the env file (owned by the deploy user, `chmod 600`) and is mounted read-only into the backend and worker containers. `GITHUB_APP_PRIVATE_KEY_PATH` points at the path inside the container.
+A production installation creates its App with the [manifest flow](#create-the-app-from-releaseguard-manifest-flow): **Create GitHub App** on `/setup` or in **Settings → GitHub** (see [SELF_HOSTING.md](SELF_HOSTING.md)).
+
+- Leave the `GITHUB_APP_*`, `GITHUB_OAUTH_*` and `GITHUB_WEBHOOK_SECRET` variables empty in the production `.env`: with an App configured there, **Create GitHub App** is refused (409 `github_app_configured`).
+- GitHub generates the webhook secret, private key and client secret, and ReleaseGuard stores them encrypted under `SECRETS_ENCRYPTION_KEY`. No key file is copied to the server or mounted into a container.
+- The production App is its own App. **Never reuse the development values.**
