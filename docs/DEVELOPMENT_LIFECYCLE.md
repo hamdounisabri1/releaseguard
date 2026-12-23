@@ -5,7 +5,7 @@
 
 | Item | Value |
 |---|---|
-| Source specification | [ReleaseGuard_Project_Specification.pdf](../ReleaseGuard_Project_Specification.pdf) (v1.0, 22 Nov 2026) |
+| Source specification | [ReleaseGuard_Project_Specification.pdf](ReleaseGuard_Project_Specification.pdf) (v1.0, 22 Nov 2026) |
 | Execution plan | [PROJECT_PLAN.md](PROJECT_PLAN.md) |
 | Audience | Anyone building, reviewing or demoing ReleaseGuard |
 | Status | Living document. Update it whenever architecture, process or scope changes |
@@ -485,7 +485,7 @@ PostgreSQL is the **source of truth**. Releases, deployment attempts, approval d
 erDiagram
     users ||--o{ workspace_members : "belongs to"
     workspaces ||--o{ workspace_members : has
-    users ||--o{ sessions : has
+    workspace_members ||--o{ sessions : has
     workspaces ||--o{ applications : owns
     workspaces ||--o{ integrations : connects
     integrations ||--o{ installation_repositories : lists
@@ -740,12 +740,18 @@ erDiagram
     }
 ```
 
-Two infrastructure tables sit outside the diagram:
+To stay readable, the diagram doesn't draw two kinds of foreign key: `workspace_id` → `workspaces` on tenant tables (where no edge is shown) and the user references (`requested_by`, `created_by`, `reviewer_id`, `actor_id` → `users`). `sessions` references the membership, `(workspace_id, user_id)` → `workspace_members`.
+
+Six infrastructure tables sit outside the diagram:
 
 | Table | Columns | Notes |
 |---|---|---|
 | `webhook_deliveries` | `delivery_id` PK, `event`, `received_at`, `processed_at`, `outcome` | Idempotent webhook intake |
 | `jobs` | `id`, `workspace_id` (nullable for global sweeps), `kind`, `payload` jsonb, `status` (`pending/running/done/dead`), `run_after`, `attempts`, `max_attempts`, `locked_until`, `last_error`, `dedupe_key` UK, `created_at`, `updated_at` | Outbox, retry queue and scheduler in one ([ADR-0004](adr/0004-postgres-jobs-table.md)) |
+| `instance_settings` | `name` PK, `key_id`, `nonce`, `ciphertext`, `updated_at` | Encrypted installation credentials (§7.2) |
+| `github_app_registrations` | `id`, `workspace_id` FK, `requested_by_user_id` FK, `session_id` FK (nullable), `status`, `state_hash`, `state_expires_at`, `code`, `failure_reason`, `app_slug`, `created_at`, `updated_at` | GitHub App manifest flow (§7.2) |
+| `setup_tokens` | `id` PK (always 1), `token_hash`, `created_at`, `used_at` | SHA-256 of the first-run setup token, never the token itself |
+| `worker_heartbeats` | `worker_id` PK, `started_at`, `last_seen_at`, `github_status`, `github_reason`, `github_checked_at` | Worker liveness and GitHub reachability (§7.3) |
 
 ### 7.2 Key relationships
 - One workspace owns many applications and has many members. **Every tenant table carries `workspace_id`**, and child tables reference their parent with a composite FK (for example `(application_id, workspace_id)` → `applications (id, workspace_id)`), so no row can point across workspaces.
@@ -842,13 +848,13 @@ Implement transitions as one table, `ALLOWED_TRANSITIONS: dict[Status, frozenset
 
 ## 9. REST API surface
 
-*(Recommendation, derived from the spec's `api/v1` router modules.)* All routes are prefixed with `/api/v1`, need an authenticated session unless noted, and are scoped to the caller's workspace. FastAPI generates the OpenAPI docs at `/docs`.
+*(Recommendation, derived from the spec's `api/v1` router modules.)* All routes are prefixed with `/api/v1`, need an authenticated session unless noted, and are scoped to the caller's workspace. FastAPI generates the OpenAPI docs: on the local stack they are at `http://localhost:8000/docs`. In production Caddy sends `/docs` to the frontend, so they aren't served on the public origin. To get the document without a server, run `uv run python -m app.scripts.export_openapi ../openapi.json` from `backend/`.
 
 | Area | Method & path | Purpose | Min. role |
 |---|---|---|---|
 | Auth | `POST /auth/login` · `POST /auth/logout` · `GET /auth/me` | Session management; login is throttled (429 `too_many_attempts` + `Retry-After`) | public / any |
 | Setup | `GET /setup/status` · `POST /setup` | First-run only: `{setup_required: true}`; `POST` (setup token + workspace + first Admin) → 201 and a session. Both are 404 once a workspace exists; wrong token 403 `invalid_setup_token` | public |
-| Workspace | `GET /workspace` · `PATCH /workspace/settings` · `GET/POST/PATCH/DELETE /workspace/members[/{id}]` | Workspace, `block_self_approval` (audited `workspace.settings_updated`; 422 for a null or unknown field), members | Viewer / Admin |
+| Workspace | `GET /workspace` · `PATCH /workspace/settings` · `GET/POST/PATCH/DELETE /workspace/members[/{id}]` (**not built**: there are no member endpoints yet) | Workspace, `block_self_approval` (audited `workspace.settings_updated`; 422 for a null or unknown field), members | Viewer / Admin |
 | Dashboard | `GET /dashboard/summary?from=&to=` | Summary cards, environment matrix, recent activity, pending approvals, failures and dead jobs (SCRUM-99). `from` included, `to` excluded, both need a time zone, 422 `invalid_date_range` when `from` isn't before `to`; default the 30 days up to now; the response returns the range it used (`range_from`, `range_to`) | Viewer |
 | Applications | `GET/POST /applications` (create fills `repository_id` from the synced list; 422 `repository_mismatch` for an id listed under another name, or a listed name with another id) · `GET/PATCH /applications/{id}` (PATCH refuses the same contradictions, 422 `repository_mismatch`) · `POST /applications/{id}/archive` | Application CRUD | Viewer / Developer |
 | | `POST /applications/{id}/setup-pr` (body `{deploy_method: ssh_compose\|custom}`) · `GET /applications/{id}/setup-pr` | Open (or update) the setup pull request from `releaseguard/setup` (SCRUM-119): 202 with the row (`requested`) and a `github.open_setup_pr` job, audited `application.setup_pr_requested`; a request still `requested` with the same `deploy_method` returns it with no second job (another method supersedes it: next `request_count`, its own job). 409 `application_archived`, `github_not_connected`, `repository_id_required`, `repository_not_in_installation`, `setup_not_renderable` (`details.field`, `details.code`, never the value). GET: 404 until requested | Developer / Viewer |
@@ -916,7 +922,22 @@ sequenceDiagram
 | `ci.yml` | push / PR | Lint, tests, Trivy, build and publish the image, capture the digest; on the default branch or a tag, register the release with an OIDC token (`permissions: id-token: write`) |
 | `deploy.yml` | `workflow_dispatch` **only** | Deploy one digest to one environment. Used for every environment **and** for rollback ([ADR-0005](adr/0005-single-deploy-workflow.md)) |
 
-`deploy.yml` sets `run-name: deploy-${{ inputs.deployment_id }}` and `environment: ${{ inputs.environment }}` on its job, so GitHub environment protection rules and environment-scoped secrets apply to production. Its steps: validate the digest format → pull `ghcr.io/<owner>/taskflow@<digest>` → check that the pulled digest matches → deploy to the environment's Compose project.
+TaskFlow's [README § Workflows](https://github.com/hamdounisabri1/taskflow#workflows) describes both from its side.
+
+`deploy.yml` sets `run-name: deploy-${{ inputs.deployment_id }}` and `environment: ${{ inputs.environment }}` on its job, so GitHub environment protection rules and environment-scoped secrets apply to production. Its steps: validate the four inputs, the triggering actor (ReleaseGuard only) and the host variables → refuse a run created more than 30 minutes ago → check that the digest exists in GHCR → SSH to the host, where the key's forced command pulls `ghcr.io/<owner>/taskflow@<digest>`, checks the digest again and starts the environment's Compose project.
+
+**Dispatch contract** (checked against TaskFlow `deploy.yml` at commit `b53eb11`):
+
+| Input | ReleaseGuard sends | TaskFlow `deploy.yml` | Differs? |
+|---|---|---|---|
+| `release_id` | the release's UUID | required string, lowercase UUID | no |
+| `image_digest` | the release's `sha256:<64 hex>` | required string, `sha256:` plus 64 lowercase hex | no |
+| `environment` | the environment type: `development`, `staging` or `production` | required choice of those three | no |
+| `deployment_id` | the deployment's UUID | required string, lowercase UUID; also the `run-name` | no |
+
+A workflow with a missing, extra or renamed input is defective: fix the workflow, not ReleaseGuard. Any "yes" in this table is a defect.
+
+On a push, `ci.yml` registers the release with `POST /releases/ci`, sending `version`, `commit_sha`, `image_repository`, `image_tag` (equal to `version`), `image_digest` and `workflow_run_id`.
 
 ### 10.3 Dispatch inputs, correlation and callbacks
 - **Inputs:** exactly `release_id`, `image_digest`, `environment` (`development|staging|production`), `deployment_id`. **Never** accept arbitrary shell commands, refs or targets from the API or the AI.

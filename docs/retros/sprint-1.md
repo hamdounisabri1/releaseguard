@@ -36,7 +36,7 @@
 ## Findings to carry forward
 
 - Sprint 2 is the first sprint with the worker and the GitHub App. The App's dev channel and webhook secret are needed before SCRUM-45 can be tested end to end ([GITHUB_APP_SETUP.md](../GITHUB_APP_SETUP.md)).
-- Sprint 2 has no buffer (see the timetable in [PROJECT_PLAN.md](../PROJECT_PLAN.md#daily-timetable)). Risk triggers are at 11:00 and 17:15.
+- Sprint 2 has no buffer (see the timetable in PROJECT_PLAN.md). Risk triggers are at 11:00 and 17:15.
 
 ## Open items
 
