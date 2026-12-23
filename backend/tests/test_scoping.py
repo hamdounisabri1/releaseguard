@@ -31,6 +31,9 @@ UNSCOPED_REPOSITORIES = {
     # `worker_heartbeats` is one row per worker process of the installation (SCRUM-131): no
     # workspace_id, written by the worker and read by the system status endpoint.
     "app.repositories.system_status",
+    # Installation-wide counts for the private ``GET /metrics`` (SCRUM-98): numbers and one
+    # timestamp only, never a row, a name or a workspace id.
+    "app.repositories.metrics",
 }
 
 

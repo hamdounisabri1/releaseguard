@@ -223,6 +223,9 @@ def areas_for(files: list[str]) -> list[str]:
             found.add("frontend")
         if f.startswith(tuple(t + "/" for t in TOOLING_TESTS)) and f.endswith(".py"):
             found.add("tooling")
+        # infra/tests/test_monitoring.py reads these: it keeps /metrics private.
+        if f.startswith(("infra/docker-compose", "infra/reverse-proxy/", "infra/monitoring/")):
+            found.add("tooling")
     return [a for a in AREAS if a in found]
 
 
