@@ -314,6 +314,11 @@ Each Task carries its size in hours next to its key, *(1 h)*. Each sprint headin
 **Documentation and portfolio**
 - [x] SCRUM-106 *(30 min)* README: architecture diagram, features, local setup, demo credentials (non-production)
 - [x] SCRUM-107 *(15 min)* ER diagram, API docs link, TaskFlow workflow docs
+- [ ] SCRUM-145 *(45 min)* Bug: Settings → System shows the development worker command in production; return the command by `ENV`, with a regression test (found in SCRUM-136)
+- [ ] SCRUM-146 *(2 h)* Members API: list, add, change role, remove (guide §9); the last Admin can't be removed or demoted; audited. Decide first how a new member gets a password (no email in v1)
+- [ ] SCRUM-147 *(2 h)* Settings → Members page on SCRUM-146; replaces "One user for now" in `SELF_HOSTING.md`
+- [ ] SCRUM-148 *(45 min)* Run the README local setup from a fresh clone (not run in SCRUM-106); fix the outdated `GITHUB_API_URL` comment in `.env.example`
+- [ ] SCRUM-149 *(2 h)* Run `SELF_HOSTING.md` end to end to a green status page: setup-token command, GitHub App, real domain, Operate commands (partly verified in SCRUM-136)
 - [ ] SCRUM-108 *(45 min)* Screenshots and a 3–5 minute walkthrough video (approvals, failure, AI, rollback)
 - [ ] SCRUM-109 *(30 min)* Rehearse the [demo script](DEVELOPMENT_LIFECYCLE.md#172-demo-script--10-minutes) twice on the live instance
 
@@ -341,7 +346,7 @@ Jira project **`SCRUM`** is the only work tracker (one board sprint plus one Epi
 - **Done today:** SCRUM-103 · SCRUM-137 · SCRUM-98 · SCRUM-104 · SCRUM-135 · SCRUM-136 · SCRUM-106 · SCRUM-107
 - **Carried over:** none
 - **Blocked:** none
-- **Next:** SCRUM-108 · SCRUM-109
+- **Next:** SCRUM-145 · SCRUM-146 · SCRUM-147 · SCRUM-148 · SCRUM-149 · SCRUM-108 · SCRUM-109
 
 ### Labels
 | Group | Labels |
