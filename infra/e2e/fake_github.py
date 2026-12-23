@@ -1,8 +1,9 @@
 """A stand-in for GitHub in the E2E stack (SCRUM-103). Standard library only.
 
-It answers the calls ReleaseGuard makes to link an installation and to dispatch a deploy. It
-checks no credentials and sends no webhooks: the test signs and posts ``workflow_run`` itself.
-Unknown routes answer 404 and are logged.
+It answers the calls ReleaseGuard makes to link an installation, to dispatch a deploy and to open
+the setup pull request. It checks no credentials (only one repository's write token is refused, by
+id) and sends no webhooks: the test signs and posts ``workflow_run`` itself. Unknown routes answer
+404 and are logged.
 """
 
 import itertools
@@ -58,7 +59,124 @@ def get_run(match: re.Match[str], body: dict[str, Any]) -> Reply:
 
 REPO = r"/repos/(?P<owner>[^/]+)/(?P<repo>[^/]+)/actions"
 
+# The setup pull request (SCRUM-137). The two repositories the wizard offers have ids above
+# createApp's random range. The second one's write token is refused, as for an installation whose
+# Admin has not accepted the new permissions.
+WIZARD_REPOSITORIES = {
+    2_100_000_001: "wizard-ok",
+    2_100_000_002: "wizard-no-permission",
+}
+NO_PERMISSION_ID = 2_100_000_002
+BASE = r"/repos/(?P<owner>[^/]+)/(?P<repo>[^/]+)"
+SETUP_REF = "refs/heads/releaseguard/setup"
+SHA = "a" * 40
+
+setup_branches: set[str] = set()
+pulls: dict[str, int] = {}  # repository name -> its open setup pull request
+pull_numbers = itertools.count(1)
+
+
+def mint_token(match: re.Match[str], body: dict[str, Any]) -> Reply:
+    writes = body.get("permissions", {}).get("contents") == "write"
+    if writes and NO_PERMISSION_ID in body.get("repository_ids", []):
+        return 403, {"message": "Resource not accessible by integration"}
+    return 201, installation_token()
+
+
+def repository(repository_id: int) -> dict[str, Any]:
+    name = WIZARD_REPOSITORIES[repository_id]
+    return {
+        "id": repository_id,
+        "name": name,
+        "full_name": f"{ACCOUNT_LOGIN}/{name}",
+        "owner": {"login": ACCOUNT_LOGIN},
+        "default_branch": "main",
+        "private": False,
+        "archived": False,
+    }
+
+
+def list_repositories(match: re.Match[str], body: dict[str, Any]) -> Reply:
+    items = [repository(repository_id) for repository_id in WIZARD_REPOSITORIES]
+    return 200, {"total_count": len(items), "repositories": items}
+
+
+def get_repository(match: re.Match[str], body: dict[str, Any]) -> Reply:
+    repository_id = int(match["id"])
+    if repository_id not in WIZARD_REPOSITORIES:
+        return 404, {"message": "Not Found"}
+    return 200, repository(repository_id)
+
+
+def get_setup_ref(match: re.Match[str], body: dict[str, Any]) -> Reply:
+    if match["repo"] not in setup_branches:
+        return 404, {"message": "Not Found"}
+    return 200, {"object": {"sha": SHA}}
+
+
+def create_ref(match: re.Match[str], body: dict[str, Any]) -> Reply:
+    # Any other ref is refused, so a write outside the setup branch fails the test.
+    if body.get("ref") != SETUP_REF:
+        return 422, {"message": "Only the setup branch may be written"}
+    setup_branches.add(match["repo"])
+    return 201, {"object": {"sha": SHA}}
+
+
+def pull(match: re.Match[str], number: int) -> dict[str, Any]:
+    url = f"https://github.com/{match['owner']}/{match['repo']}/pull/{number}"
+    return {"number": number, "html_url": url}
+
+
+def list_pulls(match: re.Match[str], body: dict[str, Any]) -> Reply:
+    number = pulls.get(match["repo"])
+    return 200, [] if number is None else [pull(match, number)]
+
+
+def open_pull(match: re.Match[str], body: dict[str, Any]) -> Reply:
+    number = pulls.setdefault(match["repo"], next(pull_numbers))
+    return 201, pull(match, number)
+
+
 ROUTES: list[tuple[str, str, Handler]] = [
+    ("POST", r"/app/installations/\d+/access_tokens", mint_token),
+    ("GET", r"/installation/repositories", list_repositories),
+    ("GET", r"/repositories/(?P<id>\d+)", get_repository),
+    (
+        "GET",
+        r"/repositories/\d+/pulls/\d+",
+        lambda m, b: (200, {"state": "open", "merged": False}),
+    ),
+    (
+        "GET",
+        BASE + r"/git/ref/heads/main",
+        lambda m, b: (200, {"object": {"sha": SHA}}),
+    ),
+    ("GET", BASE + r"/git/ref/heads/releaseguard/setup", get_setup_ref),
+    (
+        "GET",
+        BASE + r"/git/commits/[0-9a-f]+",
+        lambda m, b: (200, {"tree": {"sha": SHA}}),
+    ),
+    ("POST", BASE + r"/git/trees", lambda m, b: (201, {"sha": SHA})),
+    ("POST", BASE + r"/git/commits", lambda m, b: (201, {"sha": SHA})),
+    ("POST", BASE + r"/git/refs", create_ref),
+    (
+        "PATCH",
+        BASE + r"/git/refs/heads/releaseguard/setup",
+        lambda m, b: (200, {"object": {"sha": SHA}}),
+    ),
+    (
+        "PATCH",
+        BASE + r"/git/refs/.+",
+        lambda m, b: (422, {"message": "Only the setup branch"}),
+    ),
+    ("GET", BASE + r"/pulls", list_pulls),
+    ("POST", BASE + r"/pulls", open_pull),
+    (
+        "PATCH",
+        BASE + r"/pulls/(?P<number>\d+)",
+        lambda m, b: (200, pull(m, int(m["number"]))),
+    ),
     ("GET", r"/healthz", lambda m, b: (200, {"ok": True})),
     ("GET", r"/app", lambda m, b: (200, {"id": 12345, "slug": "releaseguard-e2e"})),
     (
@@ -80,16 +198,6 @@ ROUTES: list[tuple[str, str, Handler]] = [
                 ],
             },
         ),
-    ),
-    (
-        "POST",
-        r"/app/installations/\d+/access_tokens",
-        lambda m, b: (201, installation_token()),
-    ),
-    (
-        "GET",
-        r"/installation/repositories",
-        lambda m, b: (200, {"total_count": 0, "repositories": []}),
     ),
     ("POST", REPO + r"/workflows/(?P<workflow>[^/]+)/dispatches", dispatch),
     (
