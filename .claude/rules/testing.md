@@ -42,5 +42,12 @@ Each needs at least one test: GitHub dispatch timeout (retried, then consistent 
 - Name tests after the behavior: `test_reviewer_from_other_workspace_cannot_approve`.
 - To check UI behavior in a real browser during development, use the `webapp-testing` skill.
 
+## End-to-end tests (SCRUM-103)
+- **Run:** `bash infra/e2e/run.sh` (arguments go to `playwright test`). Needs Docker, openssl and, in `frontend/`, `pnpm install` plus `pnpm exec playwright install chromium`. It starts the stack from nothing and removes it afterwards, volumes and the generated key included; a failure prints the service logs first. Traces are in `test-results/e2e/`. Tests are `frontend/e2e/*.spec.ts`; setup helpers are plain functions in `frontend/e2e/support.ts`.
+- **Stack:** the dev compose file plus `infra/docker-compose.e2e.yml`, project `releaseguard-e2e` (frontend 3100, API 8100, db unpublished), so it never touches the dev stack or reads `.env`. `SITE_ORIGIN` is a placeholder and `CORS_ORIGINS` the frontend's origin; the app code is unchanged.
+- **GitHub is a fake** (`infra/e2e/fake_github.py`, standard library, no host port); `GITHUB_API_URL` and `GITHUB_WEB_URL` point at it. A new route goes in its `ROUTES` table; an unknown one is a logged 404. The App key is generated per run; no key or secret is committed.
+- **The test is GitHub's webhook sender:** once the page shows Deploying, `finishRun` posts an HMAC-signed `workflow_run` for the run id the worker stored.
+- **Traps:** the deployment page doesn't poll while awaiting approval, so reload after a decision. An inbox card unmounts after its decision, so assert on `/deployments/{id}`. "Request deployment" is both the trigger and the submit button, so scope to the dialog. The status badge starts with a screen-reader "Deployment status:", so use `toContainText`. Never assert Queued or Verifying (they pass too fast). Before asserting a button is absent, wait for that page's content. Set an environment's policy before registering a release, or it deploys by itself.
+
 ## Lessons learned
 - **A test that writes inside the repo must not run beside a check that scans that tree; prefer a tmp dir, otherwise order the gate.** Why: the post_edit hook tests create and delete `frontend/app/(hooktest-…)`, and `check.py gate` ran them in parallel with ESLint, which failed with ENOENT on the vanished folder. (2026-12-03, check.py gate ordering)

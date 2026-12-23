@@ -14,6 +14,7 @@ pnpm typecheck           # next typegen + tsc --noEmit
 pnpm build               # production build
 pnpm format              # Prettier (format:check in CI and pre-commit)
 pnpm test                # Vitest unit tests (*.test.ts/tsx)
+bash ../infra/e2e/run.sh # Playwright E2E (e2e/) on its own compose stack; needs Docker, openssl and, once, `pnpm exec playwright install chromium`
 pnpm api:types           # regenerate types/api.ts from the running backend
 ```
 

@@ -21,6 +21,12 @@ repos:
       - id: check-added-large-files
         args: [--maxkb=1024]
       - id: check-yaml
+        exclude: ^infra/docker-compose\.e2e\.yml$
+      # Compose's `!reset` tag has no YAML constructor, so that one file gets a syntax-only parse.
+      - id: check-yaml
+        name: check yaml (compose tags)
+        args: [--unsafe]
+        files: ^infra/docker-compose\.e2e\.yml$
       - id: check-json
 
   # Python: backend, worker and infra scripts.

@@ -56,6 +56,7 @@ pnpm lint && pnpm typecheck && pnpm build                     # typecheck = next
 pnpm format:check                                             # Prettier (pnpm format to fix)
 pnpm test                                                     # Vitest unit tests
 pnpm test --coverage                                          # with v8 coverage (text-summary, json-summary, html in frontend/coverage, git-ignored)
+bash ../infra/e2e/run.sh                                      # Playwright E2E on its own compose stack, removed afterwards (SCRUM-103); once: pnpm exec playwright install chromium
 pnpm api:types                                                # regenerate types/api.ts from the running backend (OPENAPI_URL, or a file path argument)
 cd backend && uv run python -m app.scripts.export_openapi ../openapi.json   # OpenAPI document without a server (CI drift check)
 pnpm dlx shadcn@latest add <component>                        # new shadcn/ui primitive into components/ui/
