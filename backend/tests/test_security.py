@@ -34,6 +34,7 @@ from app.models import (
     Release,
     SetupPullRequest,
     Workspace,
+    WorkspaceMember,
 )
 from app.models.enums import DeploymentStatus, EnvironmentType, IntegrationStatus
 from tests.conftest import SITE_ORIGIN, client_for, sign_in
@@ -130,6 +131,8 @@ BODIES: dict[tuple[str, str], dict[str, Any] | None] = {
         "reason": "Back to the last good build",
     },
     ("PATCH", "/api/v1/workspace/settings"): {"block_self_approval": True},
+    ("PATCH", "/api/v1/workspace/members/{member_id}"): {"role": "reviewer"},
+    ("DELETE", "/api/v1/workspace/members/{member_id}"): None,
     # Unsigned: the sweep checks a session or cookie is no substitute for the signature.
     ("POST", "/api/v1/github/webhooks"): {
         "action": "completed",
@@ -189,11 +192,21 @@ def _ids(db: Session, workspace: Workspace) -> dict[str, uuid.UUID]:
         "environment_id": environment.id,
         "integration_id": integration.id,
         "release_id": release.id,
+        "member_id": make_workspace_user(db, workspace, Role.DEVELOPER).id,
     }
 
 
-# Tables a refused request must not add rows to.
-_COUNTED = (AuditLog, Application, Deployment, Integration, Job, Release, SetupPullRequest)
+# Tables a refused request must not add rows to (or remove them from).
+_COUNTED = (
+    AuditLog,
+    Application,
+    Deployment,
+    Integration,
+    Job,
+    Release,
+    SetupPullRequest,
+    WorkspaceMember,
+)
 
 
 def _snapshot(db: Session) -> tuple[int, ...]:
@@ -215,6 +228,8 @@ def _assert_untouched(db: Session, ids: dict[str, uuid.UUID], before: tuple[int,
     assert environment.failure_threshold != 7  # the value BODIES tries to set
     integration = db.get(Integration, ids["integration_id"])
     assert integration is not None and integration.status == IntegrationStatus.ACTIVE.value
+    role = select(WorkspaceMember.role).where(WorkspaceMember.user_id == ids["member_id"])
+    assert db.scalar(role) == Role.DEVELOPER.value
 
 
 async def _send(
