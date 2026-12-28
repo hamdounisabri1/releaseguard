@@ -25,7 +25,8 @@ export const config = {
   // (Caddy routes it there in production), so it never reaches the proxy anyway.
   // Anchored, so `/login-help` or `/icon.svgx` still get the check.
   // `/setup` (exactly) is open: a fresh instance has no session. `/setup/github-app` needs one.
+  // `/invite` (exactly) is open: the invited person has no account yet.
   matcher: [
-    "/((?!login(?:/|$)|setup/?$|api/|_next/static/|_next/image|icon\\.svg$|favicon\\.ico$).*)",
+    "/((?!login(?:/|$)|setup/?$|invite/?$|api/|_next/static/|_next/image|icon\\.svg$|favicon\\.ico$).*)",
   ],
 };

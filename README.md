@@ -58,6 +58,7 @@ Details are in the [development lifecycle guide](docs/DEVELOPMENT_LIFECYCLE.md#5
 ## Features
 
 - **Roles and workspace isolation:** Admin, Developer, Reviewer and Viewer, enforced by the API.
+- **Members:** an Admin invites people with a one-time link, changes their role and removes them.
 - **Applications and environments:** development, staging and production, each with its own policy (auto-deploy, approval, promotion order, rollback approval) and health check.
 - **GitHub App integration:** connect a repository from the UI, with a setup pull request and a live connection checklist. CI registers releases with a GitHub OIDC token, so there is no shared secret.
 - **Deployments by image digest:** tracked from request to result with a live timeline, searchable history, and one active deployment per environment.
