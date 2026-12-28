@@ -31,6 +31,7 @@ from app.models import (
     Environment,
     Integration,
     Job,
+    MemberInvite,
     Release,
     SetupPullRequest,
     Workspace,
@@ -52,11 +53,13 @@ UNSAFE_METHODS = {"POST", "PUT", "PATCH", "DELETE"}
 FOREIGN_ORIGIN = {"Origin": "https://evil.example"}
 ORIGIN = {"Origin": SITE_ORIGIN}
 
-# Routes that work without a session: login creates one, logout without one is a no-op.
+# Routes that work without a session: login creates one, logout without one is a no-op, and an
+# invite link is its own credential (tests/test_member_invites.py).
 # The setup routes are public until the first workspace exists, then 404 (tests/test_setup.py).
 PUBLIC = {
     ("POST", "/api/v1/auth/login"),
     ("POST", "/api/v1/auth/logout"),
+    ("POST", "/api/v1/invites/accept"),
     ("GET", "/api/v1/setup/status"),
     ("POST", "/api/v1/setup"),
 }
@@ -131,8 +134,14 @@ BODIES: dict[tuple[str, str], dict[str, Any] | None] = {
         "reason": "Back to the last good build",
     },
     ("PATCH", "/api/v1/workspace/settings"): {"block_self_approval": True},
+    ("POST", "/api/v1/workspace/members"): {"email": "new@example.com", "role": "viewer"},
     ("PATCH", "/api/v1/workspace/members/{member_id}"): {"role": "reviewer"},
     ("DELETE", "/api/v1/workspace/members/{member_id}"): None,
+    ("POST", "/api/v1/invites/accept"): {
+        "token": "sweep",
+        "display_name": "Sweep",
+        "password": "sweep-password-123",
+    },
     # Unsigned: the sweep checks a session or cookie is no substitute for the signature.
     ("POST", "/api/v1/github/webhooks"): {
         "action": "completed",
@@ -203,6 +212,7 @@ _COUNTED = (
     Deployment,
     Integration,
     Job,
+    MemberInvite,
     Release,
     SetupPullRequest,
     WorkspaceMember,

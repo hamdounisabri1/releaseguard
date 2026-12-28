@@ -11,10 +11,25 @@ from app.services.auth_service import CurrentUser
 EMAIL_MAX_LENGTH = 254  # users.email and login_attempts.email
 
 
+def _no_nul(value: str) -> str:
+    # Postgres text refuses NUL: a 422 here instead of a 500 from the query.
+    if "\x00" in value:
+        raise ValueError("must not contain a NUL character")
+    return value
+
+
+# users.display_name
+DisplayName = Annotated[
+    str,
+    StringConstraints(strip_whitespace=True, min_length=1, max_length=100),
+    AfterValidator(_no_nul),
+]
+
+
 def _normalize_email(value: str) -> str:
     # Lowercasing can lengthen a string ("İ" → "i̇"), so the length is checked after it: a
     # longer key couldn't be stored in login_attempts (500 after argon2, never throttled).
-    normalized = value.strip().lower()
+    normalized = _no_nul(value).strip().lower()
     if not 3 <= len(normalized) <= EMAIL_MAX_LENGTH:
         raise ValueError(f"must be 3 to {EMAIL_MAX_LENGTH} characters")
     return normalized
@@ -51,9 +66,7 @@ class SetupRequest(BaseModel):
         AfterValidator(_normalize_email),
         AfterValidator(_must_contain_at),
     ]
-    admin_display_name: Annotated[
-        str, StringConstraints(strip_whitespace=True, min_length=1, max_length=100)
-    ]
+    admin_display_name: DisplayName
     admin_password: str = Field(min_length=12, max_length=1024)
 
 

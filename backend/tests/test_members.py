@@ -12,6 +12,7 @@ from httpx import AsyncClient, Response
 from sqlalchemy import Engine, delete, func, select
 from sqlalchemy.orm import Session, sessionmaker
 
+from app.core.errors import ForbiddenError
 from app.core.permissions import Role
 from app.models import AuditLog, User, UserSession, Workspace, WorkspaceMember
 from app.repositories import members as member_repository
@@ -350,3 +351,48 @@ def test_two_admins_cannot_take_each_others_role_at_once(
 
     with factory() as db:
         assert member_repository.count_active_admins(db, workspace_id) == 1
+
+
+@pytest.mark.parametrize(
+    "refused",
+    [
+        lambda db, me, _other: member_service.update_role(db, me, me.user_id, Role.ADMIN),
+        lambda db, me, other: member_service.update_role(db, me, other, Role.VIEWER),
+        lambda db, me, other: member_service.remove_member(db, me, other),
+    ],
+    ids=["takes the role back", "demotes the other", "removes the other"],
+)
+def test_an_admin_demoted_while_their_request_waits_changes_nothing(
+    committed_admins: tuple[sessionmaker[Session], uuid.UUID, uuid.UUID, uuid.UUID],
+    refused: Callable[[Session, Principal, uuid.UUID], object],
+) -> None:
+    factory, workspace_id, first_id, second_id = committed_admins
+    other = factory()
+    member_repository.lock_workspace(other, workspace_id)
+    row = member_repository.get(other, workspace_id, first_id)
+    assert row is not None
+    row[0].role = Role.VIEWER.value
+    other.flush()
+    timer = threading.Timer(0.3, other.commit)
+    timer.start()
+
+    # Authenticated as an Admin before the demotion was committed.
+    principal = Principal(
+        user_id=first_id, workspace_id=workspace_id, role=Role.ADMIN, session_id=uuid.uuid4()
+    )
+    try:
+        with factory() as db, pytest.raises(ForbiddenError):
+            refused(db, principal, second_id)
+    finally:
+        timer.join()
+        other.close()
+
+    with factory() as db:
+        roles = dict(
+            db.execute(
+                select(WorkspaceMember.user_id, WorkspaceMember.role).where(
+                    WorkspaceMember.workspace_id == workspace_id
+                )
+            ).all()
+        )
+    assert roles == {first_id: Role.VIEWER.value, second_id: Role.ADMIN.value}

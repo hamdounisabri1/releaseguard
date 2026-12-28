@@ -657,6 +657,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/invites/accept": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Accept an invite link (public)
+         * @description Creates the invited person's account with this name and password and gives them the invited role. A removed member who comes back gets the new password and keeps their name. No session is created: sign in with `POST /auth/login`. Writes the audit entry `member.joined`.
+         */
+        post: operations["accept_invite_api_v1_invites_accept_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/releases": {
         parameters: {
             query?: never;
@@ -841,7 +861,11 @@ export interface paths {
         /** The workspace's members, oldest first (Admin) */
         get: operations["list_members_api_v1_workspace_members_get"];
         put?: never;
-        post?: never;
+        /**
+         * Invite a member by link (Admin)
+         * @description Returns `invite_url`, shown only here: it works once, for 7 days. Inviting the same email again replaces the earlier link. Removing or demoting the Admin who sent it cancels it. Writes the audit entry `member.invited`, without the email or the link.
+         */
+        post: operations["invite_member_api_v1_workspace_members_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -2085,6 +2109,26 @@ export interface components {
          * @enum {string}
          */
         IntegrationStatus: "pending" | "active" | "invalid" | "disconnected";
+        /** InviteAccept */
+        InviteAccept: {
+            /**
+             * Display Name
+             * @description Used for a new account. A removed member who comes back keeps their name.
+             */
+            display_name: string;
+            /** Password */
+            password: string;
+            /** Token */
+            token: string;
+        };
+        /** InviteAccepted */
+        InviteAccepted: {
+            /**
+             * Email
+             * @description Sign in with it and the chosen password.
+             */
+            email: string;
+        };
         /**
          * LoginRequest
          * @description ``email`` arrives trimmed and lowercased, the form it's stored and throttled in.
@@ -2183,6 +2227,34 @@ export interface components {
             role: components["schemas"]["Role"];
             user: components["schemas"]["UserOut"];
             workspace: components["schemas"]["WorkspaceOut"];
+        };
+        /** MemberInviteCreate */
+        MemberInviteCreate: {
+            /** Email */
+            email: string;
+            role: components["schemas"]["Role"];
+        };
+        /** MemberInviteOut */
+        MemberInviteOut: {
+            /** Email */
+            email: string;
+            /**
+             * Expires At
+             * Format: date-time
+             */
+            expires_at: string;
+            /**
+             * Id
+             * Format: uuid
+             * @description The invite's id.
+             */
+            id: string;
+            /**
+             * Invite Url
+             * @description The link to give to the invited person. This response is the only place it appears: it works once and until `expires_at`.
+             */
+            invite_url: string;
+            role: components["schemas"]["Role"];
         };
         /** MemberOut */
         MemberOut: {
@@ -5298,6 +5370,48 @@ export interface operations {
             };
         };
     };
+    accept_invite_api_v1_invites_accept_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["InviteAccept"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["InviteAccepted"];
+                };
+            };
+            /** @description The link is wrong, used or expired (`invalid_invite`). */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Validation error. */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
     register_release_api_v1_releases_post: {
         parameters: {
             query?: never;
@@ -5932,6 +6046,66 @@ export interface operations {
             };
             /** @description Only an Admin manages members (`forbidden`). */
             403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Validation error. */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    invite_member_api_v1_workspace_members_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["MemberInviteCreate"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MemberInviteOut"];
+                };
+            };
+            /** @description Missing, invalid or expired session. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Only an Admin manages members (`forbidden`). */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description The email already has an account in use (`already_member`). */
+            409: {
                 headers: {
                     [name: string]: unknown;
                 };

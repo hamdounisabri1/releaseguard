@@ -7,6 +7,7 @@ from app.models.deployments import ApprovalDecision, Deployment, DeploymentEvent
 from app.models.health import HealthCheck
 from app.models.identity import (
     LoginAttempt,
+    MemberInvite,
     SetupToken,
     User,
     UserSession,
@@ -36,6 +37,7 @@ __all__ = [
     "Integration",
     "Job",
     "LoginAttempt",
+    "MemberInvite",
     "Release",
     "SetupPullRequest",
     "SetupToken",

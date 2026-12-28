@@ -10,7 +10,8 @@ import app.repositories
 
 # Each entry needs a reason; nothing else belongs on this list.
 UNSCOPED_REPOSITORIES = {
-    # Lookups that run before the caller's workspace is known (login, session cookie).
+    # Lookups that run before the caller's workspace is known (login, session cookie, and the
+    # claim of an invite link, whose row names the workspace).
     "app.repositories.identity",
     # The worker's claim/finish queries: it serves every workspace, and each job carries its own
     # workspace_id for the scoped repositories its handler calls.

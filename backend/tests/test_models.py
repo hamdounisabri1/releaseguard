@@ -55,6 +55,7 @@ TABLES = {
     "health_checks",
     "ai_failure_reports",
     "ai_release_notes",
+    "member_invites",
 }
 
 
