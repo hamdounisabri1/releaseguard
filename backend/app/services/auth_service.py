@@ -245,7 +245,7 @@ def _authenticate(
     if not verify_password(user.password_hash, password) or user.status != UserStatus.ACTIVE:
         logger.info("login refused", reason="invalid_credentials")
         raise InvalidCredentialsError()
-    membership = identity.first_active_membership(db, user.id)
+    membership = identity.lock_first_active_membership(db, user.id)
     workspace = identity.get_workspace(db, membership.workspace_id) if membership else None
     if membership is None or workspace is None:
         logger.info("login refused", reason="no_active_membership")
@@ -448,7 +448,8 @@ def resolve_session(db: Session, token: str, *, now: datetime | None = None) -> 
         db.commit()
         raise UnauthorizedError()
     if now - session.last_seen_at >= LAST_SEEN_RESOLUTION:
-        session.last_seen_at = now
+        if not identity.touch_session(db, session.id, now):  # removed since it was read
+            raise UnauthorizedError()
         db.commit()
     return Principal(session.user_id, session.workspace_id, Role(membership.role), session.id)
 

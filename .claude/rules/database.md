@@ -32,3 +32,6 @@ paths:
 
 ## Transactions and concurrency
 Transaction boundaries, the approval transaction, the single-active-deployment rule and `SKIP LOCKED` live in `backend.md` (it also loads for `services/`, which owns transactions). Repositories never commit.
+
+## Lessons learned
+- **Lock the parent row before a child row when another transaction deletes the parent with a cascade.** Why: login deleted the old session, then needed the membership, while a member removal locked them in the opposite order, which deadlocked. (2026-12-28, SCRUM-151)

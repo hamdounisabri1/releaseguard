@@ -318,7 +318,7 @@ Each Task carries its size in hours next to its key, *(1 h)*. Each sprint headin
 - [x] SCRUM-146 *(2 h)* Members API: list, change role, remove (guide §9); the last Admin can't be removed or demoted; audited
 - [x] SCRUM-150 *(2 h)* Members API: one-time invite link (7 days, only its hash stored) and accepting it with a name and password; split from SCRUM-146
 - [x] SCRUM-147 *(2 h)* Settings → Members page and the invite page on SCRUM-146 and SCRUM-150; replaces "One user for now" in `SELF_HOSTING.md`
-- [ ] SCRUM-151 *(1 h)* Bug: removing a member while they sign in or send a request returns 500; lock the membership at login, 401 for a deleted session, two-connection race tests (found in SCRUM-146)
+- [x] SCRUM-151 *(1 h)* Bug: removing a member while they sign in or send a request returns 500; lock the membership at login, 401 for a deleted session, two-connection race tests (found in SCRUM-146)
 - [ ] SCRUM-148 *(45 min)* Run the README local setup from a fresh clone (not run in SCRUM-106); fix the outdated `GITHUB_API_URL` comment in `.env.example`
 - [ ] SCRUM-149 *(2 h)* Run `SELF_HOSTING.md` end to end to a green status page: setup-token command, GitHub App, real domain, Operate commands (partly verified in SCRUM-136)
 - [ ] SCRUM-108 *(45 min)* Screenshots and a 3–5 minute walkthrough video (approvals, failure, AI, rollback)
@@ -345,7 +345,7 @@ Jira project **`SCRUM`** is the only work tracker (one board sprint plus one Epi
 <!-- Claude rewrites this block in the first session of each day (jira-workflow.md §1), keys only, no prose. -->
 - **Date:** Mon 28 Dec 2026 (Sprint 6 started Thu 17 Dec)
 - **Today's Tasks:** SCRUM-146 → 150 → 147 → 151
-- **Done today:** SCRUM-146 · SCRUM-150 · SCRUM-147
+- **Done today:** SCRUM-146 · SCRUM-150 · SCRUM-147 · SCRUM-151
 - **Carried over:** none
 - **Blocked:** none
 - **Next:** SCRUM-145 · SCRUM-148 · SCRUM-149 · SCRUM-108 · SCRUM-109
