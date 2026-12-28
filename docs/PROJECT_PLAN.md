@@ -315,8 +315,9 @@ Each Task carries its size in hours next to its key, *(1 h)*. Each sprint headin
 - [x] SCRUM-106 *(30 min)* README: architecture diagram, features, local setup, demo credentials (non-production)
 - [x] SCRUM-107 *(15 min)* ER diagram, API docs link, TaskFlow workflow docs
 - [ ] SCRUM-145 *(45 min)* Bug: Settings → System shows the development worker command in production; return the command by `ENV`, with a regression test (found in SCRUM-136)
-- [ ] SCRUM-146 *(2 h)* Members API: list, add, change role, remove (guide §9); the last Admin can't be removed or demoted; audited. Decide first how a new member gets a password (no email in v1)
-- [ ] SCRUM-147 *(2 h)* Settings → Members page on SCRUM-146; replaces "One user for now" in `SELF_HOSTING.md`
+- [ ] SCRUM-146 *(2 h)* Members API: list, change role, remove (guide §9); the last Admin can't be removed or demoted; audited
+- [ ] SCRUM-150 *(2 h)* Members API: one-time invite link (7 days, only its hash stored) and accepting it with a name and password; split from SCRUM-146
+- [ ] SCRUM-147 *(2 h)* Settings → Members page and the invite page on SCRUM-146 and SCRUM-150; replaces "One user for now" in `SELF_HOSTING.md`
 - [ ] SCRUM-148 *(45 min)* Run the README local setup from a fresh clone (not run in SCRUM-106); fix the outdated `GITHUB_API_URL` comment in `.env.example`
 - [ ] SCRUM-149 *(2 h)* Run `SELF_HOSTING.md` end to end to a green status page: setup-token command, GitHub App, real domain, Operate commands (partly verified in SCRUM-136)
 - [ ] SCRUM-108 *(45 min)* Screenshots and a 3–5 minute walkthrough video (approvals, failure, AI, rollback)
@@ -341,12 +342,12 @@ Jira project **`SCRUM`** is the only work tracker (one board sprint plus one Epi
 
 ### Today
 <!-- Claude rewrites this block in the first session of each day (jira-workflow.md §1), keys only, no prose. -->
-- **Date:** Wed 23 Dec 2026 (Sprint 6 started Thu 17 Dec)
-- **Today's Tasks:** SCRUM-103 → 137 → 98 → 104 → 135 → 136 → 106 → 107
-- **Done today:** SCRUM-103 · SCRUM-137 · SCRUM-98 · SCRUM-104 · SCRUM-135 · SCRUM-136 · SCRUM-106 · SCRUM-107
+- **Date:** Mon 28 Dec 2026 (Sprint 6 started Thu 17 Dec)
+- **Today's Tasks:** SCRUM-146 → 150 → 147
+- **Done today:** none
 - **Carried over:** none
 - **Blocked:** none
-- **Next:** SCRUM-145 · SCRUM-146 · SCRUM-147 · SCRUM-148 · SCRUM-149 · SCRUM-108 · SCRUM-109
+- **Next:** SCRUM-145 · SCRUM-148 · SCRUM-149 · SCRUM-108 · SCRUM-109
 
 ### Labels
 | Group | Labels |
