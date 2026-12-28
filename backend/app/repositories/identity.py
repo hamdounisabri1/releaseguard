@@ -144,8 +144,14 @@ def get_membership(
     return db.get(WorkspaceMember, (workspace_id, user_id))
 
 
-def first_active_membership(db: Session, user_id: uuid.UUID) -> WorkspaceMember | None:
-    """The workspace a login lands in. v1 has one workspace per user; the oldest one wins."""
+def lock_first_active_membership(db: Session, user_id: uuid.UUID) -> WorkspaceMember | None:
+    """The workspace a login lands in. v1 has one workspace per user; the oldest one wins.
+
+    The row is locked ``FOR KEY SHARE`` until the login commits, so a concurrent removal
+    waits and then cascades the new session away, instead of failing its insert. Login takes
+    this lock before it deletes the old session: a removal locks the membership first and
+    its sessions second, and the opposite order would deadlock. A role change doesn't wait.
+    """
     statement = (
         select(WorkspaceMember)
         .where(
@@ -154,6 +160,7 @@ def first_active_membership(db: Session, user_id: uuid.UUID) -> WorkspaceMember 
         )
         .order_by(WorkspaceMember.joined_at, WorkspaceMember.workspace_id)
         .limit(1)
+        .with_for_update(read=True, key_share=True)
     )
     return db.scalar(statement)
 
@@ -183,6 +190,17 @@ def add_session(db: Session, session: UserSession) -> UserSession:
 
 def get_session_by_token_hash(db: Session, token_hash: bytes) -> UserSession | None:
     return db.scalar(select(UserSession).where(UserSession.token_hash == token_hash))
+
+
+def touch_session(db: Session, session_id: uuid.UUID, now: datetime) -> bool:
+    """Set ``last_seen_at``; ``False`` if the session was deleted since it was read."""
+    touched = db.scalar(
+        update(UserSession)
+        .where(UserSession.id == session_id)
+        .values(last_seen_at=now)
+        .returning(UserSession.id)
+    )
+    return touched is not None
 
 
 def delete_session(db: Session, session_id: uuid.UUID) -> None:
