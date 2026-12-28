@@ -1,19 +1,78 @@
 """Users, memberships and sessions, for authentication.
 
 Not workspace-scoped on purpose: these lookups run *before* the caller's workspace is known
-(login, resolving a session cookie). Exempt from the scoping rule in ``tests/test_scoping.py``.
+(login, resolving a session cookie, accepting an invite link). Exempt from the scoping rule in
+``tests/test_scoping.py``.
 """
 
 import uuid
 from datetime import datetime
 from typing import Any
 
-from sqlalchemy import delete, func, or_, select, update
+from sqlalchemy import Row, delete, func, or_, select, update
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.orm import Session
 
-from app.models import LoginAttempt, SetupToken, User, UserSession, Workspace, WorkspaceMember
+from app.core.permissions import Role
+from app.models import (
+    LoginAttempt,
+    MemberInvite,
+    SetupToken,
+    User,
+    UserSession,
+    Workspace,
+    WorkspaceMember,
+)
 from app.models.enums import MembershipStatus, UserStatus
+
+
+def claim_member_invite(
+    db: Session, token_hash: bytes, now: datetime
+) -> Row[uuid.UUID, uuid.UUID, str, str] | None:
+    """Atomically uses up an invite (SCRUM-150): its ``(id, workspace_id, email, role)`` only for
+    a current, unexpired token whose creator is still an active Admin. The row is deleted, so a
+    second claim finds nothing.
+    """
+    creator_is_active_admin = (
+        select(WorkspaceMember.user_id)
+        .join(User, User.id == WorkspaceMember.user_id)
+        .where(
+            WorkspaceMember.workspace_id == MemberInvite.workspace_id,
+            WorkspaceMember.user_id == MemberInvite.created_by,
+            WorkspaceMember.role == Role.ADMIN.value,
+            WorkspaceMember.membership_status == MembershipStatus.ACTIVE.value,
+            User.status == UserStatus.ACTIVE.value,
+        )
+        .correlate(MemberInvite)
+        .exists()
+    )
+    return db.execute(
+        delete(MemberInvite)
+        .where(
+            MemberInvite.token_hash == token_hash,
+            MemberInvite.expires_at > now,
+            creator_is_active_admin,
+        )
+        .returning(
+            MemberInvite.id, MemberInvite.workspace_id, MemberInvite.email, MemberInvite.role
+        )
+    ).one_or_none()
+
+
+def lock_user_by_email(db: Session, email: str) -> User | None:
+    """The user, row-locked until the transaction ends and re-read from the database."""
+    return db.scalar(
+        select(User)
+        .where(User.email == email)
+        .with_for_update()
+        .execution_options(populate_existing=True)
+    )
+
+
+def has_membership(db: Session, user_id: uuid.UUID) -> bool:
+    """Whether the user belongs to any workspace, whatever the membership's status."""
+    statement = select(WorkspaceMember.user_id).where(WorkspaceMember.user_id == user_id)
+    return db.scalar(statement.limit(1)) is not None
 
 
 def get_user_by_email(db: Session, email: str) -> User | None:
@@ -74,7 +133,7 @@ def get_workspace_by_slug(db: Session, slug: str) -> Workspace | None:
 
 
 def add(db: Session, row: User | Workspace | WorkspaceMember) -> None:
-    """Insert a user, workspace or membership (used by the seed; member management is S6)."""
+    """Insert a user, workspace or membership (seed, first-run setup, invite acceptance)."""
     db.add(row)
     db.flush()
 

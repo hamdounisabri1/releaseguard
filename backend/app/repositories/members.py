@@ -1,14 +1,74 @@
-"""Workspace memberships with their users, always scoped to one workspace (SCRUM-146)."""
+"""Workspace memberships with their users and open invites, always scoped to one workspace
+(SCRUM-146, SCRUM-150).
+"""
 
 import uuid
+from datetime import datetime
 
 from sqlalchemy import delete as sql_delete
 from sqlalchemy import func, select
+from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.orm import Session
 
 from app.core.permissions import Role
-from app.models import User, Workspace, WorkspaceMember
+from app.models import MemberInvite, User, Workspace, WorkspaceMember
 from app.models.enums import MembershipStatus, UserStatus
+
+
+def upsert_invite(
+    db: Session,
+    workspace_id: uuid.UUID,
+    *,
+    email: str,
+    role: Role,
+    token_hash: bytes,
+    created_by: uuid.UUID,
+    created_at: datetime,
+    expires_at: datetime,
+) -> uuid.UUID:
+    """Store the one open invite of an email; a new one replaces every field, so the earlier
+    link stops working and the invite now belongs to whoever sent it last.
+    """
+    values = {
+        "id": uuid.uuid4(),
+        "role": role.value,
+        "token_hash": token_hash,
+        "created_by": created_by,
+        "created_at": created_at,
+        "expires_at": expires_at,
+    }
+    statement = insert(MemberInvite).values(workspace_id=workspace_id, email=email, **values)
+    return db.execute(
+        statement.on_conflict_do_update(
+            index_elements=[MemberInvite.workspace_id, MemberInvite.email], set_=values
+        ).returning(MemberInvite.id)
+    ).scalar_one()
+
+
+def purge_expired_invites(db: Session, workspace_id: uuid.UUID, *, now: datetime) -> None:
+    db.execute(
+        sql_delete(MemberInvite).where(
+            MemberInvite.workspace_id == workspace_id, MemberInvite.expires_at <= now
+        )
+    )
+
+
+def delete_invites_by(db: Session, workspace_id: uuid.UUID, created_by: uuid.UUID) -> None:
+    """Revoke the open invites one member sent."""
+    db.execute(
+        sql_delete(MemberInvite).where(
+            MemberInvite.workspace_id == workspace_id, MemberInvite.created_by == created_by
+        )
+    )
+
+
+def delete_invite_for(db: Session, workspace_id: uuid.UUID, email: str) -> None:
+    """Revoke the open invite addressed to one email."""
+    db.execute(
+        sql_delete(MemberInvite).where(
+            MemberInvite.workspace_id == workspace_id, MemberInvite.email == email
+        )
+    )
 
 
 def list_page(

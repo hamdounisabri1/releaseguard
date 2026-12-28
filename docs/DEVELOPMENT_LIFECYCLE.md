@@ -486,6 +486,7 @@ erDiagram
     users ||--o{ workspace_members : "belongs to"
     workspaces ||--o{ workspace_members : has
     workspace_members ||--o{ sessions : has
+    workspace_members ||--o{ member_invites : invites
     workspaces ||--o{ applications : owns
     workspaces ||--o{ integrations : connects
     integrations ||--o{ installation_repositories : lists
@@ -525,6 +526,16 @@ erDiagram
         string role "admin|developer|reviewer|viewer"
         string membership_status
         timestamptz joined_at
+    }
+    member_invites {
+        uuid id PK
+        uuid workspace_id FK
+        string email "stored lowercased; one open invite per workspace and email"
+        string role "admin|developer|reviewer|viewer"
+        bytea token_hash UK "SHA-256, never the token"
+        uuid created_by FK
+        timestamptz created_at
+        timestamptz expires_at
     }
     sessions {
         uuid id PK
@@ -740,7 +751,7 @@ erDiagram
     }
 ```
 
-To stay readable, the diagram doesn't draw two kinds of foreign key: `workspace_id` → `workspaces` on tenant tables (where no edge is shown) and the user references (`requested_by`, `created_by`, `reviewer_id`, `actor_id` → `users`). `sessions` references the membership, `(workspace_id, user_id)` → `workspace_members`.
+To stay readable, the diagram doesn't draw two kinds of foreign key: `workspace_id` → `workspaces` on tenant tables (where no edge is shown) and the user references (`requested_by`, `created_by`, `reviewer_id`, `actor_id` → `users`). `sessions` references the membership, `(workspace_id, user_id)` → `workspace_members`, and so does `member_invites` through `(workspace_id, created_by)`; both go with that membership.
 
 Six infrastructure tables sit outside the diagram:
 
@@ -779,7 +790,7 @@ Six infrastructure tables sit outside the diagram:
 - **All timestamps are stored in UTC** (`timestamptz`) and rendered in the user's local timezone.
 - **Idempotency:** webhook deliveries by `delivery_id`; deployment requests by `Idempotency-Key`; jobs by `dedupe_key`; CI release registration by `(application_id, version)` (same digest → 200, different digest → 409).
 - `worker_heartbeats` (SCRUM-131, instance-level, no `workspace_id`) is one row per worker process: `worker_id` (`host:pid:start epoch`), `started_at`, `last_seen_at` (refreshed every 15 s by a task of its own, so a long job doesn't stop it), and `github_status` (`reachable` / `unreachable` / `not_configured`), `github_reason` (a code only: `http_401`, `http_503`, `timeout`, `network`, `error`) and `github_checked_at` from a `GET /app` check every 5 min (10 s timeout, no retry). A heartbeat error is logged by class name and never stops the worker. The status endpoint that reads it is SCRUM-144.
-- **Retention:** scheduled `health_checks` older than 14 days, `done` jobs older than 7 days and `worker_heartbeats` not seen for 1 day are deleted by the worker; `login_attempts` older than 24 h are deleted on the login path (SCRUM-110). Nothing else is deleted.
+- **Retention:** scheduled `health_checks` older than 14 days, `done` jobs older than 7 days and `worker_heartbeats` not seen for 1 day are deleted by the worker; `login_attempts` older than 24 h are deleted on the login path (SCRUM-110). A `member_invites` row (SCRUM-150) is deleted when it is accepted, when its creator is removed or stops being an Admin, when the person it is addressed to is removed, and, once expired, by the workspace's next invite; inviting the same email again replaces it. Nothing else is deleted.
 
 > **Auditability principle:** never update a failed deployment to "successful" when a rollback happens. Keep the failure as history, create a **new** rollback deployment, and link the two. Records describe what actually happened.
 
@@ -854,7 +865,8 @@ Implement transitions as one table, `ALLOWED_TRANSITIONS: dict[Status, frozenset
 |---|---|---|---|
 | Auth | `POST /auth/login` · `POST /auth/logout` · `GET /auth/me` | Session management; login is throttled (429 `too_many_attempts` + `Retry-After`) | public / any |
 | Setup | `GET /setup/status` · `POST /setup` | First-run only: `{setup_required: true}`; `POST` (setup token + workspace + first Admin) → 201 and a session. Both are 404 once a workspace exists; wrong token 403 `invalid_setup_token` | public |
-| Workspace | `GET /workspace` · `PATCH /workspace/settings` · `GET /workspace/members` · `PATCH/DELETE /workspace/members/{id}` (`id` is the user id) · `POST /workspace/members` (**not built**) | Workspace, `block_self_approval` (audited `workspace.settings_updated`; 422 for a null or unknown field), members (Admin only, the list too; `PATCH` takes `{role}`; 409 `last_admin` when it would leave no active Admin; removal keeps the user row; audited `member.role_changed` / `member.removed`) | Viewer / Admin |
+| Workspace | `GET /workspace` · `PATCH /workspace/settings` · `GET /workspace/members` · `PATCH/DELETE /workspace/members/{id}` (`id` is the user id) · `POST /workspace/members` | Workspace, `block_self_approval` (audited `workspace.settings_updated`; 422 for a null or unknown field), members (Admin only, the list too; `PATCH` takes `{role}`; 409 `last_admin` when it would leave no active Admin; removal keeps the user row; audited `member.role_changed` / `member.removed`). `POST` takes `{email, role}` → 201 `{id, email, role, expires_at, invite_url}`, the only time the link is shown (SCRUM-150; 409 `already_member`; audited `member.invited`) | Viewer / Admin |
+| Invites | `POST /invites/accept` | `{token, display_name, password}` → 200 `{email}`, no session (the person then signs in). 403 `invalid_invite` for an unknown, used, replaced or expired link, or an account already in use; audited `member.joined` (§13.1) | public |
 | Dashboard | `GET /dashboard/summary?from=&to=` | Summary cards, environment matrix, recent activity, pending approvals, failures and dead jobs (SCRUM-99). `from` included, `to` excluded, both need a time zone, 422 `invalid_date_range` when `from` isn't before `to`; default the 30 days up to now; the response returns the range it used (`range_from`, `range_to`) | Viewer |
 | Applications | `GET/POST /applications` (create fills `repository_id` from the synced list; 422 `repository_mismatch` for an id listed under another name, or a listed name with another id) · `GET/PATCH /applications/{id}` (PATCH refuses the same contradictions, 422 `repository_mismatch`) · `POST /applications/{id}/archive` | Application CRUD | Viewer / Developer |
 | | `POST /applications/{id}/setup-pr` (body `{deploy_method: ssh_compose\|custom}`) · `GET /applications/{id}/setup-pr` | Open (or update) the setup pull request from `releaseguard/setup` (SCRUM-119): 202 with the row (`requested`) and a `github.open_setup_pr` job, audited `application.setup_pr_requested`; a request still `requested` with the same `deploy_method` returns it with no second job (another method supersedes it: next `request_count`, its own job). 409 `application_archived`, `github_not_connected`, `repository_id_required`, `repository_not_in_installation`, `setup_not_renderable` (`details.field`, `details.code`, never the value). GET: 404 until requested | Developer / Viewer |
@@ -1069,6 +1081,7 @@ ReleaseGuard has authority over production release decisions, so security is par
 - Server-side sessions in Postgres: the cookie holds a random id, the table stores its hash; idle timeout 12 h, absolute 7 days, rotated on login ([ADR-0007](adr/0007-server-side-sessions-and-csrf.md)). Passwords hashed with argon2id. **Login throttling** (`login_attempts` in Postgres): at most 5 failures per (email, client IP) and 30 per client IP in 15 min, checked before the account lookup, so the 429 `too_many_attempts` (with `Retry-After`) is identical for known and unknown emails; a success clears that (email, IP) count. The client IP is the socket peer, or `X-Forwarded-For` only when the peer is in `TRUSTED_PROXIES` (Caddy; required in production, and uvicorn runs with `--no-proxy-headers`). A success restarts that (email, IP) count without refunding the per-IP budget. Accepted residual risk: there's no per-account cap across IPs (that would let strangers lock users out), so a botnet or a large IPv6 allocation (bucketed per /64) gets 5 tries per bucket per window.
 - **CSRF:** one origin through Caddy, `SameSite=Lax` cookie, and an Origin check on every unsafe method (403 on mismatch). The webhook and OIDC endpoints are exempt because they don't use cookies.
 - **First-run setup** (SCRUM-129, [ADR-0009](adr/0009-encrypted-instance-settings-and-setup-token.md)): while no workspace exists, every API start makes a new random setup token (only its SHA-256 is stored, in the one-row `setup_tokens`) and prints it once on stderr; an unused token issued under a minute earlier is kept, so several API processes starting together print one valid token. `POST /setup` takes the token plus the workspace and first Admin, claims the token atomically **before** creating anything and signs the Admin in; a wrong, missing or used token is 403 `invalid_setup_token`, counted in `login_attempts` under the key `setup` (same limits and 429 as login). Once a workspace exists both setup routes are 404.
+- **Member invites** (SCRUM-150): an Admin invites an email with a role and hands over the returned link, `<SITE_ORIGIN>/invite#<token>` (no mail is sent; the token is in the fragment, so no server or proxy log sees it). The token is 256 random bits, only its SHA-256 is stored, and the link works once, for 7 days; inviting the email again replaces it. `POST /invites/accept` (public, under the Origin check) sets the name and password of a new user, or the password only of an active user without a membership (a removed member keeps their name, which history shows), never of an account in use. Removing or demoting an Admin cancels their open invites, and a disabled Admin's links are refused. The Admin sees the link, so invites don't prove who opens it: an Admin can always create a second account, and `block_self_approval` guards against mistakes, not against a dishonest Admin.
 - Check workspace membership on **every** operation, and run RBAC checks in the **service layer**.
 - Use short-lived, least-privilege GitHub credentials (installation tokens).
 

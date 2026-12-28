@@ -12,6 +12,7 @@ from sqlalchemy import (
     LargeBinary,
     SmallInteger,
     String,
+    UniqueConstraint,
     text,
 )
 from sqlalchemy.dialects.postgresql import JSONB
@@ -92,6 +93,36 @@ class UserSession(Base):
     # One outstanding per session; claiming it clears both, so it works once.
     github_install_state_hash: Mapped[bytes | None] = mapped_column(LargeBinary)
     github_install_state_expires_at: Mapped[Timestamp | None]
+
+
+class MemberInvite(Base):
+    """An open invite link (SCRUM-150): only the token's SHA-256 is stored.
+
+    Accepting it deletes the row, so a link works once. One per (workspace, email). It goes with
+    its creator's membership, and ``member_service`` deletes it when the creator loses Admin.
+    """
+
+    __tablename__ = "member_invites"
+    __table_args__ = (
+        CheckConstraint("email = lower(email)", name="email_lowercase"),
+        check_in("role", Role),
+        CheckConstraint("octet_length(token_hash) = 32", name="token_hash_length"),
+        UniqueConstraint("workspace_id", "email"),
+        ForeignKeyConstraint(
+            ["workspace_id", "created_by"],
+            ["workspace_members.workspace_id", "workspace_members.user_id"],
+            ondelete="CASCADE",
+        ),
+    )
+
+    id: Mapped[UuidPk]
+    workspace_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("workspaces.id"))
+    email: Mapped[str] = mapped_column(String(254))
+    role: Mapped[str] = mapped_column(String(20))
+    token_hash: Mapped[bytes] = mapped_column(LargeBinary, unique=True)
+    created_by: Mapped[uuid.UUID]
+    created_at: Mapped[CreatedAt]
+    expires_at: Mapped[Timestamp]
 
 
 class LoginAttempt(Base):
