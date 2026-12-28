@@ -7,6 +7,7 @@ import { Suspense } from "react";
 import { cn } from "@/lib/utils";
 
 const TABS = [
+  { href: "/settings/members", label: "Members" },
   { href: "/settings/github", label: "GitHub" },
   { href: "/settings/system", label: "System" },
 ] as const;

@@ -76,11 +76,20 @@ When nothing is red, the installation is ready.
 - GitHub can't reach your computer. The App is created with webhooks off, **Webhooks** stays "No delivery yet" (neutral, expected), and a periodic check (the reconcile sweep) still updates deployment status.
 - A CI job on GitHub's hosted runners can't reach your computer either, so releases can't be registered from CI (`POST /api/v1/releases/ci`).
 
-## One user for now
+## Add a member
 
-There is no page or API to add members yet, so the Admin you created is the only user. Setup also turns on the workspace setting `block_self_approval`: you can't approve your own deployment request (403 `self_approval_blocked`), for example to production.
+Setup creates one Admin and turns on the workspace setting `block_self_approval`: you can't approve your own deployment request (403 `self_approval_blocked`), for example to production. So add a second person.
 
-To allow it, run this. **It removes the second pair of eyes on every approval in the workspace.** Set `HOST` to the domain you gave `setup.sh`; both calls send the `Origin` header, which must be exactly `https://<host>`. On `localhost`, add `-k` to both `curl` commands.
+1. As an Admin, open **Settings → Members** and click **Invite member**.
+2. Enter their email and a role. To approve your requests they need **Reviewer** or **Admin**; the default, Developer, can request deployments but not approve them.
+3. Copy the link and send it to them yourself (ReleaseGuard sends no email). **It is shown only once**, works once and lasts 7 days.
+4. They open it, choose a name and a password, and sign in.
+
+Inviting the same email again replaces the earlier link. A removed member who is invited back sets a new password and keeps their old name. You change a role or remove a member on the same page. The workspace always keeps at least one active Admin, so the last one can't be removed or given another role. Removing or demoting an Admin also cancels the open invites they created.
+
+### A team of one
+
+To approve your own requests instead, run this. **It removes the second pair of eyes on every approval in the workspace.** Set `HOST` to the domain you gave `setup.sh`; both calls send the `Origin` header, which must be exactly `https://<host>`. On `localhost`, add `-k` to both `curl` commands.
 
 ```bash
 HOST=releaseguard.example.com

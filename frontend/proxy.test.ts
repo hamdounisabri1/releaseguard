@@ -48,6 +48,8 @@ describe("proxy matcher", () => {
     "/setup/github-app",
     "/setup-x",
     "/setup/x",
+    "/invite/x",
+    "/invited",
   ])("checks %s", (path) => {
     expect(pattern.test(path)).toBe(true);
   });
@@ -57,6 +59,8 @@ describe("proxy matcher", () => {
     "/login/",
     "/setup",
     "/setup/",
+    "/invite",
+    "/invite/",
     "/_next/static/chunk.js",
     "/icon.svg",
     "/favicon.ico",
