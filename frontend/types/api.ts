@@ -2796,9 +2796,9 @@ export interface components {
         WorkerStatusOut: {
             /**
              * Dev Start Command
-             * @description How to start the worker from a source checkout.
+             * @description How to start the worker from a source checkout; null in production.
              */
-            dev_start_command: string;
+            dev_start_command: string | null;
             /**
              * Last Seen At
              * @description The newest beat, null when none exists.
@@ -2806,7 +2806,7 @@ export interface components {
             last_seen_at: string | null;
             /**
              * Start Command
-             * @description How to start the worker with Docker Compose.
+             * @description How to start the worker with Docker Compose, on the running stack (`ENV`).
              */
             start_command: string;
             /**

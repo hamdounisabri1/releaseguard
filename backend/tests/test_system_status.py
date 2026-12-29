@@ -109,6 +109,45 @@ async def test_no_heartbeat_shows_the_worker_down_with_the_start_command(
     assert worker["dev_start_command"] == DEV_START_COMMAND
 
 
+async def test_production_shows_the_production_start_command_and_no_source_hint(
+    db_app: FastAPI, db_client: AsyncClient, db: Session
+) -> None:
+    _env(db_app, env="production")
+    _as(db_client, db)
+
+    worker = (await _get(db_client))["worker"]
+
+    assert worker["start_command"] == (
+        "docker compose --env-file .env -f infra/docker-compose.prod.yml up -d worker"
+    )
+    assert worker["dev_start_command"] is None
+
+
+async def test_local_shows_the_development_start_commands(
+    db_app: FastAPI, db_client: AsyncClient, db: Session
+) -> None:
+    _env(db_app, env="local")
+    _as(db_client, db)
+
+    worker = (await _get(db_client))["worker"]
+
+    assert worker["start_command"] == "docker compose -f infra/docker-compose.yml up -d worker"
+    assert worker["dev_start_command"] == DEV_START_COMMAND
+
+
+@pytest.mark.parametrize("role", [Role.DEVELOPER, Role.REVIEWER, Role.VIEWER])
+async def test_other_roles_are_refused_in_production(
+    db_app: FastAPI, db_client: AsyncClient, db: Session, role: Role
+) -> None:
+    _env(db_app, env="production")
+    _as(db_client, db, role)
+
+    response = await db_client.get(URL)
+
+    assert response.status_code == 403
+    assert response.json()["error"]["code"] == "forbidden"
+
+
 async def test_a_61_second_old_heartbeat_is_down(db_client: AsyncClient, db: Session) -> None:
     _as(db_client, db)
     _beat(db, 61)

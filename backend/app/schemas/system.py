@@ -15,8 +15,12 @@ class WorkerStatusOut(BaseModel):
         description="`down` when no worker ever reported or the last beat is over 60 s old."
     )
     last_seen_at: datetime | None = Field(description="The newest beat, null when none exists.")
-    start_command: str = Field(description="How to start the worker with Docker Compose.")
-    dev_start_command: str = Field(description="How to start the worker from a source checkout.")
+    start_command: str = Field(
+        description="How to start the worker with Docker Compose, on the running stack (`ENV`)."
+    )
+    dev_start_command: str | None = Field(
+        description="How to start the worker from a source checkout; null in production."
+    )
 
 
 class MigrationsStatusOut(BaseModel):

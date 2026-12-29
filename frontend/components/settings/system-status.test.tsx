@@ -60,6 +60,46 @@ describe("SystemStatusSettings", () => {
     expect(screen.getByText("uv run python -m app.worker")).toBeTruthy();
   });
 
+  it("shows no source-checkout command in production, on either card", async () => {
+    stubApi(
+      routes(
+        status({
+          worker: {
+            ...HEALTHY.worker,
+            status: "down",
+            last_seen_at: null,
+            dev_start_command: null,
+          },
+          migrations: { at_head: false, current: "old", head: "new" },
+        }),
+      ),
+    );
+    renderWithClient(<SystemStatusSettings />);
+    expect(await screen.findByText("Not running")).toBeTruthy();
+    expect(screen.getByText("docker compose up -d worker")).toBeTruthy();
+    expect(screen.getByText(/run --rm migrate/)).toBeTruthy();
+    expect(screen.queryByText("uv run alembic upgrade head")).toBeNull();
+    for (const alert of screen.getAllByRole("alert")) {
+      expect(alert.textContent).not.toContain("source checkout");
+    }
+  });
+
+  it("drops the source-checkout migration command while the production worker runs", async () => {
+    stubApi(
+      routes(
+        status({
+          worker: { ...HEALTHY.worker, dev_start_command: null },
+          migrations: { at_head: false, current: "old", head: "new" },
+        }),
+      ),
+    );
+    renderWithClient(<SystemStatusSettings />);
+    expect(await screen.findByText("Behind")).toBeTruthy();
+    expect(screen.getByText(/run --rm migrate/)).toBeTruthy();
+    expect(screen.queryByText("uv run alembic upgrade head")).toBeNull();
+    expect(screen.getByRole("alert").textContent).not.toContain("source checkout");
+  });
+
   it("shows the migrate command when migrations are behind", async () => {
     stubApi(routes(status({ migrations: { at_head: false, current: "old", head: "new" } })));
     renderWithClient(<SystemStatusSettings />);
