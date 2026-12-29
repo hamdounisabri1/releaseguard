@@ -24,7 +24,7 @@ from app.schemas.deployments import (
 from app.schemas.environments import EnvironmentPolicy
 from app.services.application_service import ApplicationArchivedError
 from app.services.auth_service import Principal
-from app.services.authz import ensure_can, found
+from app.services.authz import ensure_can, ensure_still_can, found
 from app.services.deployment_service import (
     EnvironmentMismatchError,
     NothingToRollBackError,
@@ -48,12 +48,16 @@ def request_rollback(db: Session, principal: Principal, body: RollbackCreate) ->
     409 for an archived application, a busy environment (the partial unique index decides) or,
     when gated, a rollback of the environment already awaiting approval that can still be decided
     (``rollback_pending``, ``details.deployment_id`` names it).
+
+    Once the environment is locked the caller's membership is read again and held: 403
+    ``forbidden``, nothing written, when they lost the right while the request ran.
     """
     ensure_can(principal, Capability.INITIATE_ROLLBACKS)
     workspace_id = principal.workspace_id
     environment = found(environment_repository.get(db, workspace_id, body.environment_id))
     # ``current_deployment_id`` changes only under this row's lock, so what we read stays true.
     db.refresh(environment, with_for_update=True)
+    ensure_still_can(db, principal, Capability.INITIATE_ROLLBACKS)
     release = found(release_repository.get(db, workspace_id, body.release_id))
     if environment.application_id != release.application_id:
         raise EnvironmentMismatchError()

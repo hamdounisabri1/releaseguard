@@ -54,7 +54,7 @@ from app.schemas.jobs import DeploymentJobPayload, JobKind
 from app.services.application_service import ApplicationArchivedError
 from app.services.audit import Actor, AuditTarget, record_audit
 from app.services.auth_service import Principal
-from app.services.authz import ensure_can, found
+from app.services.authz import ensure_can, ensure_still_can, found
 from app.services.jobs import enqueue
 
 logger = get_logger(__name__)
@@ -706,6 +706,9 @@ def request_deployment(
     With an ``idempotency_key`` the same request by the same caller returns the deployment it
     created and writes nothing (also when two first requests race); the key with another
     release, environment, reason or caller is 422 ``idempotency_key_reused``.
+
+    Unless it is such a replay, the caller's membership is read again and held first: 403
+    ``forbidden``, nothing written, when they lost the right while the request ran.
     """
     ensure_can(principal, Capability.REQUEST_DEPLOYMENTS)
     workspace_id = principal.workspace_id
@@ -713,6 +716,9 @@ def request_deployment(
         replayed = _replay(db, principal, body, idempotency_key)
         if replayed is not None:
             return replayed
+    # Before the policy and the archived flag are read: this can wait for a membership change, and
+    # what was read before the wait may have changed since.
+    ensure_still_can(db, principal, Capability.REQUEST_DEPLOYMENTS)
     release = found(release_repository.get(db, workspace_id, body.release_id))
     environment = found(environment_repository.get(db, workspace_id, body.environment_id))
     if environment.application_id != release.application_id:
@@ -934,14 +940,19 @@ def cancel_deployment(
     running, has been tried or is locked by a worker may already have dispatched, so it is 409
     ``not_cancellable`` (``status`` ``dispatch_started``), as is any other status. 404 for
     another workspace's deployment.
+
+    The caller's membership is read again, and held, once the deployment is locked: 403
+    ``forbidden`` when they lost the right while the request ran, and "Admin" above means their
+    role at that moment.
     """
     ensure_can(principal, Capability.REQUEST_DEPLOYMENTS)
     workspace_id = principal.workspace_id
     deployment = found(deployment_repository.get_for_update(db, workspace_id, deployment_id))
+    role = ensure_still_can(db, principal, Capability.REQUEST_DEPLOYMENTS)
     status = DeploymentStatus(deployment.status)
     if status not in {S.AWAITING_APPROVAL, S.QUEUED}:
         raise NotCancellableError(details={"status": status.value})
-    if principal.role != Role.ADMIN and deployment.requested_by != principal.user_id:
+    if role != Role.ADMIN and deployment.requested_by != principal.user_id:
         raise NotRequesterError()
     now = now or datetime.now(UTC)
     if (

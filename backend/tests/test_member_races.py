@@ -1,5 +1,6 @@
 """Membership changes against requests, logins, invite accepts, approval decisions and the
-start of the GitHub App setup (SCRUM-151, SCRUM-152, SCRUM-154).
+changes a member makes: deployments, rollbacks, policy, settings and the start of the GitHub App
+setup (SCRUM-151, SCRUM-152, SCRUM-154, SCRUM-155).
 
 Each race is forced, never timed: one side holds its uncommitted change while the other runs
 on its own connection, until Postgres reports it blocked or it has finished.
@@ -40,22 +41,37 @@ from app.models import (
     Workspace,
     WorkspaceMember,
 )
-from app.models.enums import ApprovalDecisionType, EnvironmentType, MembershipStatus, UserStatus
+from app.models.enums import (
+    ApprovalDecisionType,
+    DeploymentStatus,
+    EnvironmentType,
+    MembershipStatus,
+    UserStatus,
+)
 from app.models.integrations import GitHubAppRegistration
 from app.repositories import deployments as deployment_repository
-from app.repositories import github_app_registrations, identity
+from app.repositories import github_app_registrations, identity, members
 from app.schemas.approvals import DecisionCreate
+from app.schemas.deployments import DeploymentCreate, RollbackCreate
+from app.schemas.environments import EnvironmentPolicyUpdate, EnvironmentUpdate
+from app.schemas.workspace import WorkspaceSettingsUpdate
 from app.services import (
     approval_service,
     auth_service,
+    deployment_service,
+    environment_service,
     github_app_manifest_service,
     member_service,
+    rollback_service,
+    workspace_service,
 )
 from app.services.auth_service import Principal
+from app.services.deployment_service import NotRequesterError
 from tests.factories import (
     DEFAULT_PASSWORD,
     make_application,
     make_approval_request,
+    make_deployment,
     make_environment,
     make_release,
     make_workspace,
@@ -581,19 +597,24 @@ def approval(team: Team) -> Iterator[Approval]:
     try:
         yield Approval(team, deployment.id)
     finally:
-        with team.engine.begin() as connection:
-            # Events and decisions are append-only by trigger; replica mode also skips FKs.
-            connection.execute(text("SET LOCAL session_replication_role = replica"))
-            for model in (
-                Job,
-                ApprovalDecision,
-                DeploymentEvent,
-                Deployment,
-                Release,
-                Environment,
-                Application,
-            ):
-                connection.execute(delete(model).where(model.workspace_id == team.workspace_id))
+        delete_deployments(team)
+
+
+def delete_deployments(team: Team) -> None:
+    """The workspace's applications and everything under them."""
+    with team.engine.begin() as connection:
+        # Events and decisions are append-only by trigger; replica mode also skips FKs.
+        connection.execute(text("SET LOCAL session_replication_role = replica"))
+        for model in (
+            Job,
+            ApprovalDecision,
+            DeploymentEvent,
+            Deployment,
+            Release,
+            Environment,
+            Application,
+        ):
+            connection.execute(delete(model).where(model.workspace_id == team.workspace_id))
 
 
 def disable_inviter(team: Team, db: Session) -> None:
@@ -611,7 +632,7 @@ def disable_inviter(team: Team, db: Session) -> None:
 def change_after_the_deployment_is_locked(
     team: Team, monkeypatch: pytest.MonkeyPatch, change: Callable[[Team, Session], None]
 ) -> None:
-    """Commit ``change`` once ``decide`` holds the deployment, before it goes on."""
+    """Commit ``change`` once the service holds the deployment, before it goes on."""
 
     def commit_change() -> None:
         with team.factory() as other:
@@ -763,11 +784,16 @@ def by_a_new_login(team: Team, db: Session, token: str) -> None:
     log_in(team, db, email=team.emails[1], previous_token=token)
 
 
-@pytest.mark.parametrize("end", [by_removal, by_logout], ids=["removed", "logged-out"])
-def test_app_setup_whose_session_ends_mid_request_is_unauthorized_and_writes_nothing(
+@pytest.mark.parametrize(
+    ("end", "error"),
+    [(by_removal, ForbiddenError), (by_logout, UnauthorizedError)],
+    ids=["removed", "logged-out"],
+)
+def test_app_setup_whose_caller_or_session_goes_mid_request_is_refused_and_writes_nothing(
     setup_team: Team,
     monkeypatch: pytest.MonkeyPatch,
     end: Callable[[Team, Session, str], None],
+    error: type[Exception],
 ) -> None:
     team = setup_team
     _, other_admin = sign_in(team, team.admin.user_id)
@@ -784,7 +810,7 @@ def test_app_setup_whose_session_ends_mid_request_is_unauthorized_and_writes_not
             lambda: states.append(ending.start()),
             module=github_app_registrations,
         )
-        with pytest.raises(UnauthorizedError):
+        with pytest.raises(error):
             start_setup(db, principal)
         ending.result()
 
@@ -829,7 +855,7 @@ def test_app_setup_racing_the_end_of_its_session_does_not_deadlock(
     assert (new.status, new.session_id) == ("awaiting_callback", None)
 
 
-def test_app_setup_waits_for_an_uncommitted_removal_and_is_unauthorized(
+def test_app_setup_waits_for_an_uncommitted_removal_and_is_forbidden(
     setup_team: Team, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     team = setup_team
@@ -843,8 +869,254 @@ def test_app_setup_waits_for_an_uncommitted_removal_and_is_unauthorized(
         remove_inviter(team, db)
         assert starting.start() == "blocked"
         commit()
-        with pytest.raises(UnauthorizedError):
+        with pytest.raises(ForbiddenError) as refusal:
             starting.result()
 
+    assert refusal.value.code == "forbidden"
     assert registrations_of(team) == []
     assert setups_started(team) == 0
+
+
+# SCRUM-155: a member who is removed or demoted while their own change runs. Membership changes
+# lock the workspace row, then the membership, so a change that reads the membership under a lock
+# takes it after the workspace row and before anything that row's removal cascades to.
+
+
+@dataclass
+class Targets:
+    """What the six changes act on. ``team.inviter`` is an Admin and makes every one of them."""
+
+    team: Team
+    development_id: uuid.UUID
+    production_id: uuid.UUID
+    release_id: uuid.UUID
+    earlier_release_id: uuid.UUID
+    own_request_id: uuid.UUID
+    developers_request_id: uuid.UUID
+
+
+@pytest.fixture
+def targets(setup_team: Team) -> Iterator[Targets]:
+    """Removed again before ``setup_team`` tears down."""
+    team = setup_team
+    with team.factory() as db:
+        application = make_application(db, db.get_one(Workspace, team.workspace_id))
+        development = make_environment(db, application, EnvironmentType.DEVELOPMENT)
+        staging = make_environment(db, application, EnvironmentType.STAGING)
+        production = make_environment(db, application, EnvironmentType.PRODUCTION)
+        earlier, current = make_release(db, application), make_release(db, application)
+        make_deployment(db, earlier, production, DeploymentStatus.SUCCEEDED)
+        production.current_deployment_id = make_deployment(
+            db, current, production, DeploymentStatus.SUCCEEDED
+        ).id
+        own, developers = (
+            make_approval_request(db, current, staging, requested_by=db.get_one(User, requester))
+            for requester in (team.inviter.user_id, team.developer_id)
+        )
+        db.commit()
+        targets = Targets(
+            team,
+            development.id,
+            production.id,
+            current.id,
+            earlier.id,
+            own.id,
+            developers.id,
+        )
+    try:
+        yield targets
+    finally:
+        delete_deployments(team)
+
+
+ChangeMadeBy = Callable[[Targets, Session, Principal], object]
+
+
+def request_a_deployment(targets: Targets, db: Session, principal: Principal) -> object:
+    body = DeploymentCreate(release_id=targets.release_id, environment_id=targets.development_id)
+    return deployment_service.request_deployment(db, principal, body)
+
+
+def cancel_a_request(targets: Targets, db: Session, principal: Principal) -> object:
+    return deployment_service.cancel_deployment(db, principal, targets.own_request_id)
+
+
+def request_a_rollback(targets: Targets, db: Session, principal: Principal) -> object:
+    body = RollbackCreate(
+        environment_id=targets.production_id,
+        release_id=targets.earlier_release_id,
+        reason="bad build",
+    )
+    return rollback_service.request_rollback(db, principal, body)
+
+
+def change_a_policy(targets: Targets, db: Session, principal: Principal) -> object:
+    body = EnvironmentUpdate(policy=EnvironmentPolicyUpdate(require_comment=True))
+    return environment_service.update_environment(
+        db, principal, targets.development_id, body, allow_private_health_urls=False
+    )
+
+
+def change_the_settings(targets: Targets, db: Session, principal: Principal) -> object:
+    body = WorkspaceSettingsUpdate(block_self_approval=True)
+    return workspace_service.update_settings(db, principal, body)
+
+
+def start_the_app_setup(targets: Targets, db: Session, principal: Principal) -> object:
+    start_setup(db, principal)
+    return None
+
+
+CHANGES_MADE_BY = pytest.mark.parametrize(
+    "act",
+    [
+        request_a_deployment,
+        cancel_a_request,
+        request_a_rollback,
+        change_a_policy,
+        change_the_settings,
+        start_the_app_setup,
+    ],
+    ids=["request", "cancel", "rollback", "policy", "settings", "app-setup"],
+)
+
+
+def demote_inviter_to_viewer(team: Team, db: Session) -> None:
+    member_service.update_role(db, team.admin, team.inviter.user_id, Role.VIEWER)
+
+
+LOSSES = pytest.mark.parametrize(
+    "lose", [remove_inviter, demote_inviter_to_viewer], ids=["removed", "viewer"]
+)
+
+
+def written_by_the_inviter(targets: Targets) -> dict[str, object]:
+    """Everything the six changes could write. A membership change writes none of it, except an
+    audit row of its own, by the Admin."""
+    team = targets.team
+    workspace_id = team.workspace_id
+    with team.factory() as db:
+        deployments = db.execute(
+            select(Deployment.id, Deployment.status)
+            .where(Deployment.workspace_id == workspace_id)
+            .order_by(Deployment.id)
+        ).all()
+        counts = {
+            model.__tablename__: db.scalar(
+                select(func.count()).select_from(model).where(model.workspace_id == workspace_id)
+            )
+            for model in (DeploymentEvent, Job, GitHubAppRegistration)
+        }
+        audits = db.scalar(
+            select(func.count(AuditLog.id)).where(
+                AuditLog.workspace_id == workspace_id, AuditLog.actor_id == team.inviter.user_id
+            )
+        )
+        return {
+            "deployments": [tuple(row) for row in deployments],
+            "policy": db.get_one(Environment, targets.development_id).policy,
+            "settings": db.get_one(Workspace, workspace_id).settings,
+            "audits": audits,
+            **counts,
+        }
+
+
+@LOSSES
+@CHANGES_MADE_BY
+def test_change_by_a_member_who_loses_the_right_mid_request_is_forbidden_and_writes_nothing(
+    targets: Targets,
+    monkeypatch: pytest.MonkeyPatch,
+    act: ChangeMadeBy,
+    lose: Callable[[Team, Session], None],
+) -> None:
+    team = targets.team
+    _, principal = sign_in(team, team.inviter.user_id)
+    before = written_by_the_inviter(targets)
+
+    def act_on_a_stale_role(db: Session) -> None:
+        # Held in the session, as the request's authentication leaves it.
+        membership = identity.get_active_membership(db, team.workspace_id, principal.user_id)
+        assert membership is not None
+        act(targets, db, principal)
+
+    with Call(team.engine, act_on_a_stale_role) as acting, team.factory() as db:
+        commit = hold_commit(db, monkeypatch)
+        lose(team, db)
+        assert acting.start() == "blocked"
+        commit()
+        with pytest.raises(ForbiddenError) as refusal:
+            acting.result()
+
+    assert refusal.value.code == "forbidden"
+    assert written_by_the_inviter(targets) == before
+
+
+@LOSSES
+@CHANGES_MADE_BY
+def test_losing_the_right_waits_for_a_change_that_already_holds_the_membership(
+    targets: Targets,
+    monkeypatch: pytest.MonkeyPatch,
+    act: ChangeMadeBy,
+    lose: Callable[[Team, Session], None],
+) -> None:
+    team = targets.team
+    _, principal = sign_in(team, team.inviter.user_id)
+    before = written_by_the_inviter(targets)
+    states: list[str] = []
+
+    with Call(team.engine, lambda db: lose(team, db)) as losing, team.factory() as db:
+        after_first_call(
+            monkeypatch,
+            "lock_active",
+            lambda: states.append(losing.start()),
+            module=members,
+        )
+        act(targets, db, principal)
+        assert states == ["blocked"]
+        losing.result()
+
+    assert written_by_the_inviter(targets) != before
+
+
+def test_admin_demoted_mid_request_cannot_cancel_someone_elses_request(
+    targets: Targets, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    team = targets.team
+    _, principal = sign_in(team, team.inviter.user_id)
+    before = written_by_the_inviter(targets)
+    change_after_the_deployment_is_locked(team, monkeypatch, demote_inviter)
+
+    with team.factory() as db, pytest.raises(NotRequesterError):
+        deployment_service.cancel_deployment(db, principal, targets.developers_request_id)
+
+    assert written_by_the_inviter(targets) == before
+
+
+def test_a_policy_changed_while_the_request_waits_for_a_demotion_still_gates_the_deployment(
+    targets: Targets, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A Developer may still deploy, so the request goes on after the wait: with the policy as it
+    is then, not as it was before."""
+    team = targets.team
+    _, principal = sign_in(team, team.inviter.user_id)
+    jobs_before = written_by_the_inviter(targets)["jobs"]
+
+    def request(db: Session) -> tuple[str, bool]:
+        body = DeploymentCreate(
+            release_id=targets.release_id, environment_id=targets.development_id
+        )
+        deployment = deployment_service.request_deployment(db, principal, body)
+        return deployment.status, deployment.policy_snapshot["requires_approval"]
+
+    with Call(team.engine, request) as requesting, team.factory() as db:
+        commit = hold_commit(db, monkeypatch)
+        demote_inviter(team, db)
+        assert requesting.start() == "blocked"
+        with team.factory() as other:
+            environment = other.get_one(Environment, targets.development_id)
+            environment.policy = {**environment.policy, "requires_approval": True}
+            other.commit()
+        commit()
+        assert requesting.result() == ("awaiting_approval", True)
+
+    assert written_by_the_inviter(targets)["jobs"] == jobs_before

@@ -34,7 +34,7 @@ from app.repositories import instance_settings as settings_repository
 from app.schemas.jobs import ConvertAppManifestPayload, JobKind
 from app.services.audit import AuditTarget, record_audit
 from app.services.auth_service import Principal
-from app.services.authz import ensure_can
+from app.services.authz import ensure_can, ensure_still_can
 from app.services.jobs import enqueue
 
 MANIFEST_STATE_TTL = timedelta(minutes=10)
@@ -111,7 +111,11 @@ def _post_url(settings: Settings, organization: str | None) -> str:
 def start(
     db: Session, principal: Principal, settings: Settings, organization: str | None
 ) -> tuple[dict[str, Any], str, str, datetime]:
-    """Returns (manifest, state, post_url, expires_at). Writes the registration and the audit."""
+    """Returns (manifest, state, post_url, expires_at). Writes the registration and the audit.
+
+    403 ``forbidden`` when the caller was removed, disabled or demoted while the request ran;
+    401 ``unauthorized`` when only their session ended (logout, or a new login).
+    """
     ensure_can(principal, Capability.MANAGE_GITHUB_INTEGRATION)
     if app_source(db, settings) is not None:
         raise ConflictError(
@@ -130,7 +134,9 @@ def start(
         )
     state = secrets.token_urlsafe(32)
     expires_at = datetime.now(UTC) + MANIFEST_STATE_TTL
-    # The session row first: deleting it updates the registrations that name it.
+    # Locks in the order a removal takes them: the membership, then the session, then the
+    # registrations (deleting a session updates the ones that name it).
+    ensure_still_can(db, principal, Capability.MANAGE_GITHUB_INTEGRATION)
     if not identity.lock_session(db, principal.session_id):
         raise UnauthorizedError()
     registrations.supersede_awaiting(db)
