@@ -36,7 +36,7 @@ from app.services import deployment_service, workspace_service
 from app.services.application_service import ApplicationArchivedError
 from app.services.audit import AuditTarget, record_audit
 from app.services.auth_service import Principal
-from app.services.authz import ensure_can, found
+from app.services.authz import ensure_can, ensure_still_can, found
 
 
 class SelfApprovalBlockedError(ForbiddenError):
@@ -79,7 +79,9 @@ def decide(
 ) -> tuple[ApprovalDecision, Deployment]:
     """Record the caller's decision on an Awaiting-approval deployment.
 
-    Checked in this order: role (403), the deployment exists in the workspace (404), expired
+    Checked in this order: role (403), the deployment exists in the workspace (404), the caller
+    is still an active member whose current role may decide (403; their membership stays locked
+    until the commit, so a removal or role change waits), expired
     (409), not awaiting (409), the application archived since the request (409
     ``application_archived``), stale (409), self-approval under ``block_self_approval`` (403;
     rejecting your own request is allowed), a required comment (422), a second decision by the
@@ -89,6 +91,7 @@ def decide(
     workspace_id = principal.workspace_id
     now = now or datetime.now(UTC)
     deployment = found(deployment_repository.get_for_update(db, workspace_id, deployment_id))
+    ensure_still_can(db, principal, Capability.DECIDE_APPROVALS)
     status = DeploymentStatus(deployment.status)
     if status is DeploymentStatus.EXPIRED or (
         status is DeploymentStatus.AWAITING_APPROVAL

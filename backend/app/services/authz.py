@@ -2,14 +2,28 @@
 404-for-another-workspace rule.
 """
 
+from sqlalchemy.orm import Session
+
 from app.core.errors import ForbiddenError, NotFoundError
-from app.core.permissions import Capability
+from app.core.permissions import Capability, Role, has_capability
+from app.repositories import members as member_repository
 from app.services.auth_service import Principal
 
 
 def ensure_can(principal: Principal, capability: Capability) -> None:
     """403 when the caller's role lacks ``capability`` in their own workspace."""
     if not principal.can(capability):
+        raise ForbiddenError()
+
+
+def ensure_still_can(db: Session, principal: Principal, capability: Capability) -> None:
+    """``ensure_can`` against the membership as it is now, holding it until the transaction ends.
+
+    The principal's role was read when the request started. 403 when the caller has since been
+    removed or disabled, or their current role lacks ``capability``.
+    """
+    membership = member_repository.lock_active(db, principal.workspace_id, principal.user_id)
+    if membership is None or not has_capability(Role(membership.role), capability):
         raise ForbiddenError()
 
 
