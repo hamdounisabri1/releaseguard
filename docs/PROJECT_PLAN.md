@@ -320,7 +320,7 @@ Each Task carries its size in hours next to its key, *(1 h)*. Each sprint headin
 - [x] SCRUM-147 *(2 h)* Settings → Members page and the invite page on SCRUM-146 and SCRUM-150; replaces "One user for now" in `SELF_HOSTING.md`
 - [x] SCRUM-151 *(1 h)* Bug: removing a member while they sign in or send a request returns 500; lock the membership at login, 401 for a deleted session, two-connection race tests (found in SCRUM-146)
 - [ ] SCRUM-152 *(1 h)* Bug: starting the GitHub App setup returns 500, or deadlocks with a removal, when the Admin's session is deleted during the request (`p2`, found in SCRUM-151)
-- [ ] SCRUM-153 *(1 h)* Bug: a login in progress can succeed with a password that an invite accept has just replaced (found in SCRUM-151)
+- [x] SCRUM-153 *(1 h)* Bug: a login in progress can succeed with a password that an invite accept has just replaced (found in SCRUM-151)
 - [ ] SCRUM-154 *(1 h)* Bug: an approval still counts when its reviewer is removed or demoted while the request runs (`p2`, found in SCRUM-151)
 - [ ] SCRUM-148 *(45 min)* Run the README local setup from a fresh clone (not run in SCRUM-106); fix the outdated `GITHUB_API_URL` comment in `.env.example`
 - [ ] SCRUM-149 *(2 h)* Run `SELF_HOSTING.md` end to end to a green status page: setup-token command, GitHub App, real domain, Operate commands (partly verified in SCRUM-136)
@@ -348,7 +348,7 @@ Jira project **`SCRUM`** is the only work tracker (one board sprint plus one Epi
 <!-- Claude rewrites this block in the first session of each day (jira-workflow.md §1), keys only, no prose. -->
 - **Date:** Tue 29 Dec 2026 (Sprint 6 started Thu 17 Dec)
 - **Today's Tasks:** SCRUM-153 → 145 → 154 → 152
-- **Done today:** none
+- **Done today:** SCRUM-153
 - **Carried over:** none
 - **Blocked:** none
 - **Next:** SCRUM-148 · SCRUM-149 · SCRUM-108 · SCRUM-109

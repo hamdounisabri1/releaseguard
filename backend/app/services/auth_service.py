@@ -242,7 +242,8 @@ def _authenticate(
         burn_verification_time(password)
         logger.info("login refused", reason="invalid_credentials")
         raise InvalidCredentialsError()
-    if not verify_password(user.password_hash, password) or user.status != UserStatus.ACTIVE:
+    checked_hash = user.password_hash  # the reload below overwrites the attribute
+    if not verify_password(checked_hash, password) or user.status != UserStatus.ACTIVE:
         logger.info("login refused", reason="invalid_credentials")
         raise InvalidCredentialsError()
     membership = identity.lock_first_active_membership(db, user.id)
@@ -250,7 +251,18 @@ def _authenticate(
     if membership is None or workspace is None:
         logger.info("login refused", reason="no_active_membership")
         raise InvalidCredentialsError()
-    return user, membership, workspace
+    # argon2 takes a while: an accepted invite may have replaced the password since the user
+    # was read (SCRUM-153). It can't do so again now: it refuses a user who has a membership,
+    # and the lock above keeps this one.
+    current = identity.reload_user(db, user.id)
+    if (
+        current is None
+        or current.password_hash != checked_hash
+        or current.status != UserStatus.ACTIVE
+    ):
+        logger.info("login refused", reason="credentials_changed")
+        raise InvalidCredentialsError()
+    return current, membership, workspace
 
 
 def login(
