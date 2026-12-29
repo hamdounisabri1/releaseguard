@@ -349,11 +349,11 @@ Jira project **`SCRUM`** is the only work tracker (one board sprint plus one Epi
 ### Today
 <!-- Claude rewrites this block in the first session of each day (jira-workflow.md §1), keys only, no prose. -->
 - **Date:** Tue 29 Dec 2026 (Sprint 6 started Thu 17 Dec)
-- **Today's Tasks:** SCRUM-153 → 145 → 154 → 152
+- **Today's Tasks:** SCRUM-153 → 145 → 154 → 152 → 155 → 156
 - **Done today:** SCRUM-153 · SCRUM-145 · SCRUM-154 · SCRUM-152
 - **Carried over:** none
 - **Blocked:** none
-- **Next:** SCRUM-155 · SCRUM-156 · SCRUM-148 · SCRUM-149 · SCRUM-108 · SCRUM-109
+- **Next:** SCRUM-148 · SCRUM-149 · SCRUM-108 · SCRUM-109
 
 ### Labels
 | Group | Labels |
