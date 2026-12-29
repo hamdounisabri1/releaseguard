@@ -1,6 +1,6 @@
 """Membership changes against requests, logins, invite accepts, approval decisions and the
-changes a member makes: deployments, rollbacks, policy, settings and the start of the GitHub App
-setup (SCRUM-151, SCRUM-152, SCRUM-154, SCRUM-155).
+changes a member makes: deployments, rollbacks, policy, settings and the start and callback of
+the GitHub App setup (SCRUM-151, SCRUM-152, SCRUM-154, SCRUM-155, SCRUM-156).
 
 Each race is forced, never timed: one side holds its uncommitted change while the other runs
 on its own connection, until Postgres reports it blocked or it has finished.
@@ -22,7 +22,7 @@ from sqlalchemy import Connection, Engine, delete, func, select, text, update
 from sqlalchemy.orm import Session, sessionmaker
 
 from app.core.config import Settings
-from app.core.errors import ForbiddenError, UnauthorizedError
+from app.core.errors import ConflictError, ForbiddenError, UnauthorizedError
 from app.core.passwords import verify_password
 from app.core.permissions import Role
 from app.models import (
@@ -741,16 +741,20 @@ def sign_in(team: Team, user_id: uuid.UUID) -> tuple[str, Principal]:
         return token, auth_service.resolve_session(db, token)
 
 
-def start_setup(db: Session, principal: Principal) -> None:
-    settings = Settings(
+def setup_settings(*, github_app_id: int | None = None) -> Settings:
+    return Settings(
         _env_file=None,
         env="local",
         site_origin="http://localhost:3000",
         cors_origins=[],
-        github_app_id=None,
+        github_app_id=github_app_id,
         secrets_encryption_key=SecretStr(base64.b64encode(b"K" * 32).decode()),
     )
-    github_app_manifest_service.start(db, principal, settings, None)
+
+
+def start_setup(db: Session, principal: Principal) -> str:
+    """Returns the state GitHub would send back to the callback."""
+    return github_app_manifest_service.start(db, principal, setup_settings(), None)[1]
 
 
 def registrations_of(team: Team) -> list[GitHubAppRegistration]:
@@ -875,6 +879,112 @@ def test_app_setup_waits_for_an_uncommitted_removal_and_is_forbidden(
     assert refusal.value.code == "forbidden"
     assert registrations_of(team) == []
     assert setups_started(team) == 0
+
+
+# --- The setup callback while the Admin's session is deleted (SCRUM-156) ---
+
+
+def manifest_actions(team: Team) -> list[str]:
+    statement = select(AuditLog.action).where(
+        AuditLog.workspace_id == team.workspace_id,
+        AuditLog.action.startswith("github_app.manifest_"),
+    )
+    with team.factory() as db:
+        return list(db.scalars(statement))
+
+
+def jobs_of(team: Team) -> int:
+    statement = select(func.count(Job.id)).where(Job.workspace_id == team.workspace_id)
+    with team.factory() as db:
+        return db.scalar(statement) or 0
+
+
+@pytest.mark.parametrize(
+    "end", [by_removal, by_logout, by_a_new_login], ids=["removed", "logged-out", "new-login"]
+)
+def test_app_setup_callback_racing_the_end_of_its_session_does_not_deadlock(
+    setup_team: Team,
+    monkeypatch: pytest.MonkeyPatch,
+    end: Callable[[Team, Session, str], None],
+) -> None:
+    team = setup_team
+    token, principal = sign_in(team, team.inviter.user_id)
+    with team.factory() as db:
+        state = start_setup(db, principal)
+    states: list[str] = []
+
+    with Call(team.engine, lambda db: end(team, db, token)) as ending, team.factory() as db:
+        # The callback holds its registration's row, which deleting the session updates.
+        after_first_call(
+            monkeypatch,
+            "claim_state",
+            lambda: states.append(ending.start()),
+            module=github_app_registrations,
+        )
+        # An App configured since the start makes the callback update that row a second time.
+        with pytest.raises(ConflictError) as refusal:
+            github_app_manifest_service.complete_callback(
+                db, principal, setup_settings(github_app_id=1234), "a-manifest-code", state
+            )
+        ending.result()
+
+    assert refusal.value.code == "github_app_configured"
+    assert states == ["blocked"]
+    [row] = registrations_of(team)
+    assert (row.status, row.failure_reason) == ("failed", "already_configured")
+    assert (row.code, row.state_hash, row.session_id) == (None, None, None)
+
+
+@pytest.mark.parametrize("end", [by_removal, by_logout], ids=["removed", "logged-out"])
+def test_app_setup_callback_after_its_session_is_gone_is_unauthorized_and_writes_nothing(
+    setup_team: Team, end: Callable[[Team, Session, str], None]
+) -> None:
+    team = setup_team
+    token, principal = sign_in(team, team.inviter.user_id)
+    with team.factory() as db:
+        state = start_setup(db, principal)
+    [before] = registrations_of(team)
+    with team.factory() as db:
+        end(team, db, token)
+
+    with team.factory() as db, pytest.raises(UnauthorizedError):
+        github_app_manifest_service.complete_callback(
+            db, principal, setup_settings(), "a-manifest-code", state
+        )
+
+    [after] = registrations_of(team)
+    assert (after.status, after.code, after.state_hash) == (
+        "awaiting_callback",
+        None,
+        before.state_hash,
+    )
+    assert jobs_of(team) == 0
+    assert manifest_actions(team) == ["github_app.manifest_started"]
+
+
+def test_app_setup_callback_waits_for_an_uncommitted_logout_and_is_unauthorized(
+    setup_team: Team, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    team = setup_team
+    token, principal = sign_in(team, team.inviter.user_id)
+    with team.factory() as db:
+        state = start_setup(db, principal)
+
+    def call_back(db: Session) -> None:
+        github_app_manifest_service.complete_callback(
+            db, principal, setup_settings(), "a-manifest-code", state
+        )
+
+    with Call(team.engine, call_back) as calling, team.factory() as db:
+        commit = hold_commit(db, monkeypatch)
+        auth_service.logout(db, token)
+        assert calling.start() == "blocked"
+        commit()
+        with pytest.raises(UnauthorizedError):
+            calling.result()
+
+    assert jobs_of(team) == 0
+    assert manifest_actions(team) == ["github_app.manifest_started"]
 
 
 # SCRUM-155: a member who is removed or demoted while their own change runs. Membership changes

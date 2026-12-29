@@ -205,8 +205,14 @@ def complete_callback(
     The claim, then either the refusal or the job, commit together: every answer after a
     successful claim leaves the state used up, and a ``converting`` row never exists without
     its job (a crash before the commit rolls the claim back with everything else).
+
+    The session is locked before the claim writes the registration, which the session's delete
+    has to update (SCRUM-156): a removal, logout or login rotation then waits for this request,
+    and a session already gone is 401 ``unauthorized`` with nothing written.
     """
     ensure_can(principal, Capability.MANAGE_GITHUB_INTEGRATION)
+    if not identity.lock_session(db, principal.session_id):
+        raise UnauthorizedError()
     registration_id = _claim(db, principal, code, state)
     row = registrations.get_for_update(db, registration_id)
     if row is None:  # pragma: no cover (just claimed, never deleted)
