@@ -322,6 +322,8 @@ Each Task carries its size in hours next to its key, *(1 h)*. Each sprint headin
 - [x] SCRUM-152 *(1 h)* Bug: starting the GitHub App setup returns 500, or deadlocks with a removal, when the Admin's session is deleted during the request (`p2`, found in SCRUM-151)
 - [x] SCRUM-153 *(1 h)* Bug: a login in progress can succeed with a password that an invite accept has just replaced (found in SCRUM-151)
 - [x] SCRUM-154 *(1 h)* Bug: an approval still counts when its reviewer is removed or demoted while the request runs (`p2`, found in SCRUM-151)
+- [ ] SCRUM-155 *(2 h)* Bug: a member removed or demoted while their request runs can still complete a deployment, rollback, environment policy or workspace change (`p2`, found in SCRUM-154)
+- [ ] SCRUM-156 *(1 h)* Bug: the GitHub App setup callback can deadlock when the Admin's session is deleted during the request (`p2`, found in SCRUM-152)
 - [ ] SCRUM-148 *(45 min)* Run the README local setup from a fresh clone (not run in SCRUM-106); fix the outdated `GITHUB_API_URL` comment in `.env.example`
 - [ ] SCRUM-149 *(2 h)* Run `SELF_HOSTING.md` end to end to a green status page: setup-token command, GitHub App, real domain, Operate commands (partly verified in SCRUM-136)
 - [ ] SCRUM-108 *(45 min)* Screenshots and a 3–5 minute walkthrough video (approvals, failure, AI, rollback)
@@ -351,7 +353,7 @@ Jira project **`SCRUM`** is the only work tracker (one board sprint plus one Epi
 - **Done today:** SCRUM-153 · SCRUM-145 · SCRUM-154 · SCRUM-152
 - **Carried over:** none
 - **Blocked:** none
-- **Next:** SCRUM-148 · SCRUM-149 · SCRUM-108 · SCRUM-109
+- **Next:** SCRUM-155 · SCRUM-156 · SCRUM-148 · SCRUM-149 · SCRUM-108 · SCRUM-109
 
 ### Labels
 | Group | Labels |
