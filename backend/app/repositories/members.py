@@ -115,6 +115,27 @@ def get(
     return None if row is None else (row[0], row[1])
 
 
+def lock_active(db: Session, workspace_id: uuid.UUID, user_id: uuid.UUID) -> WorkspaceMember | None:
+    """The membership as it is now, only while both it and its user are active, held
+    ``FOR SHARE`` until the transaction ends: a removal or role change waits for it.
+
+    Not ``FOR KEY SHARE``, which a role change doesn't conflict with.
+    """
+    return db.scalar(
+        select(WorkspaceMember)
+        .join(User, User.id == WorkspaceMember.user_id)
+        .where(
+            WorkspaceMember.workspace_id == workspace_id,
+            WorkspaceMember.user_id == user_id,
+            WorkspaceMember.membership_status == MembershipStatus.ACTIVE.value,
+            User.status == UserStatus.ACTIVE.value,
+        )
+        .with_for_update(read=True, of=WorkspaceMember)
+        # The request's own lookup left the old role in the session.
+        .execution_options(populate_existing=True)
+    )
+
+
 def count_active_admins(db: Session, workspace_id: uuid.UUID) -> int:
     """Admins who can still act: the membership and the user are both active."""
     count = db.scalar(

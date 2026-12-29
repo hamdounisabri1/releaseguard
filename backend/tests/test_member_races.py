@@ -1,4 +1,5 @@
-"""Member removal against requests, logins and invite accepts (SCRUM-151).
+"""Membership changes against requests, logins, invite accepts and approval decisions
+(SCRUM-151, SCRUM-154).
 
 Each race is forced, never timed: one side holds its uncommitted change while the other runs
 on its own connection, until Postgres reports it blocked or it has finished.
@@ -10,30 +11,47 @@ import uuid
 from collections.abc import Callable, Iterator
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
-from types import TracebackType
-from typing import Any, Literal, Self
+from types import ModuleType, TracebackType
+from typing import Any, Literal, NamedTuple, Self
 
 import pytest
 from sqlalchemy import Connection, Engine, delete, func, select, text, update
 from sqlalchemy.orm import Session, sessionmaker
 
-from app.core.errors import UnauthorizedError
+from app.core.errors import ForbiddenError, UnauthorizedError
 from app.core.passwords import verify_password
 from app.core.permissions import Role
 from app.models import (
+    Application,
+    ApprovalDecision,
     AuditLog,
+    Deployment,
+    DeploymentEvent,
+    Environment,
+    Job,
     LoginAttempt,
     MemberInvite,
+    Release,
     User,
     UserSession,
     Workspace,
     WorkspaceMember,
 )
-from app.models.enums import UserStatus
+from app.models.enums import ApprovalDecisionType, EnvironmentType, MembershipStatus, UserStatus
+from app.repositories import deployments as deployment_repository
 from app.repositories import identity
-from app.services import auth_service, member_service
+from app.schemas.approvals import DecisionCreate
+from app.services import approval_service, auth_service, member_service
 from app.services.auth_service import Principal
-from tests.factories import DEFAULT_PASSWORD, make_workspace, make_workspace_user
+from tests.factories import (
+    DEFAULT_PASSWORD,
+    make_application,
+    make_approval_request,
+    make_environment,
+    make_release,
+    make_workspace,
+    make_workspace_user,
+)
 
 SETTLE_TIMEOUT = 10.0
 CLIENT_IP = "203.0.113.7"
@@ -204,10 +222,14 @@ def team(engine: Engine) -> Iterator[Team]:
 
 
 def after_first_call(
-    monkeypatch: pytest.MonkeyPatch, name: str, action: Callable[[], object]
+    monkeypatch: pytest.MonkeyPatch,
+    name: str,
+    action: Callable[[], object],
+    *,
+    module: ModuleType = identity,
 ) -> None:
-    """Run ``action`` right after the first call of ``identity.<name>`` returns."""
-    real = getattr(identity, name)
+    """Run ``action`` right after the first call of ``module.<name>`` returns."""
+    real = getattr(module, name)
     called = False
 
     def hooked(*args: Any, **kwargs: Any) -> Any:
@@ -218,7 +240,7 @@ def after_first_call(
             action()
         return result
 
-    monkeypatch.setattr(identity, name, hooked)
+    monkeypatch.setattr(module, name, hooked)
 
 
 def hold_commit(db: Session, monkeypatch: pytest.MonkeyPatch) -> Callable[[], None]:
@@ -483,3 +505,179 @@ def test_inviter_losing_admin_waits_for_an_accept_and_keeps_the_new_member(
     assert len(users) == 1
     assert members == 1
     assert team.invite_count() == 0
+
+
+class Outcome(NamedTuple):
+    """What a decision leaves behind."""
+
+    status: str
+    decisions: int
+    audit_entries: int
+    jobs: int
+
+
+UNDECIDED = Outcome("awaiting_approval", 0, 0, 0)
+APPROVED = Outcome("queued", 1, 1, 1)
+
+
+@dataclass
+class Approval:
+    """A committed deployment awaiting approval, decided by ``team.inviter`` (an Admin)."""
+
+    team: Team
+    deployment_id: uuid.UUID
+
+    def approve(self, db: Session) -> None:
+        # As in a real request: the membership is already in the Session when the service runs.
+        # Held in a local, since the identity map alone doesn't keep it.
+        caller = self.team.inviter
+        membership = identity.get_active_membership(db, caller.workspace_id, caller.user_id)
+        assert membership is not None
+        approval_service.decide(
+            db,
+            caller,
+            self.deployment_id,
+            DecisionCreate(decision=ApprovalDecisionType.APPROVE),
+        )
+
+    def outcome(self) -> Outcome:
+        decided = select(func.count()).where(ApprovalDecision.deployment_id == self.deployment_id)
+        audited = select(func.count()).where(
+            AuditLog.target_id == self.deployment_id,
+            AuditLog.action == "deployment.approval_decided",
+        )
+        queued = select(func.count()).where(Job.workspace_id == self.team.workspace_id)
+        with self.team.factory() as db:
+            return Outcome(
+                db.get_one(Deployment, self.deployment_id).status,
+                db.scalar(decided.select_from(ApprovalDecision)) or 0,
+                db.scalar(audited.select_from(AuditLog)) or 0,
+                db.scalar(queued.select_from(Job)) or 0,
+            )
+
+
+@pytest.fixture
+def approval(team: Team) -> Iterator[Approval]:
+    """Removed again before ``team`` tears its workspace down."""
+    with team.factory() as db:
+        application = make_application(db, db.get_one(Workspace, team.workspace_id))
+        environment = make_environment(db, application, EnvironmentType.PRODUCTION)
+        deployment = make_approval_request(db, make_release(db, application), environment)
+        db.commit()
+    try:
+        yield Approval(team, deployment.id)
+    finally:
+        with team.engine.begin() as connection:
+            # Events and decisions are append-only by trigger; replica mode also skips FKs.
+            connection.execute(text("SET LOCAL session_replication_role = replica"))
+            for model in (
+                Job,
+                ApprovalDecision,
+                DeploymentEvent,
+                Deployment,
+                Release,
+                Environment,
+                Application,
+            ):
+                connection.execute(delete(model).where(model.workspace_id == team.workspace_id))
+
+
+def disable_inviter(team: Team, db: Session) -> None:
+    db.execute(
+        update(WorkspaceMember)
+        .where(
+            WorkspaceMember.workspace_id == team.workspace_id,
+            WorkspaceMember.user_id == team.inviter.user_id,
+        )
+        .values(membership_status=MembershipStatus.DISABLED.value)
+    )
+    db.commit()
+
+
+def change_after_the_deployment_is_locked(
+    team: Team, monkeypatch: pytest.MonkeyPatch, change: Callable[[Team, Session], None]
+) -> None:
+    """Commit ``change`` once ``decide`` holds the deployment, before it goes on."""
+
+    def commit_change() -> None:
+        with team.factory() as other:
+            change(team, other)
+
+    after_first_call(monkeypatch, "get_for_update", commit_change, module=deployment_repository)
+
+
+@pytest.mark.parametrize(
+    "change",
+    [demote_inviter, remove_inviter, disable_inviter],
+    ids=["demoted", "removed", "disabled"],
+)
+def test_a_decision_by_a_caller_who_just_lost_the_right_is_refused(
+    approval: Approval,
+    monkeypatch: pytest.MonkeyPatch,
+    change: Callable[[Team, Session], None],
+) -> None:
+    change_after_the_deployment_is_locked(approval.team, monkeypatch, change)
+
+    with approval.team.factory() as db, pytest.raises(ForbiddenError) as refused:
+        approval.approve(db)
+
+    assert refused.value.code == "forbidden"
+    assert approval.outcome() == UNDECIDED
+
+
+@INVITER_CHANGES
+def test_a_decision_waiting_for_the_caller_to_lose_the_right_is_refused(
+    approval: Approval,
+    monkeypatch: pytest.MonkeyPatch,
+    change: Callable[[Team, Session], None],
+) -> None:
+    team = approval.team
+
+    with (
+        Call(team.engine, approval.approve) as deciding,
+        team.factory() as db,
+    ):
+        commit = hold_commit(db, monkeypatch)
+        change(team, db)
+        assert deciding.start() == "blocked"
+        commit()
+        with pytest.raises(ForbiddenError) as refused:
+            deciding.result()
+
+    assert refused.value.code == "forbidden"
+    assert approval.outcome() == UNDECIDED
+
+
+@INVITER_CHANGES
+def test_losing_the_right_waits_for_a_decision_and_keeps_it(
+    approval: Approval,
+    monkeypatch: pytest.MonkeyPatch,
+    change: Callable[[Team, Session], None],
+) -> None:
+    team = approval.team
+
+    with (
+        Call(team.engine, lambda other: change(team, other)) as changing,
+        team.factory() as db,
+    ):
+        commit = hold_commit(db, monkeypatch)
+        approval.approve(db)
+        assert changing.start() == "blocked"
+        commit()
+        changing.result()
+
+    assert approval.outcome() == APPROVED
+
+
+def test_an_admin_who_just_became_a_reviewer_may_still_decide(
+    approval: Approval, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def make_reviewer(team: Team, db: Session) -> None:
+        member_service.update_role(db, team.admin, team.inviter.user_id, Role.REVIEWER)
+
+    change_after_the_deployment_is_locked(approval.team, monkeypatch, make_reviewer)
+
+    with approval.team.factory() as db:
+        approval.approve(db)
+
+    assert approval.outcome() == APPROVED
