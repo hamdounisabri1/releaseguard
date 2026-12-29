@@ -83,6 +83,14 @@ def get_user(db: Session, user_id: uuid.UUID) -> User | None:
     return db.get(User, user_id)
 
 
+def reload_user(db: Session, user_id: uuid.UUID) -> User | None:
+    """The user as the database has it now, unlike ``get_user``, which may return the copy
+    this session already holds. It refreshes that copy in place, and takes no lock."""
+    return db.scalar(
+        select(User).where(User.id == user_id).execution_options(populate_existing=True)
+    )
+
+
 def get_workspace(db: Session, workspace_id: uuid.UUID) -> Workspace | None:
     return db.get(Workspace, workspace_id)
 

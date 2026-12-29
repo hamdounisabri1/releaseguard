@@ -14,7 +14,7 @@ from types import TracebackType
 from typing import Any, Literal, Self
 
 import pytest
-from sqlalchemy import Connection, Engine, delete, func, select, text
+from sqlalchemy import Connection, Engine, delete, func, select, text, update
 from sqlalchemy.orm import Session, sessionmaker
 
 from app.core.errors import UnauthorizedError
@@ -29,6 +29,7 @@ from app.models import (
     Workspace,
     WorkspaceMember,
 )
+from app.models.enums import UserStatus
 from app.repositories import identity
 from app.services import auth_service, member_service
 from app.services.auth_service import Principal
@@ -121,9 +122,9 @@ class Team:
     def remove_developer(self, db: Session) -> None:
         member_service.remove_member(db, self.admin, self.developer_id)
 
-    def invite(self) -> tuple[str, str]:
+    def invite(self, email: str | None = None) -> tuple[str, str]:
         """An open invite from ``inviter``: its email and token."""
-        email = f"invitee-{uuid.uuid4().hex[:8]}@example.com"
+        email = email or f"invitee-{uuid.uuid4().hex[:8]}@example.com"
         self.emails.append(email)
         with self.factory() as db:
             invite = member_service.invite_member(
@@ -234,11 +235,17 @@ def open_session(team: Team, *, now: datetime | None = None) -> str:
     return token
 
 
-def log_in(team: Team, db: Session, *, previous_token: str | None = None) -> None:
+def log_in(
+    team: Team,
+    db: Session,
+    *,
+    password: str = DEFAULT_PASSWORD,
+    previous_token: str | None = None,
+) -> None:
     auth_service.login(
         db,
         team.developer_email,
-        DEFAULT_PASSWORD,
+        password,
         client_ip=CLIENT_IP,
         previous_token=previous_token,
     )
@@ -306,6 +313,87 @@ def test_login_waits_for_an_uncommitted_removal_and_is_refused(
         with pytest.raises(auth_service.InvalidCredentialsError):
             login.result()
 
+    assert team.session_count() == 0
+    assert team.login_outcomes() == [False]
+
+
+def password_hash_of(team: Team, email: str) -> str:
+    users, _ = team.users_and_members(email)
+    return users[0].password_hash
+
+
+def log_in_while_the_invite_is_accepted(team: Team, monkeypatch: pytest.MonkeyPatch) -> None:
+    """The developer is removed and invited again, and accepts the new invite (a new password)
+    between the login's read of the user and its session."""
+    with team.factory() as db:
+        team.remove_developer(db)
+    _, token = team.invite(team.developer_email)
+
+    with (
+        Call(team.engine, lambda other: accept(other, token, SECOND_PASSWORD)) as accepting,
+        team.factory() as db,
+    ):
+
+        def accept_now() -> None:
+            assert accepting.start() == "finished"
+
+        after_first_call(monkeypatch, "get_user_by_email", accept_now)
+        with pytest.raises(auth_service.InvalidCredentialsError):
+            log_in(team, db)
+        accepting.result()
+
+
+@pytest.mark.parametrize("old_hash_needs_rehash", [False, True], ids=["current", "rehash"])
+def test_login_with_a_password_replaced_during_the_check_is_refused(
+    team: Team, monkeypatch: pytest.MonkeyPatch, old_hash_needs_rehash: bool
+) -> None:
+    if old_hash_needs_rehash:
+        monkeypatch.setattr(auth_service, "needs_rehash", lambda _hash: True)
+
+    log_in_while_the_invite_is_accepted(team, monkeypatch)
+
+    assert team.session_count() == 0
+    assert team.login_outcomes() == [False]
+    new_hash = password_hash_of(team, team.developer_email)
+    assert verify_password(new_hash, SECOND_PASSWORD)
+    assert not verify_password(new_hash, DEFAULT_PASSWORD)
+
+
+def test_login_with_the_new_password_works_after_the_refusal(
+    team: Team, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    log_in_while_the_invite_is_accepted(team, monkeypatch)
+
+    with team.factory() as db:
+        log_in(team, db, password=SECOND_PASSWORD)
+
+    assert team.session_count() == 1
+    assert sorted(team.login_outcomes()) == [False, True]
+
+
+def test_login_of_a_user_disabled_during_the_check_is_refused(
+    team: Team, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def disable(db: Session) -> None:
+        db.execute(
+            update(User)
+            .where(User.id == team.developer_id)
+            .values(status=UserStatus.DISABLED.value)
+        )
+        db.commit()
+
+    with Call(team.engine, disable) as disabling, team.factory() as db:
+
+        def disable_now() -> None:
+            assert disabling.start() == "finished"
+
+        after_first_call(monkeypatch, "get_user_by_email", disable_now)
+        with pytest.raises(auth_service.InvalidCredentialsError):
+            log_in(team, db)
+        disabling.result()
+
+    # The membership stays active, so only the re-read of the user can refuse this.
+    assert team.is_member(team.developer_id)
     assert team.session_count() == 0
     assert team.login_outcomes() == [False]
 
