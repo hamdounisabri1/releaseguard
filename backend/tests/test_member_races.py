@@ -1,10 +1,11 @@
-"""Membership changes against requests, logins, invite accepts and approval decisions
-(SCRUM-151, SCRUM-154).
+"""Membership changes against requests, logins, invite accepts, approval decisions and the
+start of the GitHub App setup (SCRUM-151, SCRUM-152, SCRUM-154).
 
 Each race is forced, never timed: one side holds its uncommitted change while the other runs
 on its own connection, until Postgres reports it blocked or it has finished.
 """
 
+import base64
 import threading
 import time
 import uuid
@@ -15,9 +16,11 @@ from types import ModuleType, TracebackType
 from typing import Any, Literal, NamedTuple, Self
 
 import pytest
+from pydantic import SecretStr
 from sqlalchemy import Connection, Engine, delete, func, select, text, update
 from sqlalchemy.orm import Session, sessionmaker
 
+from app.core.config import Settings
 from app.core.errors import ForbiddenError, UnauthorizedError
 from app.core.passwords import verify_password
 from app.core.permissions import Role
@@ -38,10 +41,16 @@ from app.models import (
     WorkspaceMember,
 )
 from app.models.enums import ApprovalDecisionType, EnvironmentType, MembershipStatus, UserStatus
+from app.models.integrations import GitHubAppRegistration
 from app.repositories import deployments as deployment_repository
-from app.repositories import identity
+from app.repositories import github_app_registrations, identity
 from app.schemas.approvals import DecisionCreate
-from app.services import approval_service, auth_service, member_service
+from app.services import (
+    approval_service,
+    auth_service,
+    github_app_manifest_service,
+    member_service,
+)
 from app.services.auth_service import Principal
 from tests.factories import (
     DEFAULT_PASSWORD,
@@ -250,9 +259,13 @@ def hold_commit(db: Session, monkeypatch: pytest.MonkeyPatch) -> Callable[[], No
     return commit
 
 
-def open_session(team: Team, *, now: datetime | None = None) -> str:
+def open_session(
+    team: Team, *, now: datetime | None = None, user_id: uuid.UUID | None = None
+) -> str:
     with team.factory() as db:
-        token = auth_service.create_session(db, team.developer_id, team.workspace_id, now=now)
+        token = auth_service.create_session(
+            db, user_id or team.developer_id, team.workspace_id, now=now
+        )
         db.commit()
     return token
 
@@ -261,12 +274,13 @@ def log_in(
     team: Team,
     db: Session,
     *,
+    email: str | None = None,
     password: str = DEFAULT_PASSWORD,
     previous_token: str | None = None,
 ) -> None:
     auth_service.login(
         db,
-        team.developer_email,
+        email or team.developer_email,
         password,
         client_ip=CLIENT_IP,
         previous_token=previous_token,
@@ -681,3 +695,156 @@ def test_an_admin_who_just_became_a_reviewer_may_still_decide(
         approval.approve(db)
 
     assert approval.outcome() == APPROVED
+
+
+# --- Starting the GitHub App setup while the Admin's session is deleted (SCRUM-152) ---
+
+
+@pytest.fixture
+def setup_team(team: Team) -> Iterator[Team]:
+    """``team``, without the GitHub App registrations a test committed."""
+    yield team
+    with team.factory() as db:
+        db.execute(
+            delete(GitHubAppRegistration).where(
+                GitHubAppRegistration.workspace_id == team.workspace_id
+            )
+        )
+        db.commit()
+
+
+def sign_in(team: Team, user_id: uuid.UUID) -> tuple[str, Principal]:
+    """A real session, which the random ids in ``team``'s principals don't have."""
+    token = open_session(team, user_id=user_id)
+    with team.factory() as db:
+        return token, auth_service.resolve_session(db, token)
+
+
+def start_setup(db: Session, principal: Principal) -> None:
+    settings = Settings(
+        _env_file=None,
+        env="local",
+        site_origin="http://localhost:3000",
+        cors_origins=[],
+        github_app_id=None,
+        secrets_encryption_key=SecretStr(base64.b64encode(b"K" * 32).decode()),
+    )
+    github_app_manifest_service.start(db, principal, settings, None)
+
+
+def registrations_of(team: Team) -> list[GitHubAppRegistration]:
+    statement = (
+        select(GitHubAppRegistration)
+        .where(GitHubAppRegistration.workspace_id == team.workspace_id)
+        .order_by(GitHubAppRegistration.created_at)
+    )
+    with team.factory() as db:
+        return list(db.scalars(statement))
+
+
+def setups_started(team: Team) -> int:
+    statement = select(func.count(AuditLog.id)).where(
+        AuditLog.workspace_id == team.workspace_id,
+        AuditLog.action == "github_app.manifest_started",
+    )
+    with team.factory() as db:
+        return db.scalar(statement) or 0
+
+
+def by_removal(team: Team, db: Session, token: str) -> None:
+    remove_inviter(team, db)
+
+
+def by_logout(team: Team, db: Session, token: str) -> None:
+    auth_service.logout(db, token)
+
+
+def by_a_new_login(team: Team, db: Session, token: str) -> None:
+    log_in(team, db, email=team.emails[1], previous_token=token)
+
+
+@pytest.mark.parametrize("end", [by_removal, by_logout], ids=["removed", "logged-out"])
+def test_app_setup_whose_session_ends_mid_request_is_unauthorized_and_writes_nothing(
+    setup_team: Team,
+    monkeypatch: pytest.MonkeyPatch,
+    end: Callable[[Team, Session, str], None],
+) -> None:
+    team = setup_team
+    _, other_admin = sign_in(team, team.admin.user_id)
+    with team.factory() as db:
+        start_setup(db, other_admin)
+    [before] = registrations_of(team)
+    token, principal = sign_in(team, team.inviter.user_id)
+    states: list[str] = []
+
+    with Call(team.engine, lambda db: end(team, db, token)) as ending, team.factory() as db:
+        after_first_call(
+            monkeypatch,
+            "is_converting",
+            lambda: states.append(ending.start()),
+            module=github_app_registrations,
+        )
+        with pytest.raises(UnauthorizedError):
+            start_setup(db, principal)
+        ending.result()
+
+    assert states == ["finished"]
+    [after] = registrations_of(team)
+    assert (after.id, after.status, after.state_hash) == (
+        before.id,
+        "awaiting_callback",
+        before.state_hash,
+    )
+    assert setups_started(team) == 1
+
+
+@pytest.mark.parametrize(
+    "end", [by_removal, by_logout, by_a_new_login], ids=["removed", "logged-out", "new-login"]
+)
+def test_app_setup_racing_the_end_of_its_session_does_not_deadlock(
+    setup_team: Team,
+    monkeypatch: pytest.MonkeyPatch,
+    end: Callable[[Team, Session, str], None],
+) -> None:
+    team = setup_team
+    token, principal = sign_in(team, team.inviter.user_id)
+    with team.factory() as db:
+        start_setup(db, principal)
+    states: list[str] = []
+
+    with Call(team.engine, lambda db: end(team, db, token)) as ending, team.factory() as db:
+        # The setup holds the earlier registration's row, which deleting the session updates.
+        after_first_call(
+            monkeypatch,
+            "supersede_awaiting",
+            lambda: states.append(ending.start()),
+            module=github_app_registrations,
+        )
+        start_setup(db, principal)
+        ending.result()
+
+    assert states == ["blocked"]
+    old, new = registrations_of(team)
+    assert (old.status, old.failure_reason) == ("failed", "superseded")
+    assert (new.status, new.session_id) == ("awaiting_callback", None)
+
+
+def test_app_setup_waits_for_an_uncommitted_removal_and_is_unauthorized(
+    setup_team: Team, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    team = setup_team
+    _, principal = sign_in(team, team.inviter.user_id)
+
+    with (
+        Call(team.engine, lambda other: start_setup(other, principal)) as starting,
+        team.factory() as db,
+    ):
+        commit = hold_commit(db, monkeypatch)
+        remove_inviter(team, db)
+        assert starting.start() == "blocked"
+        commit()
+        with pytest.raises(UnauthorizedError):
+            starting.result()
+
+    assert registrations_of(team) == []
+    assert setups_started(team) == 0

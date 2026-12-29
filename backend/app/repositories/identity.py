@@ -211,6 +211,20 @@ def touch_session(db: Session, session_id: uuid.UUID, now: datetime) -> bool:
     return touched is not None
 
 
+def lock_session(db: Session, session_id: uuid.UUID) -> bool:
+    """Hold a session until the transaction ends; ``False`` when it is already gone.
+
+    A delete (member removal, logout, login rotation) waits for ``FOR KEY SHARE``. Take it
+    before locking or inserting a row that references the session, which the delete updates.
+    """
+    statement = (
+        select(UserSession.id)
+        .where(UserSession.id == session_id)
+        .with_for_update(read=True, key_share=True)
+    )
+    return db.scalar(statement) is not None
+
+
 def delete_session(db: Session, session_id: uuid.UUID) -> None:
     db.execute(delete(UserSession).where(UserSession.id == session_id))
 
