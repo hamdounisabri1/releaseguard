@@ -74,8 +74,13 @@ export function buildItems(status: SystemStatus, hostname: string): Item[] {
             : "The worker has never reported.",
           fix: (
             <>
-              Start it with <Cmd>{worker.start_command}</Cmd>, or from a source checkout with{" "}
-              <Cmd>{worker.dev_start_command}</Cmd>. Deployments wait until it runs.
+              Start it with <Cmd>{worker.start_command}</Cmd>
+              {worker.dev_start_command ? (
+                <>
+                  , or from a source checkout with <Cmd>{worker.dev_start_command}</Cmd>
+                </>
+              ) : null}
+              . Deployments wait until it runs.
             </>
           ),
         },
@@ -102,7 +107,12 @@ export function buildItems(status: SystemStatus, hostname: string): Item[] {
               <Cmd>
                 docker compose --env-file .env -f infra/docker-compose.prod.yml run --rm migrate
               </Cmd>
-              , or from a source checkout <Cmd>uv run alembic upgrade head</Cmd>.
+              {worker.dev_start_command ? (
+                <>
+                  , or from a source checkout <Cmd>uv run alembic upgrade head</Cmd>
+                </>
+              ) : null}
+              .
             </>
           ),
         },

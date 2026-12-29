@@ -31,6 +31,9 @@ from app.services.github_app_manifest_service import app_source
 # Three missed beats (the worker writes one every 15 s).
 WORKER_DOWN_AFTER = timedelta(seconds=60)
 START_COMMAND = "docker compose -f infra/docker-compose.yml up -d worker"
+PRODUCTION_START_COMMAND = (
+    "docker compose --env-file .env -f infra/docker-compose.prod.yml up -d worker"
+)
 DEV_START_COMMAND = "cd backend && uv run python -m app.worker"
 _REACHABILITY: dict[str, Reachability] = {
     GitHubReachability.REACHABLE.value: "reachable",
@@ -62,12 +65,13 @@ def system_status(
     current = status_repository.current_revision(db)
     head = migration_head()
     source = app_source(db, env_settings)
+    production = env_settings.env == "production"
     return SystemStatusOut(
         worker=WorkerStatusOut(
             status="up" if up else "down",
             last_seen_at=beat.last_seen_at if beat else None,
-            start_command=START_COMMAND,
-            dev_start_command=DEV_START_COMMAND,
+            start_command=PRODUCTION_START_COMMAND if production else START_COMMAND,
+            dev_start_command=None if production else DEV_START_COMMAND,
         ),
         migrations=MigrationsStatusOut(
             at_head=current is not None and current == head, current=current, head=head

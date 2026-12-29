@@ -314,7 +314,7 @@ Each Task carries its size in hours next to its key, *(1 h)*. Each sprint headin
 **Documentation and portfolio**
 - [x] SCRUM-106 *(30 min)* README: architecture diagram, features, local setup, demo credentials (non-production)
 - [x] SCRUM-107 *(15 min)* ER diagram, API docs link, TaskFlow workflow docs
-- [ ] SCRUM-145 *(45 min)* Bug: Settings → System shows the development worker command in production; return the command by `ENV`, with a regression test (found in SCRUM-136)
+- [x] SCRUM-145 *(45 min)* Bug: Settings → System shows the development worker command in production; return the command by `ENV`, with a regression test (found in SCRUM-136)
 - [x] SCRUM-146 *(2 h)* Members API: list, change role, remove (guide §9); the last Admin can't be removed or demoted; audited
 - [x] SCRUM-150 *(2 h)* Members API: one-time invite link (7 days, only its hash stored) and accepting it with a name and password; split from SCRUM-146
 - [x] SCRUM-147 *(2 h)* Settings → Members page and the invite page on SCRUM-146 and SCRUM-150; replaces "One user for now" in `SELF_HOSTING.md`
@@ -348,7 +348,7 @@ Jira project **`SCRUM`** is the only work tracker (one board sprint plus one Epi
 <!-- Claude rewrites this block in the first session of each day (jira-workflow.md §1), keys only, no prose. -->
 - **Date:** Tue 29 Dec 2026 (Sprint 6 started Thu 17 Dec)
 - **Today's Tasks:** SCRUM-153 → 145 → 154 → 152
-- **Done today:** SCRUM-153
+- **Done today:** SCRUM-153 · SCRUM-145
 - **Carried over:** none
 - **Blocked:** none
 - **Next:** SCRUM-148 · SCRUM-149 · SCRUM-108 · SCRUM-109

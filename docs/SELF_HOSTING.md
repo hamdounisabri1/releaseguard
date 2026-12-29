@@ -145,4 +145,4 @@ docker compose --env-file .env -f infra/docker-compose.prod.yml up -d --force-re
 | `port 80 or 443 is already in use` | Find the program with `sudo ss -ltnp '( sport = :80 or sport = :443 )'` and stop it, for example `sudo systemctl disable --now nginx` |
 | `the stack didn't start` | Read the logs, fix the cause, then run the retry command above. Don't delete or replace `.env` while the database volume exists: its passwords and key belong to that data. A truly new install needs `down -v` first, **which deletes all data** |
 | The browser rejects the certificate on a real domain | Check the DNS record and that ports 80 and 443 are reachable from the internet, then read `logs proxy` |
-| Settings → System shows Worker "Not running" | `docker compose --env-file .env -f infra/docker-compose.prod.yml up -d worker` (the command the page shows is for the development stack) |
+| Settings → System shows Worker "Not running" | `docker compose --env-file .env -f infra/docker-compose.prod.yml up -d worker` |
