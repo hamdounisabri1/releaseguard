@@ -16,15 +16,21 @@ def ensure_can(principal: Principal, capability: Capability) -> None:
         raise ForbiddenError()
 
 
-def ensure_still_can(db: Session, principal: Principal, capability: Capability) -> None:
+def ensure_still_can(db: Session, principal: Principal, capability: Capability) -> Role:
     """``ensure_can`` against the membership as it is now, holding it until the transaction ends.
 
     The principal's role was read when the request started. 403 when the caller has since been
-    removed or disabled, or their current role lacks ``capability``.
+    removed or disabled, or their current role lacks ``capability``. Returns the current role,
+    for a rule that depends on it: never use ``principal.role`` after this.
+
+    Lock order: a membership change locks the workspace row, then the membership, then what a
+    removal cascades to (sessions, then the rows naming them). Take the workspace row lock, if
+    the caller needs it, before this; take a session or anything it cascades to only after.
     """
     membership = member_repository.lock_active(db, principal.workspace_id, principal.user_id)
     if membership is None or not has_capability(Role(membership.role), capability):
         raise ForbiddenError()
+    return Role(membership.role)
 
 
 def found[T](resource: T | None) -> T:

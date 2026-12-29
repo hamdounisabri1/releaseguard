@@ -19,7 +19,7 @@ from app.schemas.environments import EnvironmentPolicy, EnvironmentUpdate
 from app.services.application_service import ApplicationArchivedError
 from app.services.audit import AuditTarget, record_audit
 from app.services.auth_service import Principal
-from app.services.authz import ensure_can, found
+from app.services.authz import ensure_can, ensure_still_can, found
 
 
 class InvalidPolicyError(UnprocessableError):
@@ -117,6 +117,8 @@ def update_environment(
             db, principal.workspace_id, environment.application_id
         )
     )
+    # The role the request started with may be gone: 403, and the membership is held to the end.
+    ensure_still_can(db, principal, Capability.CONFIGURE_ENVIRONMENTS)
     if application.status == ApplicationStatus.ARCHIVED:
         raise ApplicationArchivedError()
     db.refresh(environment)  # re-read under the lock
