@@ -20,7 +20,7 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from app.core.config import Settings
-from app.core.errors import ConflictError, ForbiddenError
+from app.core.errors import ConflictError, ForbiddenError, UnauthorizedError
 from app.core.permissions import Capability
 from app.models.integrations import (
     APP_REGISTRATION_CONVERTING,
@@ -29,6 +29,7 @@ from app.models.integrations import (
     InstanceSettingName,
 )
 from app.repositories import github_app_registrations as registrations
+from app.repositories import identity
 from app.repositories import instance_settings as settings_repository
 from app.schemas.jobs import ConvertAppManifestPayload, JobKind
 from app.services.audit import AuditTarget, record_audit
@@ -129,6 +130,9 @@ def start(
         )
     state = secrets.token_urlsafe(32)
     expires_at = datetime.now(UTC) + MANIFEST_STATE_TTL
+    # The session row first: deleting it updates the registrations that name it.
+    if not identity.lock_session(db, principal.session_id):
+        raise UnauthorizedError()
     registrations.supersede_awaiting(db)
     row = registrations.add(
         db,
