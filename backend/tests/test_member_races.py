@@ -1,12 +1,14 @@
 """Membership changes against requests, logins, invite accepts, approval decisions and the
-changes a member makes: deployments, rollbacks, policy, settings and the start and callback of
-the GitHub App setup (SCRUM-151, SCRUM-152, SCRUM-154, SCRUM-155, SCRUM-156).
+changes a member makes: deployments, rollbacks, policy, settings, releases, applications, the
+setup pull request, the GitHub integration and the GitHub App setup (SCRUM-151, SCRUM-152,
+SCRUM-154, SCRUM-155, SCRUM-156, SCRUM-157).
 
 Each race is forced, never timed: one side holds its uncommitted change while the other runs
 on its own connection, until Postgres reports it blocked or it has finished.
 """
 
 import base64
+import hashlib
 import threading
 import time
 import uuid
@@ -32,47 +34,65 @@ from app.models import (
     Deployment,
     DeploymentEvent,
     Environment,
+    Integration,
     Job,
     LoginAttempt,
     MemberInvite,
     Release,
+    SetupPullRequest,
     User,
     UserSession,
     Workspace,
     WorkspaceMember,
 )
 from app.models.enums import (
+    ApplicationStatus,
     ApprovalDecisionType,
     DeploymentStatus,
     EnvironmentType,
+    IntegrationStatus,
     MembershipStatus,
     UserStatus,
 )
 from app.models.integrations import GitHubAppRegistration
 from app.repositories import deployments as deployment_repository
 from app.repositories import github_app_registrations, identity, members
+from app.repositories import integrations as integration_repository
+from app.schemas.applications import ApplicationCreate, ApplicationUpdate
 from app.schemas.approvals import DecisionCreate
 from app.schemas.deployments import DeploymentCreate, RollbackCreate
 from app.schemas.environments import EnvironmentPolicyUpdate, EnvironmentUpdate
+from app.schemas.integrations import GitHubInstallCallback
+from app.schemas.releases import ReleaseCreate
+from app.schemas.setup_pull_requests import SetupPullRequestCreate
 from app.schemas.workspace import WorkspaceSettingsUpdate
 from app.services import (
+    application_service,
     approval_service,
     auth_service,
     deployment_service,
     environment_service,
     github_app_manifest_service,
+    integration_service,
     member_service,
+    release_service,
     rollback_service,
+    setup_pr_service,
     workspace_service,
 )
+from app.services.application_service import ApplicationArchivedError
 from app.services.auth_service import Principal
 from app.services.deployment_service import NotRequesterError
+from app.services.integration_service import InstallationInfo, VerificationRefused
+from tests.conftest import TEST_DATABASE_URL
 from tests.factories import (
     DEFAULT_PASSWORD,
+    digest,
     make_application,
     make_approval_request,
     make_deployment,
     make_environment,
+    make_integration,
     make_release,
     make_workspace,
     make_workspace_user,
@@ -612,6 +632,8 @@ def delete_deployments(team: Team) -> None:
             Deployment,
             Release,
             Environment,
+            SetupPullRequest,
+            Integration,
             Application,
         ):
             connection.execute(delete(model).where(model.workspace_id == team.workspace_id))
@@ -935,9 +957,16 @@ def test_app_setup_callback_racing_the_end_of_its_session_does_not_deadlock(
     assert (row.code, row.state_hash, row.session_id) == (None, None, None)
 
 
-@pytest.mark.parametrize("end", [by_removal, by_logout], ids=["removed", "logged-out"])
-def test_app_setup_callback_after_its_session_is_gone_is_unauthorized_and_writes_nothing(
-    setup_team: Team, end: Callable[[Team, Session, str], None]
+@pytest.mark.parametrize(
+    ("end", "error", "code"),
+    [(by_removal, ForbiddenError, "forbidden"), (by_logout, UnauthorizedError, "unauthorized")],
+    ids=["removed", "logged-out"],
+)
+def test_app_setup_callback_after_its_session_is_gone_is_refused_and_writes_nothing(
+    setup_team: Team,
+    end: Callable[[Team, Session, str], None],
+    error: type[ForbiddenError | UnauthorizedError],
+    code: str,
 ) -> None:
     team = setup_team
     token, principal = sign_in(team, team.inviter.user_id)
@@ -947,11 +976,12 @@ def test_app_setup_callback_after_its_session_is_gone_is_unauthorized_and_writes
     with team.factory() as db:
         end(team, db, token)
 
-    with team.factory() as db, pytest.raises(UnauthorizedError):
+    with team.factory() as db, pytest.raises(error) as refusal:
         github_app_manifest_service.complete_callback(
             db, principal, setup_settings(), "a-manifest-code", state
         )
 
+    assert refusal.value.code == code
     [after] = registrations_of(team)
     assert (after.status, after.code, after.state_hash) == (
         "awaiting_callback",
@@ -987,14 +1017,18 @@ def test_app_setup_callback_waits_for_an_uncommitted_logout_and_is_unauthorized(
     assert manifest_actions(team) == ["github_app.manifest_started"]
 
 
-# SCRUM-155: a member who is removed or demoted while their own change runs. Membership changes
-# lock the workspace row, then the membership, so a change that reads the membership under a lock
-# takes it after the workspace row and before anything that row's removal cascades to.
+# SCRUM-155 and SCRUM-157: a member who is removed or demoted while their own change runs.
+# Membership changes lock the workspace row, then the membership, so a change that reads the
+# membership under a lock takes it after the workspace row and before anything that row's removal
+# cascades to.
+
+INSTALL_STATE = "an-install-state-held-by-the-session"
+PUBLIC_ORIGIN = "https://releaseguard.example.com"
 
 
 @dataclass
 class Targets:
-    """What the six changes act on. ``team.inviter`` is an Admin and makes every one of them."""
+    """What the changes act on. ``team.inviter`` is an Admin and makes every one of them."""
 
     team: Team
     development_id: uuid.UUID
@@ -1003,6 +1037,11 @@ class Targets:
     earlier_release_id: uuid.UUID
     own_request_id: uuid.UUID
     developers_request_id: uuid.UUID
+    application_id: uuid.UUID
+    repository_id: int
+    integration_id: uuid.UUID
+    installation_id: int
+    manifest_state: str = ""
 
 
 @pytest.fixture
@@ -1010,8 +1049,14 @@ def targets(setup_team: Team) -> Iterator[Targets]:
     """Removed again before ``setup_team`` tears down."""
     team = setup_team
     with team.factory() as db:
-        application = make_application(db, db.get_one(Workspace, team.workspace_id))
+        workspace = db.get_one(Workspace, team.workspace_id)
+        integration = make_integration(db, workspace)
+        application = make_application(db, workspace)
+        repository_id = uuid.uuid4().int % 10**9 + 1
+        application.repository_id = repository_id
         development = make_environment(db, application, EnvironmentType.DEVELOPMENT)
+        # So that registering a release really queues a deployment.
+        development.policy = {**development.policy, "auto_deploy_on_release": True}
         staging = make_environment(db, application, EnvironmentType.STAGING)
         production = make_environment(db, application, EnvironmentType.PRODUCTION)
         earlier, current = make_release(db, application), make_release(db, application)
@@ -1032,6 +1077,10 @@ def targets(setup_team: Team) -> Iterator[Targets]:
             earlier.id,
             own.id,
             developers.id,
+            application.id,
+            repository_id,
+            integration.id,
+            integration.installation_id,
         )
     try:
         yield targets
@@ -1077,6 +1126,107 @@ def start_the_app_setup(targets: Targets, db: Session, principal: Principal) -> 
     return None
 
 
+def register_a_release(targets: Targets, db: Session, principal: Principal) -> object:
+    body = ReleaseCreate(
+        application_id=targets.application_id,
+        version="9.9.9",
+        commit_sha="a" * 40,
+        image_repository="ghcr.io/octo/app",
+        image_digest=digest("a new release"),
+    )
+    return release_service.register_manual_release(db, principal, body)
+
+
+def request_a_setup_pr(targets: Targets, db: Session, principal: Principal) -> object:
+    settings = Settings(
+        _env_file=None,
+        env="local",
+        site_origin=PUBLIC_ORIGIN,
+        database_url=TEST_DATABASE_URL,
+        github_oidc_audience=PUBLIC_ORIGIN,
+        github_app_slug="releaseguard-dev",
+    )
+    return setup_pr_service.request_setup_pr(
+        db, principal, targets.application_id, SetupPullRequestCreate(), settings
+    )
+
+
+def start_the_github_install(targets: Targets, db: Session, principal: Principal) -> object:
+    return integration_service.start_github_install(
+        db, principal, "releaseguard-dev", missing_settings=()
+    )
+
+
+def finish_the_github_install(
+    targets: Targets, db: Session, principal: Principal, *, installation_id: int | None = None
+) -> object:
+    """The callback of the installation already linked (it queues a repository sync), unless
+    another ``installation_id`` is given."""
+    data = GitHubInstallCallback(
+        installation_id=installation_id or targets.installation_id,
+        code="an-oauth-code",
+        state=INSTALL_STATE,
+    )
+    return integration_service.connect_github(db, principal, data)
+
+
+def refresh_the_repositories(targets: Targets, db: Session, principal: Principal) -> object:
+    integration_service.request_repository_sync(db, principal)
+    return None
+
+
+def disconnect_github(targets: Targets, db: Session, principal: Principal) -> object:
+    integration_service.disconnect(db, principal, targets.integration_id)
+    return None
+
+
+def create_an_application(targets: Targets, db: Session, principal: Principal) -> object:
+    body = ApplicationCreate(name="Second", repository_owner="octo", repository_name="second")
+    return application_service.create_application(db, principal, body)
+
+
+def update_an_application(targets: Targets, db: Session, principal: Principal) -> object:
+    body = ApplicationUpdate(repository_id=targets.repository_id + 1)
+    return application_service.update_application(db, principal, targets.application_id, body)
+
+
+def archive_an_application(targets: Targets, db: Session, principal: Principal) -> object:
+    return application_service.archive_application(db, principal, targets.application_id)
+
+
+def finish_the_app_setup(targets: Targets, db: Session, principal: Principal) -> object:
+    github_app_manifest_service.complete_callback(
+        db, principal, setup_settings(), "a-manifest-code", targets.manifest_state
+    )
+    return None
+
+
+def install_state_hash() -> bytes:
+    return hashlib.sha256(INSTALL_STATE.encode()).digest()
+
+
+def prepare(targets: Targets, principal: Principal) -> None:
+    """What the two callbacks spend, bound to the session ``sign_in`` made: an install state and
+    a started App setup. Committed before any snapshot. A callback's act must not start either:
+    a start checks the role itself, so the callback would go untested."""
+    with targets.team.factory() as db:
+        expires_at = datetime.now(UTC) + timedelta(minutes=10)
+        identity.set_github_install_state(
+            db, principal.session_id, install_state_hash(), expires_at
+        )
+        db.commit()
+    with targets.team.factory() as db:
+        targets.manifest_state = start_setup(db, principal)
+
+
+def install_state_is_unused(team: Team, principal: Principal) -> bool:
+    """Claims the state and never commits, so it stays as it was."""
+    with team.factory() as db:
+        return identity.claim_github_install_state(
+            db, principal.session_id, install_state_hash(), datetime.now(UTC)
+        )
+
+
 CHANGES_MADE_BY = pytest.mark.parametrize(
     "act",
     [
@@ -1086,8 +1236,35 @@ CHANGES_MADE_BY = pytest.mark.parametrize(
         change_a_policy,
         change_the_settings,
         start_the_app_setup,
+        register_a_release,
+        request_a_setup_pr,
+        start_the_github_install,
+        finish_the_github_install,
+        refresh_the_repositories,
+        disconnect_github,
+        create_an_application,
+        update_an_application,
+        archive_an_application,
+        finish_the_app_setup,
     ],
-    ids=["request", "cancel", "rollback", "policy", "settings", "app-setup"],
+    ids=[
+        "request",
+        "cancel",
+        "rollback",
+        "policy",
+        "settings",
+        "app-setup",
+        "release",
+        "setup-pr",
+        "install-start",
+        "install-callback",
+        "refresh",
+        "disconnect",
+        "app-create",
+        "app-update",
+        "app-archive",
+        "app-setup-callback",
+    ],
 )
 
 
@@ -1101,7 +1278,7 @@ LOSSES = pytest.mark.parametrize(
 
 
 def written_by_the_inviter(targets: Targets) -> dict[str, object]:
-    """Everything the six changes could write. A membership change writes none of it, except an
+    """Everything the changes could write. A membership change writes none of it, except an
     audit row of its own, by the Admin."""
     team = targets.team
     workspace_id = team.workspace_id
@@ -1115,8 +1292,40 @@ def written_by_the_inviter(targets: Targets) -> dict[str, object]:
             model.__tablename__: db.scalar(
                 select(func.count()).select_from(model).where(model.workspace_id == workspace_id)
             )
-            for model in (DeploymentEvent, Job, GitHubAppRegistration)
+            for model in (DeploymentEvent, Job, Release)
         }
+        # Rows that change in place, so a count alone would miss it. A registration's
+        # ``session_id`` is left out: a removal nulls it.
+        rows: dict[str, list[tuple[object, ...]]] = {}
+        for name, key, columns in (
+            (
+                "applications",
+                Application.workspace_id,
+                (Application.id, Application.name, Application.status, Application.repository_id),
+            ),
+            (
+                "integrations",
+                Integration.workspace_id,
+                (Integration.id, Integration.status, Integration.oauth_code),
+            ),
+            (
+                "setup_prs",
+                SetupPullRequest.workspace_id,
+                (SetupPullRequest.id, SetupPullRequest.status, SetupPullRequest.request_count),
+            ),
+            (
+                "registrations",
+                GitHubAppRegistration.workspace_id,
+                (
+                    GitHubAppRegistration.id,
+                    GitHubAppRegistration.status,
+                    GitHubAppRegistration.code,
+                    GitHubAppRegistration.state_hash,
+                ),
+            ),
+        ):
+            found = db.execute(select(*columns).where(key == workspace_id).order_by(columns[0]))
+            rows[name] = [tuple(row) for row in found]
         audits = db.scalar(
             select(func.count(AuditLog.id)).where(
                 AuditLog.workspace_id == workspace_id, AuditLog.actor_id == team.inviter.user_id
@@ -1128,6 +1337,7 @@ def written_by_the_inviter(targets: Targets) -> dict[str, object]:
             "settings": db.get_one(Workspace, workspace_id).settings,
             "audits": audits,
             **counts,
+            **rows,
         }
 
 
@@ -1141,6 +1351,7 @@ def test_change_by_a_member_who_loses_the_right_mid_request_is_forbidden_and_wri
 ) -> None:
     team = targets.team
     _, principal = sign_in(team, team.inviter.user_id)
+    prepare(targets, principal)
     before = written_by_the_inviter(targets)
 
     def act_on_a_stale_role(db: Session) -> None:
@@ -1171,6 +1382,7 @@ def test_losing_the_right_waits_for_a_change_that_already_holds_the_membership(
 ) -> None:
     team = targets.team
     _, principal = sign_in(team, team.inviter.user_id)
+    prepare(targets, principal)
     before = written_by_the_inviter(targets)
     states: list[str] = []
 
@@ -1230,3 +1442,193 @@ def test_a_policy_changed_while_the_request_waits_for_a_demotion_still_gates_the
         assert requesting.result() == ("awaiting_approval", True)
 
     assert written_by_the_inviter(targets)["jobs"] == jobs_before
+
+
+def test_install_callback_by_an_admin_demoted_mid_request_leaves_the_state_unused(
+    targets: Targets, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Demotion only: a removal deletes the session, and the state with it."""
+    team = targets.team
+    _, principal = sign_in(team, team.inviter.user_id)
+    prepare(targets, principal)
+
+    def callback(db: Session) -> object:
+        return finish_the_github_install(targets, db, principal)
+
+    with Call(team.engine, callback) as finishing, team.factory() as db:
+        commit = hold_commit(db, monkeypatch)
+        demote_inviter(team, db)
+        assert finishing.start() == "blocked"
+        commit()
+        with pytest.raises(ForbiddenError) as refusal:
+            finishing.result()
+
+    assert refusal.value.code == "forbidden"
+    assert install_state_is_unused(team, principal)
+
+
+def test_demotion_after_the_install_callback_has_read_the_link_waits_for_it(
+    targets: Targets, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The claim doesn't commit on its own, so the membership stays held."""
+    team = targets.team
+    _, principal = sign_in(team, team.inviter.user_id)
+    prepare(targets, principal)
+    before = written_by_the_inviter(targets)
+    states: list[str] = []
+
+    with Call(team.engine, lambda db: demote_inviter(team, db)) as demoting, team.factory() as db:
+        after_first_call(
+            monkeypatch,
+            "get_linked",
+            lambda: states.append(demoting.start()),
+            module=integration_repository,
+        )
+        finish_the_github_install(targets, db, principal)
+        assert states == ["blocked"]
+        demoting.result()
+
+    assert written_by_the_inviter(targets) != before
+
+
+@pytest.mark.parametrize(
+    "end",
+    [by_removal, by_logout, by_a_new_login],
+    ids=["removed", "logged-out", "logged-in-again"],
+)
+def test_install_callback_racing_the_end_of_its_session_does_not_deadlock(
+    targets: Targets,
+    monkeypatch: pytest.MonkeyPatch,
+    end: Callable[[Team, Session, str], None],
+) -> None:
+    team = targets.team
+    token, principal = sign_in(team, team.inviter.user_id)
+    prepare(targets, principal)
+    states: list[str] = []
+
+    with Call(team.engine, lambda db: end(team, db, token)) as ending, team.factory() as db:
+        after_first_call(
+            monkeypatch,
+            "claim_github_install_state",
+            lambda: states.append(ending.start()),
+        )
+        finish_the_github_install(targets, db, principal)
+        ending.result()
+
+    assert states == ["blocked"]
+
+
+@pytest.mark.parametrize(
+    "code", ["integration_exists", "github_not_connected", "installation_unavailable"]
+)
+def test_install_callback_refused_with_a_conflict_still_uses_up_the_state(
+    targets: Targets, monkeypatch: pytest.MonkeyPatch, request: pytest.FixtureRequest, code: str
+) -> None:
+    team = targets.team
+    _, principal = sign_in(team, team.inviter.user_id)
+    prepare(targets, principal)
+    installation_id = targets.installation_id
+
+    def disconnect_meanwhile() -> None:
+        with team.factory() as other:
+            integration_service.disconnect(other, team.admin, targets.integration_id)
+
+    if code == "integration_exists":
+        installation_id += 1  # another installation than the one linked
+    elif code == "installation_unavailable":  # refused by the index, inside the savepoint
+        disconnect_meanwhile()
+        with team.factory() as other:
+            holder = make_workspace(other)
+            make_integration(other, holder, installation_id=installation_id)
+            other.commit()
+
+        def delete_the_holder() -> None:
+            with team.engine.begin() as connection:
+                connection.execute(delete(Integration).where(Integration.workspace_id == holder.id))
+                connection.execute(delete(Workspace).where(Workspace.id == holder.id))
+
+        request.addfinalizer(delete_the_holder)
+    else:
+        after_first_call(
+            monkeypatch, "get_linked", disconnect_meanwhile, module=integration_repository
+        )
+
+    with team.factory() as db, pytest.raises(ConflictError) as refusal:
+        finish_the_github_install(targets, db, principal, installation_id=installation_id)
+
+    assert refusal.value.code == code
+    assert not install_state_is_unused(team, principal)
+
+
+@pytest.mark.parametrize("ending", ["active", "invalid", "disconnected"])
+def test_install_callback_on_a_pending_link_that_is_settled_meanwhile_stores_no_code(
+    targets: Targets, monkeypatch: pytest.MonkeyPatch, ending: str
+) -> None:
+    """Only a pending link may hold a code: writing one on a settled link was a 500 that also
+    handed the state back."""
+    team = targets.team
+    _, principal = sign_in(team, team.inviter.user_id)
+    prepare(targets, principal)
+    with team.factory() as db:
+        integration = db.get_one(Integration, targets.integration_id)
+        integration.status = IntegrationStatus.PENDING.value
+        db.commit()
+
+    def settle() -> None:
+        with team.factory() as other:
+            if ending == "disconnected":
+                integration_service.disconnect(other, team.admin, targets.integration_id)
+                return
+            result = (
+                InstallationInfo(account_login="octo", permissions={})
+                if ending == "active"
+                else VerificationRefused.NOT_INSTALLATION_ADMIN
+            )
+            integration_service.complete_verification(
+                other, team.workspace_id, targets.integration_id, result
+            )
+            other.commit()
+
+    after_first_call(monkeypatch, "get_linked", settle, module=integration_repository)
+
+    with team.factory() as db:
+        if ending == "active":
+            finish_the_github_install(targets, db, principal)
+        else:
+            with pytest.raises(ConflictError) as refusal:
+                finish_the_github_install(targets, db, principal)
+            assert refusal.value.code == "github_not_connected"
+
+    with team.factory() as db:
+        settled = db.get_one(Integration, targets.integration_id)
+        assert (settled.status, settled.oauth_code) == (ending, None)
+    assert not install_state_is_unused(team, principal)
+
+
+def test_release_waiting_on_a_demotion_is_refused_when_the_application_was_archived_meanwhile(
+    targets: Targets, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A Developer may still register, so the release goes on after the wait: with the
+    application as it is then."""
+    team = targets.team
+    _, principal = sign_in(team, team.inviter.user_id)
+
+    def register(db: Session) -> object:
+        return register_a_release(targets, db, principal)
+
+    with Call(team.engine, register) as registering, team.factory() as db:
+        commit = hold_commit(db, monkeypatch)
+        demote_inviter(team, db)
+        assert registering.start() == "blocked"
+        with team.factory() as other:
+            application = other.get_one(Application, targets.application_id)
+            application.status = ApplicationStatus.ARCHIVED.value
+            application.archived_at = datetime.now(UTC)
+            other.commit()
+        before = written_by_the_inviter(targets)
+        commit()
+        with pytest.raises(ApplicationArchivedError) as refusal:
+            registering.result()
+
+    assert refusal.value.code == "application_archived"
+    assert written_by_the_inviter(targets) == before

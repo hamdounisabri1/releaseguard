@@ -20,7 +20,7 @@ from app.schemas.applications import ApplicationCreate, ApplicationUpdate
 from app.schemas.environments import EnvironmentPolicy
 from app.services.audit import Actor, AuditTarget, record_audit
 from app.services.auth_service import Principal
-from app.services.authz import ensure_can, found
+from app.services.authz import ensure_can, ensure_still_can, found
 
 # Partial unique index: one *active* application per repository id in a workspace, so archiving
 # an application frees its repository for a new one.
@@ -193,6 +193,7 @@ def _check_update_against_list(
 
 def create_application(db: Session, principal: Principal, data: ApplicationCreate) -> Application:
     ensure_can(principal, Capability.MANAGE_APPLICATIONS)
+    ensure_still_can(db, principal, Capability.MANAGE_APPLICATIONS)
     data = _bind_to_listed_repository(db, principal.workspace_id, data)
     return provision_application(db, principal.actor, data)
 
@@ -236,6 +237,7 @@ def update_application(
     db: Session, principal: Principal, application_id: uuid.UUID, data: ApplicationUpdate
 ) -> Application:
     ensure_can(principal, Capability.MANAGE_APPLICATIONS)
+    ensure_still_can(db, principal, Capability.MANAGE_APPLICATIONS)
     application = found(application_repository.get(db, principal.workspace_id, application_id))
     if application.status == ApplicationStatus.ARCHIVED:
         raise ApplicationArchivedError()
@@ -275,6 +277,7 @@ def archive_application(
 ) -> Application:
     """Hide the application from lists; its environments and history stay. Idempotent."""
     ensure_can(principal, Capability.MANAGE_APPLICATIONS)
+    ensure_still_can(db, principal, Capability.MANAGE_APPLICATIONS)
     application = found(application_repository.get(db, principal.workspace_id, application_id))
     if application.status == ApplicationStatus.ARCHIVED:
         return application
