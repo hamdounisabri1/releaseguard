@@ -2,9 +2,10 @@
 
 An Admin starts it (``start``): the API returns the manifest and a single-use ``state`` bound to
 the session. The page posts the manifest to GitHub, which redirects back with a one-hour
-``code``; ``complete_callback`` claims the state first (a replay or another session gets 403 and
-nothing is written), keeps the code on the registration row and queues the conversion job. The
-worker does the outbound call (SCRUM-143): the API never calls GitHub.
+``code``; ``complete_callback`` holds the caller's membership and session, then claims the state
+before any other write (a replay or another session gets 403 and nothing is written), keeps the
+code on the registration row and queues the conversion job. The worker does the outbound call
+(SCRUM-143): the API never calls GitHub.
 
 Never log, audit, return or put in an error the code, the state, or any credential.
 """
@@ -206,11 +207,14 @@ def complete_callback(
     successful claim leaves the state used up, and a ``converting`` row never exists without
     its job (a crash before the commit rolls the claim back with everything else).
 
-    The session is locked before the claim writes the registration, which the session's delete
-    has to update (SCRUM-156): a removal, logout or login rotation then waits for this request,
-    and a session already gone is 401 ``unauthorized`` with nothing written.
+    The membership is held first and then the session, the order a removal takes them, before
+    the claim writes the registration, which the session's delete has to update (SCRUM-156):
+    a removal, role change, logout or login rotation then waits for this request. A caller
+    removed, disabled or demoted meanwhile is 403 ``forbidden``; one whose session only ended
+    (logout, new login) is 401 ``unauthorized``. Nothing is written in either case.
     """
     ensure_can(principal, Capability.MANAGE_GITHUB_INTEGRATION)
+    ensure_still_can(db, principal, Capability.MANAGE_GITHUB_INTEGRATION)
     if not identity.lock_session(db, principal.session_id):
         raise UnauthorizedError()
     registration_id = _claim(db, principal, code, state)

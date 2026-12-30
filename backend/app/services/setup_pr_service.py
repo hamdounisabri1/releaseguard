@@ -40,7 +40,7 @@ from app.schemas.setup_pull_requests import SetupPullRequestCreate
 from app.services.application_service import ApplicationArchivedError
 from app.services.audit import Actor, AuditTarget, record_audit
 from app.services.auth_service import Principal
-from app.services.authz import ensure_can, found
+from app.services.authz import ensure_can, ensure_still_can, found
 from app.services.integration_service import GitHubNotConnectedError
 from app.services.jobs import enqueue
 from app.services.setup_templates import (
@@ -170,6 +170,7 @@ def request_setup_pr(
     URL stay, because a retry updates that same pull request.
     """
     ensure_can(principal, Capability.MANAGE_APPLICATIONS)
+    ensure_still_can(db, principal, Capability.MANAGE_APPLICATIONS)  # membership first
     workspace_id = principal.workspace_id
     # The lock serializes concurrent requests for one application (the row insert below).
     application = found(application_repository.get_for_update(db, workspace_id, application_id))

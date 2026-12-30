@@ -28,7 +28,7 @@ from app.schemas.releases import ReleaseCiCreate, ReleaseCreate
 from app.services.application_service import ApplicationArchivedError
 from app.services.audit import Actor, AuditTarget, record_audit
 from app.services.auth_service import Principal
-from app.services.authz import ensure_can, found
+from app.services.authz import ensure_can, ensure_still_can, found
 from app.services.deployment_service import auto_deploy_for_release
 
 logger = get_logger(__name__)
@@ -174,6 +174,8 @@ def register_manual_release(db: Session, principal: Principal, body: ReleaseCrea
     duplicate version.
     """
     ensure_can(principal, Capability.REGISTER_RELEASES)
+    # Held to the commit, and before the application is read: this can wait for a role change.
+    ensure_still_can(db, principal, Capability.REGISTER_RELEASES)
     application = found(application_repository.get(db, principal.workspace_id, body.application_id))
     if application.status == ApplicationStatus.ARCHIVED.value:
         raise ApplicationArchivedError()

@@ -6,9 +6,9 @@ the API makes no outbound calls (SCRUM-113):
 1. **Connect** (``start_github_install``) stores a random ``state`` on the Admin's session (its
    SHA-256, 10 minutes) and puts it on the App's install link.
 2. GitHub sends the Admin back with ``installation_id``, an OAuth ``code`` and that ``state``.
-   ``connect_github`` claims the state first (single use, this session only; anything else is a
-   403 and nothing is written), then records a ``pending`` link holding the code and enqueues
-   ``github.verify_installation``.
+   ``connect_github`` holds the caller's membership, claims the state (single use, this session
+   only; anything else is a 403 and nothing is written), then records a ``pending`` link holding
+   the code and enqueues ``github.verify_installation``, all in one transaction.
 3. The worker exchanges the code for a user token, and marks the link ``active`` only if the
    installation is in that user's ``GET /user/installations``; otherwise ``invalid``. The code is
    cleared either way, and the user token is never stored.
@@ -46,7 +46,7 @@ from app.schemas.integrations import GitHubInstallCallback
 from app.schemas.jobs import JobKind, SyncRepositoriesPayload, VerifyInstallationPayload
 from app.services.audit import Actor, AuditTarget, record_audit
 from app.services.auth_service import Principal
-from app.services.authz import ensure_can, found
+from app.services.authz import ensure_can, ensure_still_can, found
 from app.services.jobs import enqueue
 
 
@@ -146,24 +146,46 @@ def connect_github(
     """Record the installation as ``pending`` and enqueue its verification. Returns the
     integration and whether it was created (``False``: this installation was already linked
     here, e.g. GitHub's ``setup_action=update`` redirect).
+
+    One transaction. The state is claimed right after the membership is held, and the claim
+    commits with the outcome: the link, or a 409 (which uses the state up too). A caller who
+    lost the right meanwhile is 403 ``forbidden`` and the state stays unused, like everything
+    else a crash before the commit rolls back.
     """
     ensure_can(principal, Capability.MANAGE_GITHUB_INTEGRATION)
-    # Before anything else: only the state this session's own Connect issued, once.
+    ensure_still_can(db, principal, Capability.MANAGE_GITHUB_INTEGRATION)
+    # Before any other write: only the state this session's own Connect issued, once.
     if not identity_repository.claim_github_install_state(
         db, principal.session_id, _state_hash(data.state), datetime.now(UTC)
     ):
         raise InvalidInstallStateError()
-    db.commit()  # used up now, whatever follows (a 409 below doesn't hand it back)
+    try:
+        return _link_installation(db, principal, data)
+    except ConflictError:
+        db.commit()  # only the claim is pending (the insert's savepoint is rolled back)
+        raise
+
+
+def _link_installation(
+    db: Session, principal: Principal, data: GitHubInstallCallback
+) -> tuple[Integration, bool]:
+    """``connect_github`` after the state claim: commits the link, or raises a ``ConflictError``
+    having written nothing.
+    """
     workspace_id = principal.workspace_id
     linked = integration_repository.get_linked(db, workspace_id, IntegrationProvider.GITHUB)
     if linked is not None:
         if linked.installation_id == data.installation_id:
-            if linked.status == IntegrationStatus.PENDING.value:
+            # Its status is read again under the lock: the worker may have verified or refused it
+            # meanwhile, or another Admin disconnected it, and only a pending link may hold a code.
+            current = integration_repository.get_for_update(db, workspace_id, linked.id)
+            if current is not None and current.status == IntegrationStatus.PENDING.value:
                 # Still waiting for its check: the newest code is the one GitHub will accept.
-                linked.oauth_code = data.code
-            elif linked.status == IntegrationStatus.ACTIVE.value:
+                current.oauth_code = data.code
+            else:
                 # GitHub's "update" redirect (the Admin changed the repository access): the
-                # picker's list is stale, so ask for a new one. The code isn't needed.
+                # picker's list is stale, so ask for a new one. The code isn't needed. A link
+                # that is gone by now is a 409.
                 _enqueue_repository_sync(db, principal.actor, workspace_id, linked.id)
             db.commit()
             return linked, False
@@ -261,6 +283,7 @@ def request_repository_sync(db: Session, principal: Principal) -> bool:
     queued (``False``: one is already waiting).
     """
     ensure_can(principal, Capability.MANAGE_APPLICATIONS)
+    ensure_still_can(db, principal, Capability.MANAGE_APPLICATIONS)
     integration = integration_repository.get_active_github(db, principal.workspace_id)
     if integration is None:
         raise GitHubNotConnectedError()
@@ -274,6 +297,7 @@ def disconnect(db: Session, principal: Principal, integration_id: uuid.UUID) -> 
     Idempotent: an integration that is no longer linked is left as it is.
     """
     ensure_can(principal, Capability.MANAGE_GITHUB_INTEGRATION)
+    ensure_still_can(db, principal, Capability.MANAGE_GITHUB_INTEGRATION)  # membership first
     integration = found(
         integration_repository.get_for_update(db, principal.workspace_id, integration_id)
     )
@@ -421,6 +445,8 @@ def start_github_install(
     ensure_can(principal, Capability.MANAGE_GITHUB_INTEGRATION)
     if missing_settings or not app_slug:
         raise GitHubAppNotConfiguredError(missing_settings or ("GITHUB_APP_SLUG",))
+    # Before the session is written: the order a removal takes them.
+    ensure_still_can(db, principal, Capability.MANAGE_GITHUB_INTEGRATION)
     state = secrets.token_urlsafe(32)
     expires_at = datetime.now(UTC) + INSTALL_STATE_TTL
     identity_repository.set_github_install_state(
