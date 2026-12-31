@@ -124,8 +124,8 @@ def put(db: Session, settings: Settings, values: dict[InstanceSettingName, str])
 def store_github_app(db: Session, settings: Settings, credentials: AppCredentials) -> None:
     """Store a manifest-made App's credentials (SCRUM-143), in the caller's transaction.
 
-    Six values (five when GitHub sent no webhook secret, e.g. an inactive local hook). Never
-    commits; ``SecretsKeyError('missing')`` without ``SECRETS_ENCRYPTION_KEY``.
+    Six values (five when GitHub sent no webhook secret: a localhost App has no webhook).
+    Never commits; ``SecretsKeyError('missing')`` without ``SECRETS_ENCRYPTION_KEY``.
     """
     values = {
         InstanceSettingName.GITHUB_APP_ID: str(credentials.id),

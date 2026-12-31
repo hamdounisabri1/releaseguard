@@ -83,14 +83,9 @@ def build_manifest(settings: Settings) -> dict[str, Any]:
     """The App manifest: the permissions and events of ADR-0008, nothing more."""
     origin = _origin(settings)
     host = urlsplit(origin).hostname or "local"
-    return {
+    manifest: dict[str, Any] = {
         "name": f"ReleaseGuard {host}"[:_NAME_MAX],
         "url": origin,
-        # GitHub can't reach a local address, so an active hook would only fail there.
-        "hook_attributes": {
-            "url": f"{origin}/api/v1/github/webhooks",
-            "active": host not in _LOCAL_HOSTS,
-        },
         "redirect_url": f"{origin}/setup/github-app",
         "callback_urls": [f"{origin}/settings/github"],
         "setup_url": f"{origin}/settings/github",
@@ -98,8 +93,13 @@ def build_manifest(settings: Settings) -> dict[str, Any]:
         "request_oauth_on_install": True,
         "public": False,
         "default_permissions": dict(_PERMISSIONS),
-        "default_events": ["workflow_run"],
     }
+    # GitHub checks a hook URL even when the hook is inactive and refuses one it can't
+    # reach, so an App for a local address has no webhook and subscribes to no event.
+    if host not in _LOCAL_HOSTS:
+        manifest["hook_attributes"] = {"url": f"{origin}/api/v1/github/webhooks", "active": True}
+        manifest["default_events"] = ["workflow_run"]
+    return manifest
 
 
 def _post_url(settings: Settings, organization: str | None) -> str:

@@ -3,6 +3,7 @@ bound to the session, and the callback that hands GitHub's code to the worker.
 """
 
 import base64
+import json
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
@@ -109,12 +110,30 @@ async def test_start_for_an_organization_posts_to_the_organization_page(
     assert data["post_url"].endswith("/organizations/acme-org/settings/apps/new")
 
 
-def test_local_origin_leaves_the_webhook_inactive(db_app: FastAPI) -> None:
+@pytest.mark.parametrize(
+    "origin",
+    ["http://localhost:3000", "https://localhost", "https://127.0.0.1", "https://[::1]"],
+)
+def test_a_local_origin_has_no_webhook_and_no_events(db_app: FastAPI, origin: str) -> None:
+    # GitHub checks a hook URL even when the hook is inactive, and refuses a local one.
     settings = db_app.state.settings
-    local = settings.model_copy(update={"site_origin": "http://localhost:3000"})
 
-    assert build_manifest(local)["hook_attributes"]["active"] is False
-    assert build_manifest(settings)["hook_attributes"]["active"] is True
+    manifest = build_manifest(settings.model_copy(update={"site_origin": origin}))
+
+    assert "hook_attributes" not in manifest
+    assert "default_events" not in manifest
+    assert "/github/webhooks" not in json.dumps(manifest)
+    assert manifest["default_permissions"] == build_manifest(settings)["default_permissions"]
+
+
+def test_a_real_host_has_an_active_webhook_for_workflow_runs(db_app: FastAPI) -> None:
+    manifest = build_manifest(db_app.state.settings)
+
+    assert manifest["hook_attributes"] == {
+        "url": f"{SITE_ORIGIN}/api/v1/github/webhooks",
+        "active": True,
+    }
+    assert manifest["default_events"] == ["workflow_run"]
 
 
 @pytest.mark.parametrize("organization", ["-bad", "a b", "x" * 40, "a/b"])
