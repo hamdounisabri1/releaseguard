@@ -79,7 +79,7 @@ Details are in the [development lifecycle guide](docs/DEVELOPMENT_LIFECYCLE.md#5
 
 ## Run it locally
 
-This starts the development stack (database, API, worker and web UI, with hot reload). You need Docker with the Compose plugin, `git`, and ports 3000, 8000 and 5432 free. The commands are for a POSIX shell (bash).
+This starts the development stack (database, API, worker and web UI, with hot reload). You need Docker with the Compose plugin, `git`, and ports 3000, 8000 and 5432 free. The commands are for a POSIX shell (bash). On Windows, run them in Git Bash (installed with Git for Windows), not in PowerShell or Command Prompt.
 
 ```bash
 git clone https://github.com/hamdounisabri1/releaseguard

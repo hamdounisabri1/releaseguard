@@ -328,7 +328,7 @@ Each Task carries its size in hours next to its key, *(1 h)*. Each sprint headin
 - [x] SCRUM-158 *(1 h)* Bug: Create GitHub App fails on a localhost install because GitHub refuses the localhost webhook URL (`p1`, found in SCRUM-149)
 - [x] SCRUM-159 *(30 min)* Bug: `restore.sh` sometimes fails because it doesn't wait for the scratch database's final start (`p2`, found in SCRUM-149)
 - [ ] SCRUM-160 *(30 min)* Bug: the database healthcheck can pass before the final Postgres start on a first install (`p2`, found in SCRUM-159)
-- [ ] SCRUM-148 *(45 min)* Run the README local setup from a fresh clone (not run in SCRUM-106); fix the outdated `GITHUB_API_URL` comment in `.env.example`
+- [x] SCRUM-148 *(45 min)* Run the README local setup from a fresh clone (not run in SCRUM-106); fix the outdated `GITHUB_API_URL` comment in `.env.example`
 - [ ] SCRUM-149 *(2 h)* Run `SELF_HOSTING.md` end to end to a green status page: setup-token command, GitHub App, real domain, Operate commands (partly verified in SCRUM-136)
 - [ ] SCRUM-108 *(45 min)* Screenshots and a 3–5 minute walkthrough video (approvals, failure, AI, rollback)
 - [ ] SCRUM-109 *(30 min)* Rehearse the [demo script](DEVELOPMENT_LIFECYCLE.md#172-demo-script--10-minutes) twice on the live instance
@@ -354,7 +354,7 @@ Jira project **`SCRUM`** is the only work tracker (one board sprint plus one Epi
 <!-- Claude rewrites this block in the first session of each day (jira-workflow.md §1), keys only, no prose. -->
 - **Date:** Thu 31 Dec 2026 (Sprint 6 started Thu 17 Dec)
 - **Today's Tasks:** SCRUM-158 · SCRUM-159 · SCRUM-148 · SCRUM-149
-- **Done today:** SCRUM-158 · SCRUM-159
+- **Done today:** SCRUM-158 · SCRUM-159 · SCRUM-148
 - **Carried over:** none
 - **Blocked:** none
 - **Next:** SCRUM-160 · SCRUM-108 · SCRUM-109
