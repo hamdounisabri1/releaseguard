@@ -71,8 +71,10 @@ docker run -d --name "$scratch" --network "$net" --env-file "$tmp_dir/db.env" \
   postgres:17-alpine >/dev/null || die "cannot start the scratch database"
 
 ready=0
+# Over TCP, never the socket: on first start the image runs a temporary init server that answers
+# on the socket only, then stops, so a socket check could pass just before pg_restore fails.
 for _ in $(seq 1 60); do
-  if docker exec "$scratch" pg_isready -U postgres -d releaseguard >/dev/null 2>&1; then ready=1; break; fi
+  if docker exec "$scratch" pg_isready -h 127.0.0.1 -U postgres -d releaseguard >/dev/null 2>&1; then ready=1; break; fi
   sleep 1
 done
 [ "$ready" -eq 1 ] || die "scratch database did not become ready"
