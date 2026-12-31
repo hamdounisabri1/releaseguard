@@ -1,6 +1,6 @@
 # Self-hosting ReleaseGuard
 
-This guide takes you from a fresh clone to a running ReleaseGuard with its own GitHub App. You don't need to know the project. All commands run from the root of the clone, in a POSIX shell (bash).
+This guide takes you from a fresh clone to a running ReleaseGuard with its own GitHub App. You don't need to know the project. All commands run from the root of the clone, in a POSIX shell (bash). On Windows, run them in Git Bash (installed with Git for Windows), not in PowerShell or Command Prompt.
 
 ## 1. Before you start
 
@@ -46,7 +46,7 @@ Expected: you come back to ReleaseGuard with "GitHub App `<name>` is ready." The
 
 ## 5. Install the App
 
-Click **Continue to Settings → GitHub**, then **Connect GitHub**. On GitHub, install the App on **only** the repositories you want ReleaseGuard to deploy, and approve the authorization request.
+Click **Continue to Settings → GitHub**, then **Connect GitHub**. On GitHub, choose **Only select repositories** and pick the ones you want ReleaseGuard to deploy, because the App can write to every repository it's installed on. Then approve the authorization request. You can change the selection later in the App installation's settings on GitHub (**Repository access**).
 
 Expected: Settings → GitHub shows the installation as connected. It can show pending for a short moment while the worker checks that you control the installation.
 
@@ -127,7 +127,16 @@ Database migrations run before the backend starts. Back up first.
 
 ### Backups and settings
 
-**Backups:** `infra/scripts/backup.sh` dumps the database and `infra/scripts/restore.sh` tests a dump; see [infra/README.md](../infra/README.md#backups). Keep a copy of `.env` with your backups.
+**Back up the database,** then test the newest dump:
+
+```bash
+infra/scripts/backup.sh --local-only
+infra/scripts/restore.sh "$(ls -t ~/backups/releaseguard/daily/rg-*.dump | head -n 1)"
+```
+
+Dumps go to `~/backups/releaseguard/daily/`, or to `/var/backups/releaseguard/daily/` when you run the script as root (use that path in the second command). To test another dump, pass its path: `infra/scripts/restore.sh <dump>`. It loads the dump into a scratch container, never touches the live database, and ends with `restore: ok`.
+
+`--local-only` keeps the dump on the same server only. For an off-host copy, set `BACKUP_OFFHOST_DEST` (without it and without `--local-only`, `backup.sh` fails); see [infra/README.md](../infra/README.md#backups). Keep a copy of `.env` with your backups.
 
 **Turn the AI assistant on:** set `AI_API_KEY` in `.env` (an Anthropic API key), then
 
@@ -135,7 +144,33 @@ Database migrations run before the backend starts. Back up first.
 docker compose --env-file .env -f infra/docker-compose.prod.yml up -d --force-recreate backend worker
 ```
 
-**Rotate the encryption key:** put a new key (`head -c 32 /dev/urandom | base64`) in `SECRETS_ENCRYPTION_KEY` and move the old one to `SECRETS_ENCRYPTION_KEY_PREVIOUS`, recreate `backend` and `worker` with the command above, and remove `SECRETS_ENCRYPTION_KEY_PREVIOUS` once the backend has re-encrypted the stored values at start-up (log event `instance_settings.rotated`). See [ADR-0009](adr/0009-encrypted-instance-settings-and-setup-token.md).
+Expected: **Settings → System** shows AI assistant "On". This means a key is set; the page doesn't check that the key works.
+
+**Rotate the encryption key:**
+
+1. Make a new key:
+
+   ```bash
+   head -c 32 /dev/urandom | base64
+   ```
+
+2. In `.env`, move the current value of `SECRETS_ENCRYPTION_KEY` to `SECRETS_ENCRYPTION_KEY_PREVIOUS`. That line is commented out, so remove the leading `#` and the space after it. Then put the new key in `SECRETS_ENCRYPTION_KEY`.
+3. Recreate `backend` and `worker`:
+
+   ```bash
+   docker compose --env-file .env -f infra/docker-compose.prod.yml up -d --force-recreate backend worker
+   ```
+
+4. The backend re-encrypts the stored values as it starts. After about half a minute, check:
+
+   ```bash
+   docker compose --env-file .env -f infra/docker-compose.prod.yml logs backend | grep "instance_settings.rotated"
+   ```
+
+   Expected: a line with a `count` above 0 (the GitHub App's stored values: 6 on a real domain, 5 on localhost, where there is no webhook secret). If there is no line, don't remove the old key: check the backend logs first. Do this check before you recreate the containers again, which discards these logs.
+5. Only then remove the `SECRETS_ENCRYPTION_KEY_PREVIOUS` line, or comment it out again, and repeat the command in step 3. **Settings → System** should still show the GitHub App as "Configured and reachable" (it can read "Configured, not checked yet" for about 5 minutes).
+
+See [ADR-0009](adr/0009-encrypted-instance-settings-and-setup-token.md).
 
 ## Troubleshooting
 
@@ -145,4 +180,4 @@ docker compose --env-file .env -f infra/docker-compose.prod.yml up -d --force-re
 | `port 80 or 443 is already in use` | Find the program with `sudo ss -ltnp '( sport = :80 or sport = :443 )'` and stop it, for example `sudo systemctl disable --now nginx` |
 | `the stack didn't start` | Read the logs, fix the cause, then run the retry command above. Don't delete or replace `.env` while the database volume exists: its passwords and key belong to that data. A truly new install needs `down -v` first, **which deletes all data** |
 | The browser rejects the certificate on a real domain | Check the DNS record and that ports 80 and 443 are reachable from the internet, then read `logs proxy` |
-| Settings → System shows Worker "Not running" | `docker compose --env-file .env -f infra/docker-compose.prod.yml up -d worker` |
+| Settings → System shows Worker "Not running" (it appears about a minute after the worker stops) | `docker compose --env-file .env -f infra/docker-compose.prod.yml up -d worker` |
