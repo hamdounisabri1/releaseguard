@@ -18,9 +18,20 @@ pytestmark = pytest.mark.skipif(BASH is None, reason="bash not available")
 DOCKER = """#!/usr/bin/env bash
 echo "$@" >> "$SHIM_LOG"
 case " $* " in
-  *" pg_restore "*) if [ -n "${FAIL_RESTORE:-}" ]; then exit 1; fi ;;
+  *" pg_restore "*)
+    if [ -n "${FAIL_RESTORE:-}" ]; then exit 1; fi
+    if [ -n "${INIT_RACE:-}" ] && [ ! -f "$SHIM_LOG.final" ]; then exit 1; fi ;;
   *"psql"*) echo 0 ;;
-  *" pg_isready "*) ;;
+  *" pg_isready "*)
+    if [ -n "${NEVER_READY:-}" ]; then exit 1; fi
+    # INIT_RACE: the temporary init server answers on the socket; TCP answers only once the
+    # final server is up (here, on the third try).
+    case "${INIT_RACE:+race} $* " in
+      "race "*" -h 127.0.0.1 "*)
+        echo x >> "$SHIM_LOG.tcp"
+        if [ "$(wc -l < "$SHIM_LOG.tcp")" -lt 3 ]; then exit 2; fi
+        touch "$SHIM_LOG.final" ;;
+    esac ;;
   *" exec "*) if [ -n "${FAIL_DUMP:-}" ]; then exit 1; fi; echo "PGDMP-fake" ;;
   *" rm "*) echo "rm $*" >> "$SHIM_LOG.rm" ;;
   *" alembic "*)
@@ -184,6 +195,45 @@ def test_restore_failure_still_removes_scratch(box: Path) -> None:
     assert r.returncode != 0
     assert "pg_restore failed" in r.stderr
     assert "rm -f -v rg-restore-db-" in (box / "docker.log.rm").read_text()
+
+
+def test_restore_waits_for_the_final_server_not_the_init_one(box: Path) -> None:
+    """SCRUM-159: a socket check passes against the init server, which then stops."""
+    dump = box / "a.dump"
+    dump.write_text("PGDMP")
+    r = run(
+        box,
+        "restore.sh",
+        "--backend-image",
+        "b:1",
+        str(dump),
+        env_extra={"INIT_RACE": "1"},
+    )
+    assert r.returncode == 0, r.stderr
+    assert "restore: ok" in r.stdout
+
+
+def test_restore_never_ready_fails_and_removes_scratch(box: Path) -> None:
+    # The script waits 60 x 1 s; a no-op `sleep` keeps the test fast.
+    sleep = box / "bin" / "sleep"
+    sleep.write_text("#!/usr/bin/env bash\n", encoding="utf-8", newline="\n")
+    sleep.chmod(sleep.stat().st_mode | stat.S_IEXEC)
+    dump = box / "a.dump"
+    dump.write_text("PGDMP")
+    r = run(
+        box,
+        "restore.sh",
+        "--backend-image",
+        "b:1",
+        str(dump),
+        env_extra={"NEVER_READY": "1"},
+    )
+    assert r.returncode != 0
+    assert "scratch database did not become ready" in r.stderr
+    assert "pg_restore" not in (box / "docker.log").read_text()
+    removed = (box / "docker.log.rm").read_text()
+    assert "rm -f -v rg-restore-db-" in removed
+    assert "network rm rg-restore-net-" in removed
 
 
 def test_restore_isolates_the_scratch_database(box: Path) -> None:
