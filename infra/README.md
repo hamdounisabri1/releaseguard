@@ -101,7 +101,9 @@ On the VPS, open a tunnel from your machine (`ssh -L 3001:127.0.0.1:3001 <user>@
 
 **Restore procedure** (also the restore test): `infra/scripts/restore.sh <dump>` loads the dump into a throwaway `postgres:17-alpine` container with a random password, on an internal network with no route out (`pg_restore --no-owner`), runs the running backend's image with `alembic current` against it, prints the row counts of `workspaces`, `users`, `deployments` and `audit_logs`, and removes the container, its data volume and the network on exit. Options `--env-file`, `--compose-file`, `--backend-image`. It never touches the live database. To restore for real: stop `backend` and `worker`, `pg_restore --clean --if-exists --no-owner -U "$POSTGRES_USER" -d releaseguard` into the `db` container, then `up -d --wait`.
 
-**Restore test, 22 Dec 2026, VPS** (scripts copied to `~/rg-scripts-test/`, live stack): backup 86,774 bytes, mode 600; restore ok, `alembic current` = `0016 (head)`, counts all 0 (no workspace created yet). Re-run it after `/setup` to see non-zero counts. The check against the seeded local dev stack is still to do (no Docker daemon was running on the dev machine).
+**Restore test, 22 Dec 2026, VPS** (scripts copied to `~/rg-scripts-test/`, live stack): backup 86,774 bytes, mode 600; restore ok, `alembic current` = `0016 (head)`, counts all 0 (no workspace created yet; the run below was made after `/setup`).
+
+**Restore test, 31 Dec 2026, VPS** (scripts from the checkout, live stack): `backup.sh --local-only` wrote 210,466 bytes, mode 600; restore ok, `alembic current` = `0017 (head)`, workspaces=1, users=1, deployments=0, audit_logs=12. A localhost production install (Windows, Docker Desktop) also passed; its first attempt failed on the `restore.sh` start-up race fixed in SCRUM-159. The check against the seeded local dev stack is still to do.
 
 ## GitHub repository settings
 
