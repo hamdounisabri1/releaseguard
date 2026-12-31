@@ -73,7 +73,7 @@ When nothing is red, the installation is ready.
 `./setup.sh --domain localhost` works for a trial, with these differences:
 
 - The certificate comes from Caddy's local authority, so your browser warns until you accept it.
-- GitHub can't reach your computer. The App is created with webhooks off, **Webhooks** stays "No delivery yet" (neutral, expected), and a periodic check (the reconcile sweep) still updates deployment status.
+- GitHub can't reach your computer. The App is created without a webhook, **Webhooks** stays "No delivery yet" (neutral, expected), and a periodic check (the reconcile sweep) still updates deployment status.
 - A CI job on GitHub's hosted runners can't reach your computer either, so releases can't be registered from CI (`POST /api/v1/releases/ci`).
 
 ## Add a member

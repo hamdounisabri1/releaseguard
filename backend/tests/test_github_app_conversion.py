@@ -1,10 +1,12 @@
 """The ``github.convert_app_manifest`` job and the stored credentials it leaves (SCRUM-143)."""
 
 import base64
+import hmac
 import uuid
 from contextlib import nullcontext
 from datetime import UTC, datetime
 from functools import partial
+from hashlib import sha256
 from typing import Any, cast
 
 import httpx
@@ -13,6 +15,7 @@ from pydantic import SecretStr
 from sqlalchemy import select
 from sqlalchemy.orm import Session, sessionmaker
 
+from app.api.deps import get_db
 from app.core.config import Settings
 from app.models import AuditLog
 from app.models.integrations import (
@@ -32,6 +35,7 @@ from app.worker.__main__ import SettingsReloader
 from app.worker.handlers.github_app_manifest import convert_manifest_spec
 from app.worker.registry import build_registry
 from app.worker.runner import ClaimedJob, JobContext, JobSpec, Worker, WorkerConfig
+from tests.conftest import build_app, client_for
 from tests.factories import make_user, make_workspace
 from tests.snapshots import table_counts
 
@@ -199,6 +203,44 @@ async def test_a_null_webhook_secret_stores_five_rows(db: Session) -> None:
     assert _fresh(db, row).status == GitHubAppRegistrationStatus.SUCCEEDED.value
     assert len(_stored_names(db)) == 5
     assert InstanceSettingName.GITHUB_WEBHOOK_SECRET not in _stored_names(db)
+
+
+async def _deliver(db: Session, settings: Settings, secret: str) -> httpx.Response:
+    """A ``workflow_run`` delivery signed with ``secret``, to an API running on ``settings``."""
+    app = build_app()
+    app.state.settings = settings
+    app.dependency_overrides[get_db] = lambda: db
+    payload = b'{"action": "completed"}'
+    headers = {
+        "X-GitHub-Event": "workflow_run",
+        "X-GitHub-Delivery": str(uuid.uuid4()),
+        "X-Hub-Signature-256": "sha256=" + hmac.new(secret.encode(), payload, sha256).hexdigest(),
+    }
+    async with client_for(app) as client:
+        return await client.post("/api/v1/github/webhooks", content=payload, headers=headers)
+
+
+async def test_an_app_without_a_webhook_secret_keeps_deliveries_refused(db: Session) -> None:
+    # setup.sh writes a webhook secret to .env; a stored App must not fall back to it.
+    leftover = "leftover-env-webhook-secret"
+    settings = _settings(github_webhook_secret=SecretStr(leftover))
+    row = _registration(db)
+    github = Github(body={**BODY, "webhook_secret": None})
+    await _run(db, convert_manifest_spec(settings, github.convert()), row)
+
+    assert _fresh(db, row).status == GitHubAppRegistrationStatus.SUCCEEDED.value
+    effective = service.effective_settings(db, settings)
+    assert effective.github_app_id is not None
+    assert effective.github_webhook_secret is None
+    # Control: the same delivery passes the signature check while that secret is in force.
+    assert (await _deliver(db, settings, leftover)).status_code != 401
+
+    before = table_counts(db)
+    refused = await _deliver(db, effective, leftover)
+
+    assert refused.status_code == 401
+    assert refused.json()["error"]["code"] == "invalid_signature"
+    assert table_counts(db) == before
 
 
 @pytest.mark.parametrize("status", [404, 422])
